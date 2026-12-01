@@ -148,10 +148,15 @@ def assemble(entry, output, *, fetch_tile, check_cancel, phase):
             if digest.hexdigest() != recipe['pixel_sha256']:
                 raise ValueError('地图RGB像素SHA256校验不符')
         check_cancel()
+        has_pixel_digest = 'pixel_sha256' in recipe
+        max_png_bytes = max(entry['size'] * 2, 256 * 1024 * 1024) if has_pixel_digest else entry['size']
         with output.open('xb') as handle:
-            writer = _PNGWriter(handle, entry['size'], check_cancel)
+            writer = _PNGWriter(handle, max_png_bytes, check_cancel)
             image.save(writer, format='PNG', compress_level=3)
         phase('verifying')
         check_cancel()
-        if writer.count != entry['size'] or writer.digest.hexdigest() != entry['sha256']:
+        if has_pixel_digest:
+            if writer.count <= 0:
+                raise ValueError('地图PNG生成为空；未安装')
+        elif writer.count != entry['size'] or writer.digest.hexdigest() != entry['sha256']:
             raise ValueError('地图PNG大小或SHA256与清单不符，请核对Pillow/PNG编码版本；未安装')

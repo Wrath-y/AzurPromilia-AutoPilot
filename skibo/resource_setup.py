@@ -183,7 +183,26 @@ class ResourceSetup:
 
     @staticmethod
     def _matches(path,entry):
-        return path.is_file() and path.stat().st_size==entry['size'] and hashlib.sha256(path.read_bytes()).hexdigest()==entry['sha256']
+        if not path.is_file():
+            return False
+        if path.stat().st_size==entry['size'] and hashlib.sha256(path.read_bytes()).hexdigest()==entry['sha256']:
+            return True
+        pixel_sha=entry.get('tiles',{}).get('pixel_sha256') if entry.get('kind')=='tile_recipe' else None
+        if not pixel_sha:
+            return False
+        try:
+            from PIL import Image
+            with Image.open(path) as img:
+                if img.size != (entry['tiles']['width'], entry['tiles']['height']):
+                    return False
+                rgb = img if img.mode == 'RGB' else img.convert('RGB')
+                digest = hashlib.sha256()
+                for y in range(0, rgb.height, 64):
+                    with rgb.crop((0, y, rgb.width, min(y + 64, rgb.height))) as band:
+                        digest.update(band.tobytes())
+                return digest.hexdigest() == pixel_sha
+        except Exception:
+            return False
 
     def _checks(self):
         map_sets=[('assets/map/felis.json','assets/map/felis.png'),('assets/map/sprout_valley.json','assets/map/sprout_valley.png')]
