@@ -72,17 +72,28 @@ def validate_recipe(entry, *, validate_url, max_bytes):
 def _decode_tile(raw, tile_size):
     from PIL import Image
 
-    if (len(raw) < 30 or raw[:4] != b'RIFF' or raw[8:12] != b'WEBP'
-            or int.from_bytes(raw[4:8], 'little') + 8 != len(raw)):
-        raise ValueError('地图瓦片WEBP声明长度不符或文件截断')
+    is_webp = (
+        len(raw) >= 30
+        and raw[:4] == b'RIFF'
+        and raw[8:12] == b'WEBP'
+        and int.from_bytes(raw[4:8], 'little') + 8 == len(raw)
+    )
+    is_png = (
+        len(raw) >= 33
+        and raw[:8] == b'\x89PNG\r\n\x1a\n'
+        and b'IEND' in raw[-16:]
+    )
+    if not (is_webp or is_png):
+        raise ValueError('地图瓦片格式不符、声明长度不符或文件截断')
+    expected_format = 'WEBP' if is_webp else 'PNG'
     try:
         with Image.open(io.BytesIO(raw)) as tile:
-            if tile.format != 'WEBP' or tile.size != (tile_size, tile_size) or getattr(tile, 'n_frames', 1) != 1:
+            if tile.format != expected_format or tile.size != (tile_size, tile_size) or getattr(tile, 'n_frames', 1) != 1:
                 raise ValueError('地图瓦片编码、尺寸或帧数不符')
             tile.load()  # 必须完整解码，不启用截断容忍。
             return tile.convert('RGB')
     except (OSError, SyntaxError) as exc:
-        raise ValueError('地图瓦片WEBP完整解码失败') from exc
+        raise ValueError('地图瓦片完整解码失败') from exc
 
 
 def validated_tile(raw, tile, tile_size):
