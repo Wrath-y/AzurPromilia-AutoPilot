@@ -68,13 +68,33 @@ function nearbyPossibleSpecies(pos: [number, number] | null, spawns: Spawn[] | u
   })
 }
 
-const coordinates = (item: Discovery, kind: 'sightings' | 'eggs') =>
-  located(item)
-    ? `${item.position[0].toFixed(1)}, ${item.position[1].toFixed(1)}`
-    : kind === 'sightings' && item.player_pose && Array.isArray(item.player_pose) && item.player_pose.length === 2
-      && item.player_pose.every((value) => typeof value === 'number' && Number.isFinite(value))
-      ? `附近位置 · (~${item.player_pose[0].toFixed(0)}, ${item.player_pose[1].toFixed(0)})`
-      : '未定位'
+const isFinitePair = (value: unknown): value is [number, number] =>
+  Array.isArray(value) && value.length === 2 && value.every((v) => typeof v === 'number' && Number.isFinite(v))
+
+const estimatedPoint = (item: Discovery): [number, number] | null =>
+  isFinitePair(item.estimated_position)
+    ? item.estimated_position
+    : isFinitePair(item.player_pose)
+      ? item.player_pose
+      : isFinitePair(item.estimated_player_pose)
+        ? item.estimated_player_pose
+        : null
+
+const coordinates = (item: Discovery, _kind: 'sightings' | 'eggs') => {
+  if (located(item)) {
+    return `${item.position[0].toFixed(1)}, ${item.position[1].toFixed(1)}`
+  }
+  const parts: string[] = []
+  const est = estimatedPoint(item)
+  if (est) {
+    const prefix = item.estimated_position_source === 'player_pose_only' ? '玩家附近' : '估计坐标'
+    parts.push(`${prefix} (~${est[0].toFixed(0)}, ${est[1].toFixed(0)})`)
+  }
+  if (typeof item.bearing_deg === 'number' && Number.isFinite(item.bearing_deg)) {
+    parts.push(`方位 ${Math.round(((item.bearing_deg % 360) + 360) % 360)}°`)
+  }
+  return parts.length ? parts.join(' · ') : '未定位（无位姿记录）'
+}
 
 export function DiscoveriesPanel() {
   const mid = useUi((s) => s.mapId)
@@ -467,14 +487,9 @@ export function DiscoveriesPanel() {
                   setSelected(selected === key ? null : key)
                   if (item.discovery_state !== 'pending' && located(item)) {
                     mapController.flyTo(...item.position)
-                  } else if (
-                    kind === 'sightings' &&
-                    item.player_pose &&
-                    Array.isArray(item.player_pose) &&
-                    item.player_pose.length === 2 &&
-                    item.player_pose.every(Number.isFinite)
-                  ) {
-                    mapController.flyTo(item.player_pose[0], item.player_pose[1])
+                  } else {
+                    const est = estimatedPoint(item)
+                    if (est) mapController.flyTo(est[0], est[1])
                   }
                 }}
                 className={cn(
@@ -491,14 +506,14 @@ export function DiscoveriesPanel() {
                   />
                 )}
                 <span className="flex items-center gap-2 text-[13px] font-medium">
-                  <span className={cn('size-2 shrink-0 rounded-full', kind === 'eggs' ? 'bg-warning' : 'bg-primary')} />
+                  <span className={cn('size-2 shrink-0 rounded-full', kind === 'eggs' ? 'bg-warning' : 'bg-primary', !located(item) && 'opacity-60')} />
                   <span className="min-w-0 flex-1 truncate">
                     {item.group_kind === 'sensing_batch' && !located(item)
-                      ? `未定位感知批次 · ${item.member_count ?? item.members?.length ?? 1} 条`
+                      ? `疑似${kind === 'eggs' ? '奇波蛋' : '特殊奇波'}（未精确定位）· ${item.member_count ?? item.members?.length ?? 1} 条`
                       : `${kind === 'eggs' ? '奇波蛋' : '特殊奇波'} · ${String(item.id ?? '未编号')}`}
                   </span>
                   <span className="shrink-0 rounded-full border border-border/60 bg-muted/60 px-2 py-0.5 text-[10px] font-normal text-muted-foreground">
-                    {discoveryStateLabel(item)}
+                    {!located(item) && estimatedPoint(item) ? '疑似 · 未精确定位' : discoveryStateLabel(item)}
                   </span>
                   {item.suspected && (
                     <ShieldQuestion className="size-3.5 shrink-0 text-warning" aria-label="疑似" />

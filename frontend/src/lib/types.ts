@@ -929,6 +929,10 @@ export interface Discovery {
   run_id: string
   position: [number, number] | null
   position_allowed: boolean
+  /** 未通过正式定位门控时的粗略估计坐标（半透明疑似标点与查漏补缺用）。 */
+  estimated_position?: [number, number] | null
+  estimated_position_source?: string | null
+  estimated_player_pose?: [number, number] | null
   /** 后端只读发现状态；分类排除和隐藏独立。 */
   discovery_state?: 'located' | 'unlocated' | 'pending'
   classification_excluded?: boolean

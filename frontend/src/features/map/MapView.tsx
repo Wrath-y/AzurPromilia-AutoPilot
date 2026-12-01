@@ -812,12 +812,21 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       }
     let cancelledIcons = false
     const reviewMap = discoveryReviews.data?.reviews ?? {}
+    const roughPosition = (item: typeof sightings.data extends { groups: (infer T)[] } | undefined ? T : never): [number, number] | null => {
+      const candidates = [item.estimated_position, item.player_pose, item.estimated_player_pose]
+      for (const c of candidates) {
+        if (Array.isArray(c) && c.length === 2 && c.every((v) => typeof v === 'number' && Number.isFinite(v))) {
+          return c as [number, number]
+        }
+      }
+      return null
+    }
     for (const [data, key] of [
       [sightings.data, 'sightings'],
       [eggs.data, 'eggs'],
     ] as const) {
       const visibleGroups = (data?.groups ?? []).filter((item) => {
-        if (!located(item)) return false
+        if (!located(item) && !roughPosition(item)) return false
         const rkey = `${key}:${item.group_id ?? item.ref}`
         const rev = reviewMap[rkey]
         if (rev && (rev.status === 'false_positive' || rev.status === 'captured')) return false
@@ -826,21 +835,22 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       const drawnSites = new Set<string>()
       for (const item of visibleGroups) {
         const isLoc = located(item)
-        if (!isLoc) continue
-        const siteId = key === 'sightings' ? item.fixed_site_id : undefined
+        const pos = isLoc ? item.position : roughPosition(item)
+        if (!pos) continue
+        const siteId = isLoc && key === 'sightings' ? item.fixed_site_id : undefined
         if (siteId && drawnSites.has(siteId)) continue
         if (siteId) drawnSites.add(siteId)
         const siteCount = siteId ? visibleGroups.filter((other) => other.fixed_site_id === siteId).length : 1
-        const pos = item.position
         const doubtful = Boolean(item.suspected || !isLoc)
         const el = document.createElement('span')
         el.className = `map-discovery map-discovery-marker ${key === 'eggs' ? 'map-egg' : ''}`
         el.style.borderColor =
           key === 'eggs' ? color('eggs') : isFresh(item, refreshCycle) ? '#fb923c' : '#fdba74'
         if (!isLoc) {
-          el.style.opacity = '0.7'
+          el.style.opacity = '0.55'
+          el.style.borderStyle = 'dashed'
         }
-        if (key === 'sightings' && isFresh(item, refreshCycle))
+        if (isLoc && key === 'sightings' && isFresh(item, refreshCycle))
           el.style.boxShadow = '0 0 0 2px rgba(251, 146, 60, 0.45), 0 2px 6px rgba(0, 0, 0, 0.28)'
         el.textContent = key === 'eggs' ? '◇' : doubtful ? '?' : '!'
         void portraitSource(key === 'eggs' ? 'egg' : 'special').then((url) => {
@@ -849,17 +859,28 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
           image.src = url; image.alt = key === 'eggs' ? '奇波蛋' : '特殊奇波'
           image.width = 22; image.height = 22
           el.replaceChildren(image)
-          if (siteCount > 1) {
+          if (!isLoc) {
+            const q = document.createElement('span')
+            q.textContent = '?'
+            q.className = 'absolute -right-1 -top-1 rounded-full bg-warning px-1 text-[10px] font-bold text-warning-foreground'
+            el.style.position = 'relative'; el.append(q)
+          } else if (siteCount > 1) {
             const badge = document.createElement('span')
             badge.textContent = String(siteCount)
             badge.className = 'absolute -right-1 -top-1 rounded-full bg-primary px-1 text-[10px] text-primary-foreground'
             el.style.position = 'relative'; el.append(badge)
           }
         })
-        const candidateSpecies = key === 'sightings' ? speciesForDiscovery(geometry, item.fixed_site_id, pos, item.fixed_site_label) : []
+        const candidateSpecies = isLoc && key === 'sightings' ? speciesForDiscovery(geometry, item.fixed_site_id, pos, item.fixed_site_label) : []
         const speciesNames = [...new Set(candidateSpecies.map((s) => s.name))].join('、')
         const speciesPart = speciesNames ? ` · 可刷出：${speciesNames}` : ''
-        const label = `${key === 'eggs' ? '奇波蛋' : '特殊奇波'}${siteCount > 1 ? ` · 同站${siteCount}条记录` : ''}${speciesPart} · ${item.observations} 次观测`
+        const kindText = key === 'eggs' ? '奇波蛋' : '特殊奇波'
+        const bearingPart = !isLoc && typeof item.bearing_deg === 'number' && Number.isFinite(item.bearing_deg)
+          ? ` · 方位 ${Math.round(((item.bearing_deg % 360) + 360) % 360)}°`
+          : ''
+        const label = isLoc
+          ? `${kindText}${siteCount > 1 ? ` · 同站${siteCount}条记录` : ''}${speciesPart} · ${item.observations} 次观测`
+          : `疑似${kindText}（未精确定位）· 估计 (~${pos[0].toFixed(0)}, ${pos[1].toFixed(0)})${bearingPart} · ${item.observations} 次观测`
         L.marker(toLatLng(...pos), {
           icon: L.divIcon({ html: el, className: '', iconSize: [32, 32], iconAnchor: [16, 16] }),
         })

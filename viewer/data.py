@@ -526,6 +526,38 @@ def discovery_state(view, *, confirmed=True):
             'located' if view.get('position_allowed') and view.get('position') is not None else 'unlocated')
 
 
+def _rough_estimate(record, units):
+    """为未通过正式定位门控的感知记录推算粗略估计坐标，仅用于半透明疑似展示与查漏补缺。"""
+    pose = xy(record.get('player_pose'))
+    icon = mapping(record.get('icon'))
+    bearing = icon.get('bearing_deg')
+    if not finite_number(bearing):
+        bearing = record.get('bearing_deg')
+    # 1. 优先取记录内已算出的未验证世界坐标估计
+    for key in ('coordinate_anchor', 'best_interior_estimate'):
+        sub = mapping(record.get(key))
+        pos = xy(sub.get('position'))
+        if pos is not None:
+            return pos, 'unverified_estimate', pose
+    for key in ('estimated_world', 'world_estimate'):
+        pos = xy(record.get(key))
+        if pos is not None:
+            return pos, 'unverified_estimate', pose
+    # 2. 仅有玩家位姿 + 方位角时，按测距或默认小地图边缘典型半径(60m)推算粗估点
+    if pose is not None and finite_number(bearing):
+        dist_m = record.get('ocr_distance_m')
+        if not (finite_number(dist_m) and 1.0 <= dist_m <= 400.0):
+            dist_m = 60.0
+        rad = math.radians(float(bearing))
+        dist_u = float(dist_m) * float(units or 3.2768)
+        est = [round(pose[0] + math.sin(rad) * dist_u, 1), round(pose[1] + math.cos(rad) * dist_u, 1)]
+        return est, 'bearing_projection', pose
+    # 3. 退回玩家当时位姿作为附近参考
+    if pose is not None:
+        return pose, 'player_pose_only', pose
+    return None, None, None
+
+
 def sighting_view(record, run_id, index, mid, units, *, egg=False, geometry=None, persistent=False):
     raw_record = record
     if egg:
@@ -540,6 +572,7 @@ def sighting_view(record, run_id, index, mid, units, *, egg=False, geometry=None
     observations = record.get('observations')
     observations = observations if isinstance(observations, int) and not isinstance(observations, bool) and observations > 0 else 1
     ref = f'{run_id}:egg:{index}' if egg else f'{run_id}:{index}:{record.get("id", "")}'
+    est_pos, est_src, est_pose = _rough_estimate(record, units)
     return {
         'id': record.get('id'), 'run_id': run_id, 'map_id': mid, 'record_index': index, 'ref': ref,
         'first_seen': first, 'last_seen': last, 'cycle_start': cycle,
@@ -550,6 +583,9 @@ def sighting_view(record, run_id, index, mid, units, *, egg=False, geometry=None
         'edge_clamped': record.get('edge_clamped', icon.get('edge_clamped')),
         # 蛋的玩家位姿只保留在原始证据；旧界面会把顶层 player_pose 当地图落点。
         'player_pose': xy(record.get('player_pose')) if not spans_refresh and not egg else None,
+        'estimated_position': est_pos,
+        'estimated_position_source': est_src,
+        'estimated_player_pose': est_pose,
         'ocr_distance_m': record.get('ocr_distance_m'), 'suspected': record.get('suspected'),
         'units_per_meter': units,
         'candidates': [{'point_id': c.get('point_id'), 'position': xy(c.get('position'))}
@@ -726,6 +762,15 @@ def group_sightings(sightings, *, persistent=False):
     for members in groups:
         representative = min(members, key=quality)
         group = {k: v for k, v in representative.items() if k != 'raw_record'}
+        if group.get('estimated_position') is None:
+            for m in members:
+                if m.get('estimated_position') is not None:
+                    group['estimated_position'] = m['estimated_position']
+                    group['estimated_position_source'] = m.get('estimated_position_source')
+                    group['estimated_player_pose'] = m.get('estimated_player_pose')
+                    if group.get('bearing_deg') is None:
+                        group['bearing_deg'] = m.get('bearing_deg')
+                    break
         first = [s['first_seen'] for s in members if finite_number(s['first_seen'])]
         last = [s['last_seen'] for s in members if finite_number(s['last_seen'])]
         group.update(
@@ -740,8 +785,9 @@ def group_sightings(sightings, *, persistent=False):
             # 组里只要有一条不靠近 boss 的观测，就不是 boss 疑似。
             boss_suspect=(representative.get('boss_suspect')
                           if all(s.get('boss_suspect') for s in members) else None),
-            members=[{k: s[k] for k in ('ref', 'id', 'run_id', 'record_index', 'observations', 'discovery_state',
-                                      'position_source', 'position_provenance', 'coordinate_status')} for s in members],
+            members=[{k: s.get(k) for k in ('ref', 'id', 'run_id', 'record_index', 'observations', 'discovery_state',
+                                            'position_source', 'position_provenance', 'coordinate_status',
+                                            'estimated_position', 'estimated_position_source', 'estimated_player_pose', 'bearing_deg')} for s in members],
         )
         out.append(group)
     return sorted(out, key=lambda s: s['first_seen'] or 0, reverse=True)
