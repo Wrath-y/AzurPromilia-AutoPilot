@@ -1,8 +1,10 @@
 import { MapReadinessPanel } from '@/components/shell/MapReadinessPanel'
 import { useMapReadiness } from '@/lib/queries'
 import { useEffect, useRef, useState } from 'react'
+import { Download } from 'lucide-react'
 import { confirmAction } from '@/lib/dialogs'
 import { Button } from '@/components/ui/button'
+import { api } from '@/lib/api'
 import { useArchiveRuns, useReports, useHealth } from '@/lib/queries'
 import { useEngine } from '@/stores/engine'
 import { isTaskActive } from '@/lib/patrol-state'
@@ -128,7 +130,34 @@ export function HistoryPanel() {
   const busy = useEngine((state) => !state.connected || isTaskActive(state.snapshot))
   const [message, setMessage] = useState('')
   const [confirming, setConfirming] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [showArchive, setShowArchive] = useState(false)
+  const exportBundle = async () => {
+    if (exporting) return
+    setExporting(true)
+    setMessage('')
+    try {
+      const targetRunId = viewer.data?.run_id ?? runId ?? null
+      const res = await api.exportDiagnostics({ run_id: targetRunId, open_folder: true })
+      const sizeMb = (res.size_bytes / (1024 * 1024)).toFixed(2)
+      if (!res.opened_folder) {
+        const blob = await api.downloadExportBlob(res.filename)
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = res.filename
+        a.click()
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
+      }
+      setMessage(
+        `已导出诊断包 ${res.filename}（${sizeMb} MiB，共 ${res.file_count} 个文件${res.truncated ? '，超出体积上限部分已跳过' : ''}）${res.opened_folder ? '，已在文件夹中选中，可直接发给开发者排查。' : '。'}`,
+      )
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '导出诊断包失败。')
+    } finally {
+      setExporting(false)
+    }
+  }
   const context = useRef({ mapId, runId })
   if (context.current.mapId !== mapId || context.current.runId !== runId) context.current = { mapId, runId }
   useEffect(() => {
@@ -206,6 +235,16 @@ export function HistoryPanel() {
   return (
     <Panel title="记录" subtitle={`${runs.length} 次运行${archivedRuns.length ? ` · ${archivedRuns.length} 份归档` : ''}`}>
       <div className="mb-4 flex flex-wrap items-center gap-2 border-b pb-3">
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 text-xs"
+          disabled={exporting}
+          onClick={() => void exportBundle()}
+        >
+          <Download />
+          {exporting ? '正在打包…' : viewer.data?.run_id ? '导出本次诊断包' : '导出诊断包'}
+        </Button>
         <Button size="sm" variant="outline" className="h-7 text-xs" disabled={locked || !runs.length} onClick={() => void manage('archive')}>
           清空记录
         </Button>

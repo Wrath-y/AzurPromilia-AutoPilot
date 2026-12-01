@@ -169,6 +169,11 @@ class ShapePreviewBody(BaseModel):
     tolerance: float
 
 
+class DiagExportBody(BaseModel, extra='forbid'):
+    run_id: StrictStr | None = None
+    open_folder: StrictBool = True
+
+
 class RouteResetBody(BaseModel):
     route_id: str | None = None
 
@@ -306,6 +311,35 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(400, str(exc)) from exc
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+
+    @app.post('/api/runs/export')
+    def runs_export(body: DiagExportBody | None = None):
+        from skibo.diag_export import export_diagnostic_bundle
+        try:
+            env_info = api.environment()
+        except Exception:
+            env_info = None
+        try:
+            result = export_diagnostic_bundle(
+                root,
+                run_id=body.run_id if body else None,
+                environment=env_info,
+                open_folder=bool(body.open_folder) if body else True,
+            )
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+
+    @app.get('/api/runs/export/{filename}')
+    def runs_export_download(filename: str):
+        from skibo.diag_export import resolve_export_file
+        try:
+            target = resolve_export_file(root, filename)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return FileResponse(target, media_type='application/zip', filename=target.name)
 
     @app.get('/api/setup/resources')
     def resource_setup_status():

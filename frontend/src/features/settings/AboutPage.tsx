@@ -128,6 +128,32 @@ export function AboutPage() {
     useUi.getState().setExperimentalUnlocked(false)
     setExperimentMessage('已关闭实验入口。')
   }
+  const [exportingDiag, setExportingDiag] = useState(false)
+  const exportDiag = async () => {
+    if (exportingDiag) return
+    setExportingDiag(true)
+    setMessage('')
+    try {
+      const res = await api.exportDiagnostics({ run_id: null, open_folder: true })
+      const sizeMb = (res.size_bytes / (1024 * 1024)).toFixed(2)
+      if (!res.opened_folder) {
+        const blob = await api.downloadExportBlob(res.filename)
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = res.filename
+        a.click()
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
+      }
+      setMessage(
+        `已导出诊断包 ${res.filename}（${sizeMb} MiB，共 ${res.file_count} 个文件${res.truncated ? '，超出体积上限部分已跳过' : ''}）${res.opened_folder ? '，已在文件夹中选中。' : '。'}`,
+      )
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : '导出诊断包失败。')
+    } finally {
+      setExportingDiag(false)
+    }
+  }
   const copy = async (full = false) => {
     if (!data || stale) return
     if (
@@ -503,6 +529,15 @@ export function AboutPage() {
                 <Button size="sm" variant="outline" disabled={stale} onClick={() => void copy()}>
                   <Copy />
                   复制脱敏摘要
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={exportingDiag}
+                  onClick={() => void exportDiag()}
+                >
+                  <Download />
+                  {exportingDiag ? '正在打包诊断包…' : '导出诊断包（日志+记录+截图）'}
                 </Button>
                 <Button size="sm" variant="ghost" aria-expanded={paths} onClick={() => setPaths(!paths)}>
                   <FolderSearch />

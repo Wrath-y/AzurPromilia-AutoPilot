@@ -295,6 +295,28 @@ export const api = {
     post<import('./types').GithubUpdateDownloadStatus>('/api/updates/download/cancel'),
   updatesApply: () =>
     post<{ ok: true; restarting: boolean; message: string }>('/api/updates/apply'),
+
+  exportDiagnostics: (body?: { run_id?: string | null; open_folder?: boolean }) =>
+    post<{
+      ok: true
+      run_id: string | null
+      filename: string
+      size_bytes: number
+      file_count: number
+      skipped_count: number
+      truncated: boolean
+      opened_folder: boolean
+      download_url: string
+    }>('/api/runs/export', { run_id: body?.run_id ?? null, open_folder: body?.open_folder ?? true }),
+
+  downloadExportBlob: async (filename: string) => {
+    const res = await fetch(`/api/runs/export/${encodeURIComponent(filename)}`, {
+      headers: { 'X-Kibo-Token': token },
+      cache: 'no-store',
+    })
+    if (!res.ok) throw new ApiError(res.status, '下载导出包失败')
+    return res.blob()
+  },
 }
 
 export function wsUrl() {
