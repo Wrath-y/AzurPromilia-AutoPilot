@@ -339,7 +339,7 @@ class SpecialKiboScanTask(BaseGameTask):
 
         self.default_config = {
             "地图": first_map,
-            "截图后端": "bitblt",
+            "截图后端": "wgc",
             "运行模式": "全地图巡航",
             "固定镜头标识": "manual-fixed-camera",
             "巡航控制方式": PATROL_CONTROL_CAMERA,
@@ -414,7 +414,7 @@ class SpecialKiboScanTask(BaseGameTask):
             "小地图朝向算法": "legacy",
         }
         self.config_description = {
-            "截图后端": "前台截图默认使用BitBlt，可切换WGC；停止后修改，下次运行生效。后台运行固定使用WGC。",
+            "截图后端": "前台截图默认使用WGC，可切换BitBlt；停止后修改，下次运行生效。后台运行固定使用WGC。",
             "巡航测试按键时长(秒)": '固定镜头模式单次按键时长上限，范围0.05～2秒；镜头连续飞行不使用此项。',
             "运行模式": self.tr("全地图巡航：自动按规划航线扫描全图并记录目标；录制模式：用于测试或生成新航线的录制模式。"),
             "固定镜头标识": self.tr("视角控制模式标识。飞行巡航期间请勿手动拖拽鼠标旋转镜头，以免偏航。"),
@@ -489,8 +489,8 @@ class SpecialKiboScanTask(BaseGameTask):
             "小地图朝向算法": '选择现有朝向识别、实验识别或仅记录差异的影子对照。',
         }
         self.config_type = {
-            "截图后端": {"type": "drop_down", "options": ["bitblt", "wgc"],
-                         "option_labels": {"bitblt": "BitBlt（默认）", "wgc": "WGC"}},
+            "截图后端": {"type": "drop_down", "options": ["wgc", "bitblt"],
+                         "option_labels": {"wgc": "WGC（默认）", "bitblt": "BitBlt"}},
             "运行模式": {"type": "drop_down", "options": ["全地图巡航", "录制模式"]},
             "地图": {"type": "drop_down", "options": map_names or ["（无地图定义）"]},
             "巡航控制方式": {"type": "drop_down", "options": list(PATROL_CONTROL_OPTIONS)},
@@ -558,7 +558,7 @@ class SpecialKiboScanTask(BaseGameTask):
         override = os.environ.get('SKIBO_CAPTURE_BACKEND')
         if override is not None:
             return normalize_capture_backend(override)
-        value = self.config.get('截图后端', 'bitblt')
+        value = self.config.get('截图后端', 'wgc')
         if not isinstance(value, str) or value not in ('bitblt', 'wgc'):
             raise ValueError('截图后端必须为bitblt或wgc')
         return value

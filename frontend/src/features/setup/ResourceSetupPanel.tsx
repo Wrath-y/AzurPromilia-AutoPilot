@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { Download, RefreshCw, PackageCheck } from 'lucide-react'
+import { Download, ExternalLink, RefreshCw, PackageCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { PRODUCT_OBT_MAP_RELEASE_URL } from '@/lib/product'
 import { useAppRestart, useHealth, useResourceSetup, useResourceSetupStart, useResourceSetupCancel } from '@/lib/queries'
 
 const sourceLink = (value: string) => {
@@ -96,9 +97,18 @@ export function ResourceSetupPanel() {
         </div>}
         <div className="flex flex-wrap items-center gap-3">
           <Button disabled={locked || !chosen.length || data.catalog_status !== 'ready'} onClick={() => start.mutate(chosen.map((item) => item.id))}><Download />{data.status !== 'completed' && (data.progress.tiles_completed ?? 0) > 0 ? '继续下载' : '下载所选地图'}</Button>
+          <a
+            href={PRODUCT_OBT_MAP_RELEASE_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+          >
+            <ExternalLink className="size-4" />
+            前往 GitHub 下载大地图包
+          </a>
           {running && <Button variant="outline" disabled={cancel.isPending || data.status === 'cancelling'} onClick={() => cancel.mutate()}>取消</Button>}
         </div>
-        <p className="text-xs leading-relaxed text-muted-foreground">下载后会校验文件完整性，再拼接与安装地图；不会覆盖你已有的不同版本资源，也不改动你的配置和记录。已有本地地图可以在地图页的"地图管理"里导入。</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">下载后会校验文件完整性，再拼接与安装地图；不会覆盖你已有的不同版本资源，也不改动你的配置和记录。也可从 GitHub 下载整张底图后直接放入程序目录下的 <code className="font-mono">assets\map\</code> 文件夹，或在地图页的"地图管理"里导入。</p>
       </>}
     </section>
   )
