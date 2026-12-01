@@ -1,4 +1,4 @@
-import { Compass, History, Mountain, Palette, PanelLeftClose, PanelLeftOpen, Route, Settings, Sparkles, Sprout } from 'lucide-react'
+import { Compass, Globe, History, Mountain, Palette, PanelLeftClose, PanelLeftOpen, Route, Settings, Sparkles, Sprout } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { Tip } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
@@ -18,6 +18,7 @@ const GROUPS: { title: string; items: { page: Page; label: string; icon: Icon }[
     items: [
       { page: 'patrol', label: '巡航', icon: Compass },
       { page: 'routes', label: '线路', icon: Route },
+      { page: 'routehub', label: '线路库', icon: Globe },
       { page: 'terrain3d', label: '地形', icon: Mountain },
       { page: 'discoveries', label: '发现', icon: Sparkles },
       { page: 'gathering', label: '采集', icon: Sprout },
