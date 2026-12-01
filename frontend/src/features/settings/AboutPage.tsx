@@ -369,12 +369,21 @@ export function AboutPage() {
         <p className="text-xs leading-relaxed text-muted-foreground">
           地图资料来源：
           <a
-            href="https://promilia.wiki/interactive-map/"
+            href="https://wiki.biligame.com/ap/%E6%96%B0%E8%8A%BD%E5%B1%B1%E8%B0%B7%E5%A4%A7%E5%9C%B0%E5%9B%BE"
             target="_blank"
             rel="noreferrer"
             className="ml-1 rounded-sm underline underline-offset-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
           >
-            promilia.wiki
+            BWIKI 新芽山谷大地图
+          </a>
+          <span className="mx-1.5">·</span>
+          <a
+            href="https://wiki.biligame.com/ap/%E5%BC%97%E5%88%A9%E6%96%AF%E5%A4%A7%E5%9C%B0%E5%9B%BE"
+            target="_blank"
+            rel="noreferrer"
+            className="rounded-sm underline underline-offset-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
+          >
+            BWIKI 弗利斯大地图
           </a>
         </p>
         <details className="rounded-lg border p-3">

@@ -15,7 +15,15 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPSHandler
 
 FAKE_NETWORK = ipaddress.ip_network('198.18.0.0/15')
-DOH_DOWNLOAD_HOSTS = frozenset({'ap-tiles.csxylic.com'})
+DOH_DOWNLOAD_HOSTS = frozenset({
+    'wiki-dev-patch-oss.oss-cn-hangzhou.aliyuncs.com',
+    'wiki.biligame.com',
+    'patchwiki.biligame.com',
+    'promilia.wiki',
+    'github.com',
+    'objects.githubusercontent.com',
+    'release-assets.githubusercontent.com',
+})
 DOH_HOST, DOH_IP = 'dns.google', '8.8.8.8'
 MAX_DNS_BYTES = 64 * 1024
 MAX_RECORDS = 32
