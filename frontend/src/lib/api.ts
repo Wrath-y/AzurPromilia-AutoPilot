@@ -293,6 +293,8 @@ export const api = {
     request<import('./types').GithubUpdateDownloadStatus>('/api/updates/download/status', { cache: 'no-store' }),
   updatesDownloadCancel: () =>
     post<import('./types').GithubUpdateDownloadStatus>('/api/updates/download/cancel'),
+  updatesApply: () =>
+    post<{ ok: true; restarting: boolean; message: string }>('/api/updates/apply'),
 }
 
 export function wsUrl() {

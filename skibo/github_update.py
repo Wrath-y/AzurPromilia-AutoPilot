@@ -3,13 +3,19 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import threading
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
+import zipfile
 
 GITHUB_OWNER = 'xeKapw'
 GITHUB_REPO = 'AzurPromilia-AutoPilot'
@@ -217,3 +223,91 @@ class UpdateDownloader:
             with self._lock:
                 self._state['status'] = 'error'
                 self._state['error'] = f'下载失败：{exc}'
+
+    def apply_downloaded(self) -> dict:
+        """解压已下载的 Release ZIP，启动独立更新脚本覆盖程序文件（保留大地图与用户数据）并自动重启。"""
+        with self._lock:
+            if self._state.get('status') != 'done' or not self._state.get('saved_path'):
+                raise RuntimeError('尚未完成更新包下载，请先下载更新包。')
+            zip_path = Path(self._state['saved_path']).resolve()
+
+        downloads_dir = (self.data_root / 'downloads').resolve()
+        if not zip_path.is_file() or zip_path.parent != downloads_dir or zip_path.suffix.lower() != '.zip':
+            raise ValueError('更新包路径无效或文件不存在。')
+
+        if not getattr(sys, 'frozen', False):
+            raise RuntimeError('当前为源码运行模式，不支持原地覆盖 EXE；请使用 git pull 更新，或手动解压下载目录中的更新包。')
+
+        install_dir = Path(sys.executable).resolve().parent
+        exe_path = Path(sys.executable).resolve()
+        if not (install_dir / '_internal').is_dir():
+            raise RuntimeError('未检测到标准打包目录结构，为安全起见已取消自动覆盖，请手动解压更新包。')
+
+        staging_dir = downloads_dir / '_staging_update'
+        if staging_dir.exists():
+            shutil.rmtree(staging_dir, ignore_errors=True)
+        staging_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            with zipfile.ZipFile(zip_path, 'r') as zf:
+                bad = zf.testzip()
+                if bad is not None:
+                    raise RuntimeError(f'更新包校验失败（文件损坏：{bad}），请重新下载。')
+                for member in zf.infolist():
+                    target = (staging_dir / member.filename).resolve()
+                    if not target.is_relative_to(staging_dir.resolve()):
+                        raise ValueError('更新包包含非法路径，已中止安装。')
+                zf.extractall(staging_dir)
+        except Exception:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+            raise
+
+        src_root = staging_dir
+        if not (src_root / '_internal').is_dir():
+            candidates = [p for p in staging_dir.iterdir() if p.is_dir() and (p / '_internal').is_dir()]
+            if len(candidates) != 1:
+                shutil.rmtree(staging_dir, ignore_errors=True)
+                raise RuntimeError('更新包目录结构不符，请手动解压安装。')
+            src_root = candidates[0]
+
+        pid = os.getpid()
+        script_path = Path(tempfile.gettempdir()) / f'apap_update_{pid}.cmd'
+        script = f"""@echo off
+chcp 65001 >nul
+set "PID={pid}"
+set "SRC={src_root}"
+set "DST={install_dir}"
+set "EXE={exe_path}"
+set "STAGE={staging_dir}"
+
+:wait_loop
+tasklist /FI "PID eq %PID%" 2>nul | find /I "%PID%" >nul
+if not errorlevel 1 (
+    timeout /t 1 /nobreak >nul
+    goto wait_loop
+)
+
+timeout /t 1 /nobreak >nul
+robocopy "%SRC%" "%DST%" /E /R:3 /W:1 /NFL /NDL /NJH /NJS /XD "downloads" "logs" "runs" "recordings" "desktop-profile" "resource_setup" "user_data" /XF "config.json" "user_config.json" "sprout_valley.png" "felis.png" >nul
+rmdir /S /Q "%STAGE%" >nul 2>&1
+start "" "%EXE%"
+del "%~f0" >nul 2>&1
+"""
+        script_path.write_text(script, encoding='utf-8')
+
+        creation_flags = 0x00000008 | 0x00000200 | 0x08000000
+        subprocess.Popen(
+            ['cmd.exe', '/c', str(script_path)],
+            creationflags=creation_flags,
+            close_fds=True,
+        )
+
+        def _exit_soon():
+            time.sleep(0.7)
+            os._exit(0)
+
+        threading.Thread(target=_exit_soon, name='apap-update-exit', daemon=True).start()
+        return {
+            'ok': True,
+            'restarting': True,
+            'message': '更新已就绪，程序将在 1 秒后自动关闭、覆盖更新并重新启动（已有大地图与个人配置将被保留）。',
+        }

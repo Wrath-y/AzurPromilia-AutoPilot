@@ -37,6 +37,8 @@ export function AboutPage() {
   const [message, setMessage] = useState('')
   const [experimentMessage, setExperimentMessage] = useState('')
   const [updateChecking, setUpdateChecking] = useState(false)
+  const [updateApplying, setUpdateApplying] = useState(false)
+  const [updateApplyMessage, setUpdateApplyMessage] = useState('')
   const [updateError, setUpdateError] = useState('')
   const [updateInfo, setUpdateInfo] = useState<GithubUpdateCheckResponse | null>(null)
   const [downloadStatus, setDownloadStatus] = useState<GithubUpdateDownloadStatus | null>(null)
@@ -83,6 +85,29 @@ export function AboutPage() {
       setDownloadStatus(next)
     } catch {
       // ignore cancel errors
+    }
+  }
+
+  const applyUpdate = async () => {
+    if (
+      !(await confirmAction(
+        '即将关闭当前程序、自动覆盖新版本程序文件并重新启动。已有大地图底图、个人配置和巡航记录会被保留。确认立即更新？',
+        {
+          title: '安装更新并重启',
+          confirmText: '立即更新并重启',
+        },
+      ))
+    )
+      return
+    setUpdateApplying(true)
+    setUpdateError('')
+    setUpdateApplyMessage('')
+    try {
+      const res = await api.updatesApply()
+      setUpdateApplyMessage(res.message || '正在应用更新并重启程序…')
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : '应用更新失败，可手动解压下载包。')
+      setUpdateApplying(false)
     }
   }
 
@@ -303,9 +328,23 @@ export function AboutPage() {
               </div>
             )}
             {downloadStatus.status === 'done' && downloadStatus.saved_path && (
-              <p className="break-all text-muted-foreground">
-                已保存至：<span className="font-mono text-foreground">{downloadStatus.saved_path}</span>（解压到新目录后即可使用）
-              </p>
+              <div className="space-y-2">
+                <p className="break-all text-muted-foreground">
+                  已保存至：<span className="font-mono text-foreground">{downloadStatus.saved_path}</span>
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="button" size="sm" disabled={updateApplying} onClick={() => void applyUpdate()}>
+                    <RefreshCw className={updateApplying ? 'animate-spin' : ''} />
+                    {updateApplying ? '正在安装并重启…' : '立即安装更新并重启'}
+                  </Button>
+                  <span className="text-muted-foreground">自动保留已有大地图与个人配置</span>
+                </div>
+                {updateApplyMessage && (
+                  <p role="status" className="text-xs font-medium text-primary">
+                    {updateApplyMessage}
+                  </p>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -328,7 +367,7 @@ export function AboutPage() {
           所使用的游戏图片、动画、音频及原文文本，其版权均属于上海蛮啾网络科技有限公司。
         </p>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          地图与资料来源：
+          地图资料来源：
           <a
             href="https://promilia.wiki/interactive-map/"
             target="_blank"
@@ -336,15 +375,6 @@ export function AboutPage() {
             className="ml-1 rounded-sm underline underline-offset-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
           >
             promilia.wiki
-          </a>
-          <span className="mx-1.5">·</span>
-          <a
-            href="https://ap-map.csxylic.com/"
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-sm underline underline-offset-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
-          >
-            ap-map.csxylic.com
           </a>
         </p>
         <details className="rounded-lg border p-3">

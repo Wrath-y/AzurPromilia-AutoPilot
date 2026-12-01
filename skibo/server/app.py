@@ -299,6 +299,14 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
     def updates_download_cancel():
         return JSONResponse(update_downloader.cancel(), headers={'Cache-Control': 'no-store'})
 
+    @app.post('/api/updates/apply')
+    def updates_apply():
+        try:
+            result = update_downloader.apply_downloaded()
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+
     @app.get('/api/setup/resources')
     def resource_setup_status():
         return JSONResponse(api.resource_setup_status(), headers={'Cache-Control': 'no-store'})
