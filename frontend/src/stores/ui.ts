@@ -30,6 +30,8 @@ interface UiState {
   mapTouched: boolean
   recordingGuide: boolean
   setRecordingGuide: (open: boolean) => void
+  routeHubIntent: 'upload' | null
+  setRouteHubIntent: (intent: 'upload' | null) => void
   persistentCoordinates: boolean
   persistentScan: boolean
   lastRoutes: UiPreferences['last_routes']
@@ -99,6 +101,8 @@ export const useUi = create<UiState>()(
       setRecordingGuide: recordingGuide => {
         if (!recordingGuide || (!useRouteDraft.getState().saving && !isTaskActive(useEngine.getState().snapshot))) set({ recordingGuide })
       },
+      routeHubIntent: null,
+      setRouteHubIntent: routeHubIntent => set({ routeHubIntent }),
       persistentCoordinates: false,
       persistentScan: false,
       lastRoutes: {},

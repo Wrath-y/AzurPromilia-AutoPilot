@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Copy, Download, Ellipsis, Footprints, ListChecks, LocateFixed, Plane, Plus, RotateCcw, Save, Trash2, Upload, Video } from 'lucide-react'
+import { CloudUpload, Copy, Download, Ellipsis, Eraser, Footprints, ListChecks, LocateFixed, Plane, Plus, RotateCcw, Save, Trash2, Upload, Video } from 'lucide-react'
 import { ApiError } from '@/lib/api'
 import { hasDialog, confirmAction } from '@/lib/dialogs'
 import { departureAltitudeWarnings, isRecordedRoute, shortRouteId } from '@/lib/route-departure'
@@ -11,7 +11,6 @@ import { confirmRouteLeave, copyRoute, newId, numericProblems, useRouteDraft, ty
 import { deleteRecordedPoints, routeDocumentVersion, sameRecordedVertical } from '@/lib/recorded-edit'
 import { useUi } from '@/stores/ui'
 import { useEngine } from '@/stores/engine'
-import { Section } from '@/components/shell/Panel'
 import { MapReadinessPanel } from '@/components/shell/MapReadinessPanel'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -22,7 +21,6 @@ import { WaypointTimeline } from './WaypointTimeline'
 import { WaypointProperties } from './WaypointProperties'
 import { WaypointTools } from './WaypointTools'
 import { RouteProblems } from './RouteProblems'
-import { RouteSources } from './RouteSources'
 import { RecordingPanel } from './RecordingPanel'
 import { RecordedTrackEditor } from './RecordedTrackEditor'
 import { combinePlaybackIssues, isPlaybackRunnable } from './PlaybackStatus'
@@ -213,8 +211,16 @@ export function RoutesPanel() {
       const url = URL.createObjectURL(new Blob([JSON.stringify(doc, null, current.input_track ? undefined : 2)], { type: 'application/json' }))
       const anchor = document.createElement('a'); anchor.href = url; anchor.download = `patrol-route-${current.id}.json`; anchor.click()
       setTimeout(() => URL.revokeObjectURL(url), 1000); setMessage(isDraft ? '当前草稿已校验并导出，未写入航线库。' : '已保存线路已校验并导出。')
-    } catch (error) { setMessage(`导出失败：${error instanceof Error ? error.message : '未知错误'}`) }
+      return true
+    } catch (error) { setMessage(`导出失败：${error instanceof Error ? error.message : '未知错误'}`); return false }
     finally { draft.setSaving(false) }
+  }
+  const uploadToRouteHub = async () => {
+    const ok = await exportFile()
+    if (!ok) return
+    setMoreOpen(false)
+    useUi.getState().setRouteHubIntent('upload')
+    await useUi.getState().setPage('routehub')
   }
   const remove = async () => {
     if (busy || !route || !point) return
@@ -248,17 +254,56 @@ export function RoutesPanel() {
         <Button size="sm" variant="ghost" className="w-full justify-start" onClick={() => { useUi.getState().setRouteMode('record'); useUi.getState().setRecordingGuide(true); setNewOpen(false) }}><Video />新建手动录制</Button>
         <Button size="sm" variant="ghost" className="w-full justify-start" disabled={!route} onClick={() => void create('copy')}><Copy />复制当前线路</Button>
       </PopoverContent></Popover>
-      <Popover open={moreOpen} onOpenChange={setMoreOpen}><PopoverTrigger asChild><Button size="icon-sm" variant="ghost" className="size-7" aria-label="线路更多操作" title="导入导出与线路管理" disabled={busy}><Ellipsis className="size-3.5" /></Button></PopoverTrigger><PopoverContent aria-label="线路管理" onInteractOutside={event => { if (hasDialog()) event.preventDefault() }} className="max-h-[75vh] w-[min(360px,calc(100vw-20px))] overflow-y-auto p-4">
-        <h2 className="mb-3 text-sm font-semibold">线路管理</h2><fieldset disabled={busy}>
-          <RouteSources key={mid} mid={mid} onAdopt={() => setMoreOpen(false)} />
-          <Section title="导入导出" className="border-t pt-3"><div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => file.current?.click()}><Upload />导入</Button><Button size="sm" variant="outline" disabled={!route || route.waypoints.length < 2 || !!inputProblems.length} onClick={() => void exportFile()}><Download />导出</Button><input ref={file} type="file" accept=".json,application/json" aria-label="导入线路 JSON" className="hidden" onChange={event => void importFile(event.target.files?.[0])} /></div></Section>
-          <Section title="清除与重置" className="border-t pt-3"><div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="ghost" disabled={recorded || !route?.waypoints.length} onClick={async () => { if (await confirmAction('清空当前草稿航点？可撤销，保存前不影响线路库。')) { draft.clearPoints(); setMoreOpen(false) } }}>清空航点</Button>
-            <Button size="sm" variant="ghost" disabled={readonly || !route?.is_default} onClick={() => route && void run({ action: 'reset', rid: route.id })}>重置本条</Button>
-            <Button size="sm" variant="ghost" disabled={readonly} onClick={() => void run({ action: 'reset', rid: null })}><RotateCcw />恢复出厂</Button>
-            <Button size="sm" variant="ghost" className="text-destructive" disabled={readonly || !route || route.is_default || !allLibrary.some(r => r.id === route.id)} onClick={() => route && void run({ action: 'delete', rid: route.id })}>删除线路</Button>
-          </div></Section>
-        </fieldset></PopoverContent></Popover>
+      <Popover open={moreOpen} onOpenChange={setMoreOpen}><PopoverTrigger asChild><Button size="icon-sm" variant="ghost" className="size-7" aria-label="线路更多操作" title="线路管理、导入导出与分享" disabled={busy}><Ellipsis className="size-3.5" /></Button></PopoverTrigger><PopoverContent align="end" aria-label="线路管理" onInteractOutside={event => { if (hasDialog()) event.preventDefault() }} className="w-64 p-2">
+        <fieldset disabled={busy} className="space-y-2">
+          <div className="px-2 pt-1 pb-0.5 text-[11px] font-medium text-muted-foreground">分享到社区</div>
+          <Button
+            size="sm"
+            className="h-8 w-full justify-start gap-2 text-xs"
+            disabled={!route || route.waypoints.length < 2 || !!inputProblems.length}
+            onClick={() => void uploadToRouteHub()}
+          >
+            <CloudUpload className="size-3.5" />
+            导出并上传到线路库
+          </Button>
+          <p className="px-2 text-[11px] leading-snug text-muted-foreground">
+            先自动导出当前线路 JSON，随后跳转线路库打开上传弹窗。
+          </p>
+
+          <div className="border-t pt-2">
+            <div className="mb-1.5 px-2 text-[11px] font-medium text-muted-foreground">本地文件</div>
+            <div className="grid grid-cols-2 gap-1.5 px-1">
+              <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs" onClick={() => file.current?.click()}>
+                <Upload className="size-3.5" />
+                导入
+              </Button>
+              <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs" disabled={!route || route.waypoints.length < 2 || !!inputProblems.length} onClick={() => void exportFile()}>
+                <Download className="size-3.5" />
+                导出
+              </Button>
+              <input ref={file} type="file" accept=".json,application/json" aria-label="导入线路 JSON" className="hidden" onChange={event => void importFile(event.target.files?.[0])} />
+            </div>
+          </div>
+
+          <div className="border-t pt-2">
+            <div className="mb-1 px-2 text-[11px] font-medium text-muted-foreground">维护与重置</div>
+            <div className="flex flex-col gap-0.5">
+              <Button size="sm" variant="ghost" className="h-8 w-full justify-start gap-2 px-2 text-xs" disabled={recorded || !route?.waypoints.length} onClick={async () => { if (await confirmAction('清空当前草稿航点？可撤销，保存前不影响线路库。')) { draft.clearPoints(); setMoreOpen(false) } }}>
+                <Eraser className="size-3.5 text-muted-foreground" />
+                清空当前航点
+              </Button>
+              <Button size="sm" variant="ghost" className="h-8 w-full justify-start gap-2 px-2 text-xs" disabled={readonly || !route?.is_default} onClick={() => route && void run({ action: 'reset', rid: route.id })}>
+                <RotateCcw className="size-3.5 text-muted-foreground" />
+                重置本条为默认
+              </Button>
+              <Button size="sm" variant="ghost" className="h-8 w-full justify-start gap-2 px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={readonly} onClick={() => void run({ action: 'reset', rid: null })}>
+                <RotateCcw className="size-3.5" />
+                恢复全部出厂线路
+              </Button>
+            </div>
+          </div>
+        </fieldset>
+      </PopoverContent></Popover>
     </div>
     <div className="flex min-h-0 flex-1 flex-col">
       {(error || message || validation || departureWarnings.length > 0 || taskLocked) && <div className="max-h-20 shrink-0 space-y-1 overflow-y-auto px-3 pt-1.5 pb-1 text-xs">

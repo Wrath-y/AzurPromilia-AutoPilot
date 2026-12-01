@@ -1,14 +1,28 @@
 import { ExternalLink, Globe, RefreshCw } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { useUi } from '@/stores/ui'
 
 export const ROUTE_HUB_URL = 'https://ap.88480721.xyz/'
 
 export function RouteHubPage() {
+  const intent = useUi((s) => s.routeHubIntent)
+  const setIntent = useUi((s) => s.setRouteHubIntent)
   const [reloadKey, setReloadKey] = useState(0)
   const [loaded, setLoaded] = useState(false)
+  const [activeAction, setActiveAction] = useState<'upload' | null>(intent)
+  useEffect(() => {
+    if (intent) {
+      setActiveAction(intent)
+      setLoaded(false)
+      setReloadKey((k) => k + 1)
+      setIntent(null)
+    }
+  }, [intent, setIntent])
   const isDark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
-  const iframeSrc = `${ROUTE_HUB_URL}?theme=${isDark ? 'dark' : 'light'}&_r=${reloadKey}`
+  const params = new URLSearchParams({ theme: isDark ? 'dark' : 'light', _r: String(reloadKey) })
+  if (activeAction) params.set('action', activeAction)
+  const iframeSrc = `${ROUTE_HUB_URL}?${params.toString()}`
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
