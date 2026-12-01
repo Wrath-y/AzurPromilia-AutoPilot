@@ -102,8 +102,8 @@ export function Rail() {
         ) : (
           <>
             <BrandMark size={46} className="shrink-0" />
-            <div className="min-w-0 flex-1" title={PRODUCT_NAME}>
-              <BrandWordmark className="max-w-[120px]" />
+            <div className="min-w-0 flex-1" title={`${PRODUCT_NAME}`}>
+              <BrandWordmark />
             </div>
             <CollapseButton icon={PanelLeftClose} onClick={toggleNav} label="收起侧栏" />
           </>

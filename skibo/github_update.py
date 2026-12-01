@@ -288,21 +288,26 @@ try {{
     New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
     Add-Content -Path $log -Encoding UTF8 -Value ("[" + (Get-Date -Format 's') + "] Update helper started for PID=$oldPid")
 
-    # Wait up to 15s for old process to exit cleanly
-    for ($i = 0; $i -lt 30; $i++) {{
-        $p = Get-Process -Id $oldPid -ErrorAction SilentlyContinue
-        if (-not $p) {{ break }}
+    # Wait up to 12s for old process & any same-dir APAP processes to exit cleanly
+    $dstNorm = [System.IO.Path]::GetFullPath($dst).TrimEnd('\') + '\'
+    for ($i = 0; $i -lt 24; $i++) {{
+        $alive = @(Get-Process -Id $oldPid -ErrorAction SilentlyContinue)
+        if ($alive.Count -eq 0) {{ break }}
         Start-Sleep -Milliseconds 500
     }}
-    $still = Get-Process -Id $oldPid -ErrorAction SilentlyContinue
-    if ($still) {{
-        Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 800
+    # Force close any lingering APAP executable still locking files inside $dst
+    Get-Process -ErrorAction SilentlyContinue | Where-Object {{
+        try {{
+            $_.Path -and $_.Path.StartsWith($dstNorm, [System.StringComparison]::OrdinalIgnoreCase)
+        }} catch {{ $false }}
+    }} | ForEach-Object {{
+        Add-Content -Path $log -Encoding UTF8 -Value ("[" + (Get-Date -Format 's') + "] Stopping lingering PID=" + $_.Id + " (" + $_.ProcessName + ")")
+        Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
     }}
-    Start-Sleep -Milliseconds 500
+    Start-Sleep -Milliseconds 800
 
     $rcArgs = @(
-        $src, $dst, '/E', '/R:4', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS',
+        $src, $dst, '/E', '/IS', '/IT', '/R:5', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS',
         '/XD', 'downloads', 'logs', 'runs', 'recordings', 'desktop-profile', 'resource_setup', 'user_data', 'exports', 'configs', 'checkpoints',
         '/XF', 'config.json', 'user_config.json', 'sprout_valley.png', 'felis.png'
     )
