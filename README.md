@@ -4,7 +4,7 @@
 
 _飞遍星原，记录每一次特别的发现。_
 
-[![Version](https://img.shields.io/badge/Release-v0.2.0--75.4-6366F1)](https://github.com/xeKapw/AzurPromilia-AutoPilot/releases/latest)
+[![Version](https://img.shields.io/badge/Release-v0.2.1--75.5-6366F1)](https://github.com/xeKapw/AzurPromilia-AutoPilot/releases/latest)
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![License](https://img.shields.io/badge/License-AGPL--3.0--only-blue)
@@ -31,13 +31,13 @@ _飞遍星原，记录每一次特别的发现。_
 
 > **运行要求**：Windows 10 / 11、游戏分辨率 **`1920×1080`**、游戏内 **小地图锁定模式** 为 **锁定方向**，并安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)（Win11 通常自带）。
 
-1. 前往 [**Releases**](https://github.com/xeKapw/AzurPromilia-AutoPilot/releases/latest) 下载最新的压缩包（如 `AzurPromilia-AutoPilot-v0.2.0-75.4.zip`），解压到不含特殊字符的独立目录。
+1. 前往 [**Releases**](https://github.com/xeKapw/AzurPromilia-AutoPilot/releases/latest) 下载最新的压缩包（如 `AzurPromilia-AutoPilot-v0.2.1-75.5.zip`），解压到不含特殊字符的独立目录。
 2. 双击 **`APAP-实机.exe`**（需要管理员权限以便向游戏窗口发送控制输入）启动软件。
 3. **准备大地图底图（二选一）**：
    - **方式 A（软件内一键下载）**：在软件左侧进入 **「设置 → 运行资源」**，点击下载新芽山谷 / 弗利斯地图（来自 `promilia.wiki`）。
    - **方式 B（GitHub 手动下载）**：前往 [**公测大地图资源包 (OBT)**](https://github.com/xeKapw/AzurPromilia-AutoPilot/releases/tag/obt) 下载 `sprout_valley.png` 与 `felis.png`，放入解压目录下的 **`assets\map\`** 文件夹，重启软件即可：
      ```text
-     AzurPromilia-AutoPilot-v0.2.0-75.4\
+     AzurPromilia-AutoPilot-v0.2.1-75.5\
      └── assets\
          └── map\
              ├── sprout_valley.png
