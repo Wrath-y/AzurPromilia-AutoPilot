@@ -270,33 +270,68 @@ class UpdateDownloader:
             src_root = candidates[0]
 
         pid = os.getpid()
-        script_path = Path(tempfile.gettempdir()) / f'apap_update_{pid}.cmd'
-        script = f"""@echo off
-chcp 65001 >nul
-set "PID={pid}"
-set "SRC={src_root}"
-set "DST={install_dir}"
-set "EXE={exe_path}"
-set "STAGE={staging_dir}"
+        script_path = Path(tempfile.gettempdir()) / f'apap_update_{pid}.ps1'
+        log_path = install_dir / 'logs' / f'update-{pid}.log'
 
-:wait_loop
-tasklist /FI "PID eq %PID%" 2>nul | find /I "%PID%" >nul
-if not errorlevel 1 (
-    timeout /t 1 /nobreak >nul
-    goto wait_loop
-)
+        def _ps_quote(value: str) -> str:
+            return "'" + value.replace("'", "''") + "'"
 
-timeout /t 1 /nobreak >nul
-robocopy "%SRC%" "%DST%" /E /R:3 /W:1 /NFL /NDL /NJH /NJS /XD "downloads" "logs" "runs" "recordings" "desktop-profile" "resource_setup" "user_data" /XF "config.json" "user_config.json" "sprout_valley.png" "felis.png" >nul
-rmdir /S /Q "%STAGE%" >nul 2>&1
-start "" "%EXE%"
-del "%~f0" >nul 2>&1
+        script = f"""$ErrorActionPreference = 'Continue'
+$oldPid = {pid}
+$src = {_ps_quote(str(src_root))}
+$dst = {_ps_quote(str(install_dir))}
+$exe = {_ps_quote(str(exe_path))}
+$stage = {_ps_quote(str(staging_dir))}
+$log = {_ps_quote(str(log_path))}
+
+try {{
+    New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
+    Add-Content -Path $log -Encoding UTF8 -Value ("[" + (Get-Date -Format 's') + "] Update helper started for PID=$oldPid")
+
+    # Wait up to 15s for old process to exit cleanly
+    for ($i = 0; $i -lt 30; $i++) {{
+        $p = Get-Process -Id $oldPid -ErrorAction SilentlyContinue
+        if (-not $p) {{ break }}
+        Start-Sleep -Milliseconds 500
+    }}
+    $still = Get-Process -Id $oldPid -ErrorAction SilentlyContinue
+    if ($still) {{
+        Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 800
+    }}
+    Start-Sleep -Milliseconds 500
+
+    $rcArgs = @(
+        $src, $dst, '/E', '/R:4', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS',
+        '/XD', 'downloads', 'logs', 'runs', 'recordings', 'desktop-profile', 'resource_setup', 'user_data', 'exports', 'configs', 'checkpoints',
+        '/XF', 'config.json', 'user_config.json', 'sprout_valley.png', 'felis.png'
+    )
+    $rc = Start-Process -FilePath 'robocopy.exe' -ArgumentList $rcArgs -Wait -PassThru -WindowStyle Hidden
+    Add-Content -Path $log -Encoding UTF8 -Value ("[" + (Get-Date -Format 's') + "] robocopy exit=" + $rc.ExitCode)
+
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    Start-Process -FilePath $exe -WorkingDirectory $dst
+    Add-Content -Path $log -Encoding UTF8 -Value ("[" + (Get-Date -Format 's') + "] Relaunched: $exe")
+}} catch {{
+    Add-Content -Path $log -Encoding UTF8 -Value ("[" + (Get-Date -Format 's') + "] ERROR: " + $_.Exception.Message)
+}} finally {{
+    Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+}}
 """
-        script_path.write_text(script, encoding='utf-8')
+        # UTF-8 with BOM so Windows PowerShell 5.1 reads Chinese paths cleanly
+        script_path.write_text(script, encoding='utf-8-sig')
 
-        creation_flags = 0x00000008 | 0x00000200 | 0x08000000
+        # Use CREATE_NO_WINDOW (0x08000000) + CREATE_NEW_PROCESS_GROUP (0x00000200), NEVER mix with DETACHED_PROCESS
+        creation_flags = 0x00000200 | 0x08000000
         subprocess.Popen(
-            ['cmd.exe', '/c', str(script_path)],
+            [
+                'powershell.exe',
+                '-NoProfile',
+                '-NonInteractive',
+                '-WindowStyle', 'Hidden',
+                '-ExecutionPolicy', 'Bypass',
+                '-File', str(script_path),
+            ],
             creationflags=creation_flags,
             close_fds=True,
         )
@@ -309,5 +344,5 @@ del "%~f0" >nul 2>&1
         return {
             'ok': True,
             'restarting': True,
-            'message': '更新已就绪，程序将在 1 秒后自动关闭、覆盖更新并重新启动（已有大地图与个人配置将被保留）。',
+            'message': '更新已就绪，程序将在 1 秒后自动关闭、静默覆盖更新并重新启动（已有大地图与个人配置将被保留）。',
         }
