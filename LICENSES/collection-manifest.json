@@ -1,0 +1,2919 @@
+{
+  "schema": 1,
+  "collected_at": "2026-11-13T07:05:02.568708+00:00",
+  "scope": "锁内组件原文＋明确版本/制品关联的原生组件通知；历史安装、官方发行包及标签来源分别注明，不代表最终制品权利放行",
+  "redistribution_approved": false,
+  "locks": {
+    "uv": "6c323e629c5da6c5b63eb4f90b77316cd3622c38b4a46d1c67a8f5caa6d6f5e0",
+    "npm": "b0ca110d7bcf14435270918aa81f93f9494f28373c58ca03a238277832d91063"
+  },
+  "packages": [
+    {
+      "ecosystem": "npm",
+      "name": "@floating-ui/core",
+      "version": "1.8.0",
+      "license": "MIT",
+      "files": [
+        "npm/@floating-ui__core-1.8.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@floating-ui/dom",
+      "version": "1.8.0",
+      "license": "MIT",
+      "files": [
+        "npm/@floating-ui__dom-1.8.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@floating-ui/react-dom",
+      "version": "2.1.9",
+      "license": "MIT",
+      "files": [
+        "npm/@floating-ui__react-dom-2.1.9/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@floating-ui/utils",
+      "version": "0.2.12",
+      "license": "MIT",
+      "files": [
+        "npm/@floating-ui__utils-0.2.12/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/number",
+      "version": "1.1.3",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__number-1.1.3/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/primitive",
+      "version": "1.2.0",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__primitive-1.2.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-accessible-icon",
+      "version": "1.2.0",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-accessible-icon-1.2.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-accordion",
+      "version": "1.3.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-accordion-1.3.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-alert-dialog",
+      "version": "1.2.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-alert-dialog-1.2.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-arrow",
+      "version": "1.1.17",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-arrow-1.1.17/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-aspect-ratio",
+      "version": "1.2.0",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-aspect-ratio-1.2.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-avatar",
+      "version": "1.3.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-avatar-1.3.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-checkbox",
+      "version": "1.4.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-checkbox-1.4.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-collapsible",
+      "version": "1.2.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-collapsible-1.2.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-collection",
+      "version": "1.2.0",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-collection-1.2.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-compose-refs",
+      "version": "1.1.5",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-compose-refs-1.1.5/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-context",
+      "version": "1.3.0",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-context-1.3.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-context-menu",
+      "version": "2.4.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-context-menu-2.4.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-dialog",
+      "version": "1.3.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-dialog-1.3.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-direction",
+      "version": "1.2.0",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-direction-1.2.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-dismissable-layer",
+      "version": "1.2.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-dismissable-layer-1.2.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-dropdown-menu",
+      "version": "2.2.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-dropdown-menu-2.2.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-focus-guards",
+      "version": "1.2.0",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-focus-guards-1.2.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-focus-scope",
+      "version": "1.3.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-focus-scope-1.3.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-form",
+      "version": "0.3.0",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-form-0.3.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-hover-card",
+      "version": "1.2.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-hover-card-1.2.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-id",
+      "version": "1.1.4",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-id-1.1.4/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-label",
+      "version": "2.1.17",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-label-2.1.17/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-menu",
+      "version": "2.2.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-menu-2.2.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-menubar",
+      "version": "1.2.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-menubar-1.2.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-navigation-menu",
+      "version": "1.4.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-navigation-menu-1.4.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-one-time-password-field",
+      "version": "0.2.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-one-time-password-field-0.2.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-password-toggle-field",
+      "version": "0.2.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-password-toggle-field-0.2.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-popover",
+      "version": "1.3.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-popover-1.3.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-popper",
+      "version": "1.4.0",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-popper-1.4.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-portal",
+      "version": "1.2.0",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-portal-1.2.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-presence",
+      "version": "1.1.11",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-presence-1.1.11/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-primitive",
+      "version": "2.2.0",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-primitive-2.2.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-progress",
+      "version": "1.2.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-progress-1.2.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-radio-group",
+      "version": "1.5.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-radio-group-1.5.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-roving-focus",
+      "version": "1.2.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-roving-focus-1.2.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-scroll-area",
+      "version": "1.4.0",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-scroll-area-1.4.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-select",
+      "version": "2.4.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-select-2.4.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-separator",
+      "version": "1.2.0",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-separator-1.2.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-slider",
+      "version": "1.6.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-slider-1.6.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-slot",
+      "version": "1.5.0",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-slot-1.5.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-switch",
+      "version": "1.4.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-switch-1.4.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-tabs",
+      "version": "1.2.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-tabs-1.2.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-toast",
+      "version": "1.3.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-toast-1.3.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-toggle",
+      "version": "1.2.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-toggle-1.2.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-toggle-group",
+      "version": "1.2.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-toggle-group-1.2.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-toolbar",
+      "version": "1.2.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-toolbar-1.2.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-tooltip",
+      "version": "1.4.1",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-tooltip-1.4.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-use-callback-ref",
+      "version": "1.1.5",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-use-callback-ref-1.1.5/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-use-controllable-state",
+      "version": "1.3.0",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-use-controllable-state-1.3.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-use-effect-event",
+      "version": "0.0.5",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-use-effect-event-0.0.5/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-use-escape-keydown",
+      "version": "1.1.6",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-use-escape-keydown-1.1.6/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-use-is-hydrated",
+      "version": "0.1.3",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-use-is-hydrated-0.1.3/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-use-layout-effect",
+      "version": "1.1.4",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-use-layout-effect-1.1.4/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-use-previous",
+      "version": "1.1.4",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-use-previous-1.1.4/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-use-rect",
+      "version": "1.1.4",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-use-rect-1.1.4/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-use-size",
+      "version": "1.1.5",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-use-size-1.1.5/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-visually-hidden",
+      "version": "1.2.13",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__react-visually-hidden-1.2.13/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/rect",
+      "version": "1.1.3",
+      "license": "MIT",
+      "files": [
+        "npm/@radix-ui__rect-1.1.3/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@tanstack/query-core",
+      "version": "5.104.5",
+      "license": "MIT",
+      "files": [
+        "npm/@tanstack__query-core-5.104.5/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@tanstack/react-query",
+      "version": "5.104.5",
+      "license": "MIT",
+      "files": [
+        "npm/@tanstack__react-query-5.104.5/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@types/react",
+      "version": "19.3.0",
+      "license": "MIT",
+      "files": [
+        "npm/@types__react-19.3.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@types/react-dom",
+      "version": "19.3.0",
+      "license": "MIT",
+      "files": [
+        "npm/@types__react-dom-19.3.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "aria-hidden",
+      "version": "1.2.6",
+      "license": "MIT",
+      "files": [
+        "npm/aria-hidden-1.2.6/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "class-variance-authority",
+      "version": "0.7.1",
+      "license": "Apache-2.0",
+      "files": [
+        "npm/class-variance-authority-0.7.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "clsx",
+      "version": "2.1.1",
+      "license": "MIT",
+      "files": [
+        "npm/clsx-2.1.1/license"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "csstype",
+      "version": "3.2.3",
+      "license": "MIT",
+      "files": [
+        "npm/csstype-3.2.3/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "detect-node-es",
+      "version": "1.1.0",
+      "license": "MIT",
+      "files": [
+        "npm/detect-node-es-1.1.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "get-nonce",
+      "version": "1.0.1",
+      "license": "MIT",
+      "files": [
+        "npm/get-nonce-1.0.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "leaflet",
+      "version": "1.9.4",
+      "license": "BSD-2-Clause",
+      "files": [
+        "npm/leaflet-1.9.4/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "lucide-react",
+      "version": "1.61.0",
+      "license": "ISC",
+      "files": [
+        "npm/lucide-react-1.61.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "radix-ui",
+      "version": "1.8.1",
+      "license": "MIT",
+      "files": [
+        "npm/radix-ui-1.8.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "react",
+      "version": "19.3.1",
+      "license": "MIT",
+      "files": [
+        "npm/react-19.3.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "react-dom",
+      "version": "19.3.1",
+      "license": "MIT",
+      "files": [
+        "npm/react-dom-19.3.1/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "react-remove-scroll",
+      "version": "2.7.2",
+      "license": "MIT",
+      "files": [
+        "npm/react-remove-scroll-2.7.2/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "react-remove-scroll-bar",
+      "version": "2.3.8",
+      "license": "MIT",
+      "files": [],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "react-style-singleton",
+      "version": "2.2.3",
+      "license": "MIT",
+      "files": [
+        "npm/react-style-singleton-2.2.3/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "scheduler",
+      "version": "0.28.0",
+      "license": "MIT",
+      "files": [
+        "npm/scheduler-0.28.0/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "tailwind-merge",
+      "version": "3.7.0",
+      "license": "MIT",
+      "files": [
+        "npm/tailwind-merge-3.7.0/LICENSE.md"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "tslib",
+      "version": "2.8.1",
+      "license": "0BSD",
+      "files": [
+        "npm/tslib-2.8.1/LICENSE.txt"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "use-callback-ref",
+      "version": "1.3.3",
+      "license": "MIT",
+      "files": [
+        "npm/use-callback-ref-1.3.3/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "use-sidecar",
+      "version": "1.1.3",
+      "license": "MIT",
+      "files": [
+        "npm/use-sidecar-1.1.3/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "zustand",
+      "version": "5.0.16",
+      "license": "MIT",
+      "files": [
+        "npm/zustand-5.0.16/LICENSE"
+      ],
+      "scope": "package-lock非dev/optional包；不等于逐项确认已进入bundle"
+    },
+    {
+      "ecosystem": "python",
+      "name": "altgraph",
+      "version": "0.17.5",
+      "license": "MIT",
+      "files": [
+        "python/altgraph-0.17.5/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "annotated-doc",
+      "version": "0.0.5",
+      "license": "MIT",
+      "files": [
+        "python/annotated-doc-0.0.5/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "annotated-types",
+      "version": "0.8.0",
+      "license": "MIT",
+      "files": [
+        "python/annotated-types-0.8.0/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "anyio",
+      "version": "4.15.1",
+      "license": "MIT",
+      "files": [
+        "python/anyio-4.15.1/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "bottle",
+      "version": "0.13.4",
+      "license": "MIT",
+      "files": [
+        "python/bottle-0.13.4/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "certifi",
+      "version": "2026.10.23",
+      "license": "MPL-2.0",
+      "files": [
+        "python/certifi-2026.10.23/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "cffi",
+      "version": "2.1.1",
+      "license": "MIT-0",
+      "files": [
+        "python/cffi-2.1.1/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "click",
+      "version": "8.5.0",
+      "license": "BSD-3-Clause",
+      "files": [
+        "python/click-8.5.0/licenses/LICENSE.txt"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "clr_loader",
+      "version": "0.3.1",
+      "license": "NOASSERTION",
+      "files": [
+        "python/clr-loader-0.3.1/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "comtypes",
+      "version": "1.4.17",
+      "license": "MIT",
+      "files": [
+        "python/comtypes-1.4.17/licenses/LICENSE.txt"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "fastapi",
+      "version": "0.161.1",
+      "license": "MIT",
+      "files": [
+        "python/fastapi-0.161.1/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "h11",
+      "version": "0.16.0",
+      "license": "MIT",
+      "files": [
+        "python/h11-0.16.0/licenses/LICENSE.txt"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "httpcore",
+      "version": "1.0.9",
+      "license": "BSD-3-Clause",
+      "files": [
+        "python/httpcore-1.0.9/licenses/LICENSE.md"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "httpx",
+      "version": "0.28.1",
+      "license": "BSD-3-Clause",
+      "files": [
+        "python/httpx-0.28.1/licenses/LICENSE.md"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "idna",
+      "version": "3.20",
+      "license": "BSD-3-Clause",
+      "files": [
+        "python/idna-3.20/licenses/LICENSE.md"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "json5",
+      "version": "0.15.0",
+      "license": "Files: Everything except for the benchmarks/*.json files.\n\nApache License\n                           Version 2.0, January 2004\n                        http://www.apache.org/licenses/\n\n   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n\n   1. Definitions.\n\n      \"License\" shall mean the terms and conditions for use, reproduction,\n      and distribution as defined by Sections 1 through 9 of this document.\n\n      \"Licensor\" shall mean the copyright owner or entity authorized by\n      the copyright owner that is granting the License.\n\n      \"Legal Entity\" shall mean the union of the acting entity and all\n      other entities that control, are controlled by, or are under common\n      control with that entity. For the purposes of this definition,\n      \"control\" means (i) the power, direct or indirect, to cause the\n      direction or management of such entity, whether by contract or\n      otherwise, or (ii) ownership of fifty percent (50%) or more of the\n      outstanding shares, or (iii) beneficial ownership of such entity.\n\n      \"You\" (or \"Your\") shall mean an individual or Legal Entity\n      exercising permissions granted by this License.\n\n      \"Source\" form shall mean the preferred form for making modifications,\n      including but not limited to software source code, documentation\n      source, and configuration files.\n\n      \"Object\" form shall mean any form resulting from mechanical\n      transformation or translation of a Source form, including but\n      not limited to compiled object code, generated documentation,\n      and conversions to other media types.\n\n      \"Work\" shall mean the work of authorship, whether in Source or\n      Object form, made available under the License, as indicated by a\n      copyright notice that is included in or attached to the work\n      (an example is provided in the Appendix below).\n\n      \"Derivative Works\" shall mean any work, whether in Source or Object\n      form, that is based on (or derived from) the Work and for which the\n      editorial revisions, annotations, elaborations, or other modifications\n      represent, as a whole, an original work of authorship. For the purposes\n      of this License, Derivative Works shall not include works that remain\n      separable from, or merely link (or bind by name) to the interfaces of,\n      the Work and Derivative Works thereof.\n\n      \"Contribution\" shall mean any work of authorship, including\n      the original version of the Work and any modifications or additions\n      to that Work or Derivative Works thereof, that is intentionally\n      submitted to Licensor for inclusion in the Work by the copyright owner\n      or by an individual or Legal Entity authorized to submit on behalf of\n      the copyright owner. For the purposes of this definition, \"submitted\"\n      means any form of electronic, verbal, or written communication sent\n      to the Licensor or its representatives, including but not limited to\n      communication on electronic mailing lists, source code control systems,\n      and issue tracking systems that are managed by, or on behalf of, the\n      Licensor for the purpose of discussing and improving the Work, but\n      excluding communication that is conspicuously marked or otherwise\n      designated in writing by the copyright owner as \"Not a Contribution.\"\n\n      \"Contributor\" shall mean Licensor and any individual or Legal Entity\n      on behalf of whom a Contribution has been received by Licensor and\n      subsequently incorporated within the Work.\n\n   2. Grant of Copyright License. Subject to the terms and conditions of\n      this License, each Contributor hereby grants to You a perpetual,\n      worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n      copyright license to reproduce, prepare Derivative Works of,\n      publicly display, publicly perform, sublicense, and distribute the\n      Work and such Derivative Works in Source or Object form.\n\n   3. Grant of Patent License. Subject to the terms and conditions of\n      this License, each Contributor hereby grants to You a perpetual,\n      worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n      (except as stated in this section) patent license to make, have made,\n      use, offer to sell, sell, import, and otherwise transfer the Work,\n      where such license applies only to those patent claims licensable\n      by such Contributor that are necessarily infringed by their\n      Contribution(s) alone or by combination of their Contribution(s)\n      with the Work to which such Contribution(s) was submitted. If You\n      institute patent litigation against any entity (including a\n      cross-claim or counterclaim in a lawsuit) alleging that the Work\n      or a Contribution incorporated within the Work constitutes direct\n      or contributory patent infringement, then any patent licenses\n      granted to You under this License for that Work shall terminate\n      as of the date such litigation is filed.\n\n   4. Redistribution. You may reproduce and distribute copies of the\n      Work or Derivative Works thereof in any medium, with or without\n      modifications, and in Source or Object form, provided that You\n      meet the following conditions:\n\n      (a) You must give any other recipients of the Work or\n          Derivative Works a copy of this License; and\n\n      (b) You must cause any modified files to carry prominent notices\n          stating that You changed the files; and\n\n      (c) You must retain, in the Source form of any Derivative Works\n          that You distribute, all copyright, patent, trademark, and\n          attribution notices from the Source form of the Work,\n          excluding those notices that do not pertain to any part of\n          the Derivative Works; and\n\n      (d) If the Work includes a \"NOTICE\" text file as part of its\n          distribution, then any Derivative Works that You distribute must\n          include a readable copy of the attribution notices contained\n          within such NOTICE file, excluding those notices that do not\n          pertain to any part of the Derivative Works, in at least one\n          of the following places: within a NOTICE text file distributed\n          as part of the Derivative Works; within the Source form or\n          documentation, if provided along with the Derivative Works; or,\n          within a display generated by the Derivative Works, if and\n          wherever such third-party notices normally appear. The contents\n          of the NOTICE file are for informational purposes only and\n          do not modify the License. You may add Your own attribution\n          notices within Derivative Works that You distribute, alongside\n          or as an addendum to the NOTICE text from the Work, provided\n          that such additional attribution notices cannot be construed\n          as modifying the License.\n\n      You may add Your own copyright statement to Your modifications and\n      may provide additional or different license terms and conditions\n      for use, reproduction, or distribution of Your modifications, or\n      for any such Derivative Works as a whole, provided Your use,\n      reproduction, and distribution of the Work otherwise complies with\n      the conditions stated in this License.\n\n   5. Submission of Contributions. Unless You explicitly state otherwise,\n      any Contribution intentionally submitted for inclusion in the Work\n      by You to the Licensor shall be under the terms and conditions of\n      this License, without any additional terms or conditions.\n      Notwithstanding the above, nothing herein shall supersede or modify\n      the terms of any separate license agreement you may have executed\n      with Licensor regarding such Contributions.\n\n   6. Trademarks. This License does not grant permission to use the trade\n      names, trademarks, service marks, or product names of the Licensor,\n      except as required for reasonable and customary use in describing the\n      origin of the Work and reproducing the content of the NOTICE file.\n\n   7. Disclaimer of Warranty. Unless required by applicable law or\n      agreed to in writing, Licensor provides the Work (and each\n      Contributor provides its Contributions) on an \"AS IS\" BASIS,\n      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or\n      implied, including, without limitation, any warranties or conditions\n      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A\n      PARTICULAR PURPOSE. You are solely responsible for determining the\n      appropriateness of using or redistributing the Work and assume any\n      risks associated with Your exercise of permissions under this License.\n\n   8. Limitation of Liability. In no event and under no legal theory,\n      whether in tort (including negligence), contract, or otherwise,\n      unless required by applicable law (such as deliberate and grossly\n      negligent acts) or agreed to in writing, shall any Contributor be\n      liable to You for damages, including any direct, indirect, special,\n      incidental, or consequential damages of any character arising as a\n      result of this License or out of the use or inability to use the\n      Work (including but not limited to damages for loss of goodwill,\n      work stoppage, computer failure or malfunction, or any and all\n      other commercial damages or losses), even if such Contributor\n      has been advised of the possibility of such damages.\n\n   9. Accepting Warranty or Additional Liability. While redistributing\n      the Work or Derivative Works thereof, You may choose to offer,\n      and charge a fee for, acceptance of support, warranty, indemnity,\n      or other liability obligations and/or rights consistent with this\n      License. However, in accepting such obligations, You may act only\n      on Your own behalf and on Your sole responsibility, not on behalf\n      of any other Contributor, and only if You agree to indemnify,\n      defend, and hold each Contributor harmless for any liability\n      incurred by, or claims asserted against, such Contributor by reason\n      of your accepting any such warranty or additional liability.\n\n   END OF TERMS AND CONDITIONS\n\n   APPENDIX: How to apply the Apache License to your work.\n\n      To apply the Apache License to your work, attach the following\n      boilerplate notice, with the fields enclosed by brackets \"{}\"\n      replaced with your own identifying information. (Don't include\n      the brackets!)  The text should be enclosed in the appropriate\n      comment syntax for the file format. We also recommend that a\n      file or class name and description of purpose be included on the\n      same \"printed page\" as the copyright notice for easier\n      identification within third-party archives.\n\n   Copyright {yyyy} {name of copyright owner}\n\n   Licensed under the Apache License, Version 2.0 (the \"License\");\n   you may not use this file except in compliance with the License.\n   You may obtain a copy of the License at\n\n       http://www.apache.org/licenses/LICENSE-2.0\n\n   Unless required by applicable law or agreed to in writing, software\n   distributed under the License is distributed on an \"AS IS\" BASIS,\n   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n   See the License for the specific language governing permissions and\n   limitations under the License.\n\n---\n\nFile: benchmarks/64KB-min.json\n\nMIT License\n\nCopyright (c) Microsoft Corporation.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE\n\n---\n\nFile: benchmarks/bitly-usa-gov.json\n\nThe MIT License (MIT)\n\nCopyright (c) 2017 Wes McKinney\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n\n---\n\nFile: benchmarks/twitter.json\n\nThe MIT License (MIT)\n\nCopyright (c) 2014 Milo Yip\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n",
+      "files": [
+        "python/json5-0.15.0/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "numpy",
+      "version": "2.2.6",
+      "license": "Copyright (c) 2005-2024, NumPy Developers.\n All rights reserved.\n\n Redistribution and use in source and binary forms, with or without\n modification, are permitted provided that the following conditions are\n met:\n\n     * Redistributions of source code must retain the above copyright\n        notice, this list of conditions and the following disclaimer.\n\n     * Redistributions in binary form must reproduce the above\n        copyright notice, this list of conditions and the following\n        disclaimer in the documentation and/or other materials provided\n        with the distribution.\n\n     * Neither the name of the NumPy Developers nor the names of any\n        contributors may be used to endorse or promote products derived\n        from this software without specific prior written permission.\n\n THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS\n \"AS IS\" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT\n LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR\n A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT\n OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,\n SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT\n LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,\n DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY\n THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT\n (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE\n OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.\n\n ----\n\n The NumPy repository and source distributions bundle several libraries that are\n compatibly licensed.  We list these here.\n\n Name: lapack-lite\n Files: numpy/linalg/lapack_lite/*\n License: BSD-3-Clause\n   For details, see numpy/linalg/lapack_lite/LICENSE.txt\n\n Name: dragon4\n Files: numpy/_core/src/multiarray/dragon4.c\n License: MIT\n   For license text, see numpy/_core/src/multiarray/dragon4.c\n\n Name: libdivide\n Files: numpy/_core/include/numpy/libdivide/*\n License: Zlib\n   For license text, see numpy/_core/include/numpy/libdivide/LICENSE.txt\n\n\n Note that the following files are vendored in the repository and sdist but not\n installed in built numpy packages:\n\n Name: Meson\n Files: vendored-meson/meson/*\n License: Apache 2.0\n   For license text, see vendored-meson/meson/COPYING\n\n Name: spin\n Files: .spin/cmds.py\n License: BSD-3\n   For license text, see .spin/LICENSE\n\n Name: tempita\n Files: numpy/_build_utils/tempita/*\n License: MIT\n   For details, see numpy/_build_utils/tempita/LICENCE.txt\n\n ----\n\n This binary distribution of NumPy also bundles the following software:\n\n\n Name: OpenBLAS\n Files: numpy.libs\\libscipy_openblas*.dll\n Description: bundled as a dynamically linked library\n Availability: https://github.com/OpenMathLib/OpenBLAS/\n License: BSD-3-Clause\n   Copyright (c) 2011-2014, The OpenBLAS Project\n   All rights reserved.\n\n   Redistribution and use in source and binary forms, with or without\n   modification, are permitted provided that the following conditions are\n   met:\n\n      1. Redistributions of source code must retain the above copyright\n         notice, this list of conditions and the following disclaimer.\n\n      2. Redistributions in binary form must reproduce the above copyright\n         notice, this list of conditions and the following disclaimer in\n         the documentation and/or other materials provided with the\n         distribution.\n      3. Neither the name of the OpenBLAS project nor the names of\n         its contributors may be used to endorse or promote products\n         derived from this software without specific prior written\n         permission.\n\n   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\"\n   AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE\n   IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE\n   ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE\n   LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL\n   DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR\n   SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER\n   CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,\n   OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE\n   USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.\n\n\n Name: LAPACK\n Files: numpy.libs\\libscipy_openblas*.dll\n Description: bundled in OpenBLAS\n Availability: https://github.com/OpenMathLib/OpenBLAS/\n License: BSD-3-Clause-Attribution\n   Copyright (c) 1992-2013 The University of Tennessee and The University\n                           of Tennessee Research Foundation.  All rights\n                           reserved.\n   Copyright (c) 2000-2013 The University of California Berkeley. All\n                           rights reserved.\n   Copyright (c) 2006-2013 The University of Colorado Denver.  All rights\n                           reserved.\n\n   $COPYRIGHT$\n\n   Additional copyrights may follow\n\n   $HEADER$\n\n   Redistribution and use in source and binary forms, with or without\n   modification, are permitted provided that the following conditions are\n   met:\n\n   - Redistributions of source code must retain the above copyright\n     notice, this list of conditions and the following disclaimer.\n\n   - Redistributions in binary form must reproduce the above copyright\n     notice, this list of conditions and the following disclaimer listed\n     in this license in the documentation and/or other materials\n     provided with the distribution.\n\n   - Neither the name of the copyright holders nor the names of its\n     contributors may be used to endorse or promote products derived from\n     this software without specific prior written permission.\n\n   The copyright holders provide no reassurances that the source code\n   provided does not infringe any patent, copyright, or any other\n   intellectual property rights of third parties.  The copyright holders\n   disclaim any liability to any recipient for claims brought against\n   recipient by any third party for infringement of that parties\n   intellectual property rights.\n\n   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS\n   \"AS IS\" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT\n   LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR\n   A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT\n   OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,\n   SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT\n   LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,\n   DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY\n   THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT\n   (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE\n   OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.\n\n\n Name: GCC runtime library\n Files: numpy.libs\\libscipy_openblas*.dll\n Description: statically linked to files compiled with gcc\n Availability: https://gcc.gnu.org/git/?p=gcc.git;a=tree;f=libgfortran\n License: GPL-3.0-with-GCC-exception\n   Copyright (C) 2002-2017 Free Software Foundation, Inc.\n\n   Libgfortran is free software; you can redistribute it and/or modify\n   it under the terms of the GNU General Public License as published by\n   the Free Software Foundation; either version 3, or (at your option)\n   any later version.\n\n   Libgfortran is distributed in the hope that it will be useful,\n   but WITHOUT ANY WARRANTY; without even the implied warranty of\n   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the\n   GNU General Public License for more details.\n\n   Under Section 7 of GPL version 3, you are granted additional\n   permissions described in the GCC Runtime Library Exception, version\n   3.1, as published by the Free Software Foundation.\n\n   You should have received a copy of the GNU General Public License and\n   a copy of the GCC Runtime Library Exception along with this program;\n   see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see\n   <http://www.gnu.org/licenses/>.\n\n ----\n\n Full text of license texts referred to above follows (that they are\n listed below does not necessarily imply the conditions apply to the\n present binary release):\n\n ----\n\n GCC RUNTIME LIBRARY EXCEPTION\n\n Version 3.1, 31 March 2009\n\n Copyright (C) 2009 Free Software Foundation, Inc. <http://fsf.org/>\n\n Everyone is permitted to copy and distribute verbatim copies of this\n license document, but changing it is not allowed.\n\n This GCC Runtime Library Exception (\"Exception\") is an additional\n permission under section 7 of the GNU General Public License, version\n 3 (\"GPLv3\"). It applies to a given file (the \"Runtime Library\") that\n bears a notice placed by the copyright holder of the file stating that\n the file is governed by GPLv3 along with this Exception.\n\n When you use GCC to compile a program, GCC may combine portions of\n certain GCC header files and runtime libraries with the compiled\n program. The purpose of this Exception is to allow compilation of\n non-GPL (including proprietary) programs to use, in this way, the\n header files and runtime libraries covered by this Exception.\n\n 0. Definitions.\n\n A file is an \"Independent Module\" if it either requires the Runtime\n Library for execution after a Compilation Process, or makes use of an\n interface provided by the Runtime Library, but is not otherwise based\n on the Runtime Library.\n\n \"GCC\" means a version of the GNU Compiler Collection, with or without\n modifications, governed by version 3 (or a specified later version) of\n the GNU General Public License (GPL) with the option of using any\n subsequent versions published by the FSF.\n\n \"GPL-compatible Software\" is software whose conditions of propagation,\n modification and use would permit combination with GCC in accord with\n the license of GCC.\n\n \"Target Code\" refers to output from any compiler for a real or virtual\n target processor architecture, in executable form or suitable for\n input to an assembler, loader, linker and/or execution\n phase. Notwithstanding that, Target Code does not include data in any\n format that is used as a compiler intermediate representation, or used\n for producing a compiler intermediate representation.\n\n The \"Compilation Process\" transforms code entirely represented in\n non-intermediate languages designed for human-written code, and/or in\n Java Virtual Machine byte code, into Target Code. Thus, for example,\n use of source code generators and preprocessors need not be considered\n part of the Compilation Process, since the Compilation Process can be\n understood as starting with the output of the generators or\n preprocessors.\n\n A Compilation Process is \"Eligible\" if it is done using GCC, alone or\n with other GPL-compatible software, or if it is done without using any\n work based on GCC. For example, using non-GPL-compatible Software to\n optimize any GCC intermediate representations would not qualify as an\n Eligible Compilation Process.\n\n 1. Grant of Additional Permission.\n\n You have permission to propagate a work of Target Code formed by\n combining the Runtime Library with Independent Modules, even if such\n propagation would otherwise violate the terms of GPLv3, provided that\n all Target Code was generated by Eligible Compilation Processes. You\n may then convey such a combination under terms of your choice,\n consistent with the licensing of the Independent Modules.\n\n 2. No Weakening of GCC Copyleft.\n\n The availability of this Exception does not imply any general\n presumption that third-party software is unaffected by the copyleft\n requirements of the license of GCC.\n\n ----\n\n                     GNU GENERAL PUBLIC LICENSE\n                        Version 3, 29 June 2007\n\n  Copyright (C) 2007 Free Software Foundation, Inc. <http://fsf.org/>\n  Everyone is permitted to copy and distribute verbatim copies\n  of this license document, but changing it is not allowed.\n\n                             Preamble\n\n   The GNU General Public License is a free, copyleft license for\n software and other kinds of works.\n\n   The licenses for most software and other practical works are designed\n to take away your freedom to share and change the works.  By contrast,\n the GNU General Public License is intended to guarantee your freedom to\n share and change all versions of a program--to make sure it remains free\n software for all its users.  We, the Free Software Foundation, use the\n GNU General Public License for most of our software; it applies also to\n any other work released this way by its authors.  You can apply it to\n your programs, too.\n\n   When we speak of free software, we are referring to freedom, not\n price.  Our General Public Licenses are designed to make sure that you\n have the freedom to distribute copies of free software (and charge for\n them if you wish), that you receive source code or can get it if you\n want it, that you can change the software or use pieces of it in new\n free programs, and that you know you can do these things.\n\n   To protect your rights, we need to prevent others from denying you\n these rights or asking you to surrender the rights.  Therefore, you have\n certain responsibilities if you distribute copies of the software, or if\n you modify it: responsibilities to respect the freedom of others.\n\n   For example, if you distribute copies of such a program, whether\n gratis or for a fee, you must pass on to the recipients the same\n freedoms that you received.  You must make sure that they, too, receive\n or can get the source code.  And you must show them these terms so they\n know their rights.\n\n   Developers that use the GNU GPL protect your rights with two steps:\n (1) assert copyright on the software, and (2) offer you this License\n giving you legal permission to copy, distribute and/or modify it.\n\n   For the developers' and authors' protection, the GPL clearly explains\n that there is no warranty for this free software.  For both users' and\n authors' sake, the GPL requires that modified versions be marked as\n changed, so that their problems will not be attributed erroneously to\n authors of previous versions.\n\n   Some devices are designed to deny users access to install or run\n modified versions of the software inside them, although the manufacturer\n can do so.  This is fundamentally incompatible with the aim of\n protecting users' freedom to change the software.  The systematic\n pattern of such abuse occurs in the area of products for individuals to\n use, which is precisely where it is most unacceptable.  Therefore, we\n have designed this version of the GPL to prohibit the practice for those\n products.  If such problems arise substantially in other domains, we\n stand ready to extend this provision to those domains in future versions\n of the GPL, as needed to protect the freedom of users.\n\n   Finally, every program is threatened constantly by software patents.\n States should not allow patents to restrict development and use of\n software on general-purpose computers, but in those that do, we wish to\n avoid the special danger that patents applied to a free program could\n make it effectively proprietary.  To prevent this, the GPL assures that\n patents cannot be used to render the program non-free.\n\n   The precise terms and conditions for copying, distribution and\n modification follow.\n\n                        TERMS AND CONDITIONS\n\n   0. Definitions.\n\n   \"This License\" refers to version 3 of the GNU General Public License.\n\n   \"Copyright\" also means copyright-like laws that apply to other kinds of\n works, such as semiconductor masks.\n\n   \"The Program\" refers to any copyrightable work licensed under this\n License.  Each licensee is addressed as \"you\".  \"Licensees\" and\n \"recipients\" may be individuals or organizations.\n\n   To \"modify\" a work means to copy from or adapt all or part of the work\n in a fashion requiring copyright permission, other than the making of an\n exact copy.  The resulting work is called a \"modified version\" of the\n earlier work or a work \"based on\" the earlier work.\n\n   A \"covered work\" means either the unmodified Program or a work based\n on the Program.\n\n   To \"propagate\" a work means to do anything with it that, without\n permission, would make you directly or secondarily liable for\n infringement under applicable copyright law, except executing it on a\n computer or modifying a private copy.  Propagation includes copying,\n distribution (with or without modification), making available to the\n public, and in some countries other activities as well.\n\n   To \"convey\" a work means any kind of propagation that enables other\n parties to make or receive copies.  Mere interaction with a user through\n a computer network, with no transfer of a copy, is not conveying.\n\n   An interactive user interface displays \"Appropriate Legal Notices\"\n to the extent that it includes a convenient and prominently visible\n feature that (1) displays an appropriate copyright notice, and (2)\n tells the user that there is no warranty for the work (except to the\n extent that warranties are provided), that licensees may convey the\n work under this License, and how to view a copy of this License.  If\n the interface presents a list of user commands or options, such as a\n menu, a prominent item in the list meets this criterion.\n\n   1. Source Code.\n\n   The \"source code\" for a work means the preferred form of the work\n for making modifications to it.  \"Object code\" means any non-source\n form of a work.\n\n   A \"Standard Interface\" means an interface that either is an official\n standard defined by a recognized standards body, or, in the case of\n interfaces specified for a particular programming language, one that\n is widely used among developers working in that language.\n\n   The \"System Libraries\" of an executable work include anything, other\n than the work as a whole, that (a) is included in the normal form of\n packaging a Major Component, but which is not part of that Major\n Component, and (b) serves only to enable use of the work with that\n Major Component, or to implement a Standard Interface for which an\n implementation is available to the public in source code form.  A\n \"Major Component\", in this context, means a major essential component\n (kernel, window system, and so on) of the specific operating system\n (if any) on which the executable work runs, or a compiler used to\n produce the work, or an object code interpreter used to run it.\n\n   The \"Corresponding Source\" for a work in object code form means all\n the source code needed to generate, install, and (for an executable\n work) run the object code and to modify the work, including scripts to\n control those activities.  However, it does not include the work's\n System Libraries, or general-purpose tools or generally available free\n programs which are used unmodified in performing those activities but\n which are not part of the work.  For example, Corresponding Source\n includes interface definition files associated with source files for\n the work, and the source code for shared libraries and dynamically\n linked subprograms that the work is specifically designed to require,\n such as by intimate data communication or control flow between those\n subprograms and other parts of the work.\n\n   The Corresponding Source need not include anything that users\n can regenerate automatically from other parts of the Corresponding\n Source.\n\n   The Corresponding Source for a work in source code form is that\n same work.\n\n   2. Basic Permissions.\n\n   All rights granted under this License are granted for the term of\n copyright on the Program, and are irrevocable provided the stated\n conditions are met.  This License explicitly affirms your unlimited\n permission to run the unmodified Program.  The output from running a\n covered work is covered by this License only if the output, given its\n content, constitutes a covered work.  This License acknowledges your\n rights of fair use or other equivalent, as provided by copyright law.\n\n   You may make, run and propagate covered works that you do not\n convey, without conditions so long as your license otherwise remains\n in force.  You may convey covered works to others for the sole purpose\n of having them make modifications exclusively for you, or provide you\n with facilities for running those works, provided that you comply with\n the terms of this License in conveying all material for which you do\n not control copyright.  Those thus making or running the covered works\n for you must do so exclusively on your behalf, under your direction\n and control, on terms that prohibit them from making any copies of\n your copyrighted material outside their relationship with you.\n\n   Conveying under any other circumstances is permitted solely under\n the conditions stated below.  Sublicensing is not allowed; section 10\n makes it unnecessary.\n\n   3. Protecting Users' Legal Rights From Anti-Circumvention Law.\n\n   No covered work shall be deemed part of an effective technological\n measure under any applicable law fulfilling obligations under article\n 11 of the WIPO copyright treaty adopted on 20 December 1996, or\n similar laws prohibiting or restricting circumvention of such\n measures.\n\n   When you convey a covered work, you waive any legal power to forbid\n circumvention of technological measures to the extent such circumvention\n is effected by exercising rights under this License with respect to\n the covered work, and you disclaim any intention to limit operation or\n modification of the work as a means of enforcing, against the work's\n users, your or third parties' legal rights to forbid circumvention of\n technological measures.\n\n   4. Conveying Verbatim Copies.\n\n   You may convey verbatim copies of the Program's source code as you\n receive it, in any medium, provided that you conspicuously and\n appropriately publish on each copy an appropriate copyright notice;\n keep intact all notices stating that this License and any\n non-permissive terms added in accord with section 7 apply to the code;\n keep intact all notices of the absence of any warranty; and give all\n recipients a copy of this License along with the Program.\n\n   You may charge any price or no price for each copy that you convey,\n and you may offer support or warranty protection for a fee.\n\n   5. Conveying Modified Source Versions.\n\n   You may convey a work based on the Program, or the modifications to\n produce it from the Program, in the form of source code under the\n terms of section 4, provided that you also meet all of these conditions:\n\n     a) The work must carry prominent notices stating that you modified\n     it, and giving a relevant date.\n\n     b) The work must carry prominent notices stating that it is\n     released under this License and any conditions added under section\n     7.  This requirement modifies the requirement in section 4 to\n     \"keep intact all notices\".\n\n     c) You must license the entire work, as a whole, under this\n     License to anyone who comes into possession of a copy.  This\n     License will therefore apply, along with any applicable section 7\n     additional terms, to the whole of the work, and all its parts,\n     regardless of how they are packaged.  This License gives no\n     permission to license the work in any other way, but it does not\n     invalidate such permission if you have separately received it.\n\n     d) If the work has interactive user interfaces, each must display\n     Appropriate Legal Notices; however, if the Program has interactive\n     interfaces that do not display Appropriate Legal Notices, your\n     work need not make them do so.\n\n   A compilation of a covered work with other separate and independent\n works, which are not by their nature extensions of the covered work,\n and which are not combined with it such as to form a larger program,\n in or on a volume of a storage or distribution medium, is called an\n \"aggregate\" if the compilation and its resulting copyright are not\n used to limit the access or legal rights of the compilation's users\n beyond what the individual works permit.  Inclusion of a covered work\n in an aggregate does not cause this License to apply to the other\n parts of the aggregate.\n\n   6. Conveying Non-Source Forms.\n\n   You may convey a covered work in object code form under the terms\n of sections 4 and 5, provided that you also convey the\n machine-readable Corresponding Source under the terms of this License,\n in one of these ways:\n\n     a) Convey the object code in, or embodied in, a physical product\n     (including a physical distribution medium), accompanied by the\n     Corresponding Source fixed on a durable physical medium\n     customarily used for software interchange.\n\n     b) Convey the object code in, or embodied in, a physical product\n     (including a physical distribution medium), accompanied by a\n     written offer, valid for at least three years and valid for as\n     long as you offer spare parts or customer support for that product\n     model, to give anyone who possesses the object code either (1) a\n     copy of the Corresponding Source for all the software in the\n     product that is covered by this License, on a durable physical\n     medium customarily used for software interchange, for a price no\n     more than your reasonable cost of physically performing this\n     conveying of source, or (2) access to copy the\n     Corresponding Source from a network server at no charge.\n\n     c) Convey individual copies of the object code with a copy of the\n     written offer to provide the Corresponding Source.  This\n     alternative is allowed only occasionally and noncommercially, and\n     only if you received the object code with such an offer, in accord\n     with subsection 6b.\n\n     d) Convey the object code by offering access from a designated\n     place (gratis or for a charge), and offer equivalent access to the\n     Corresponding Source in the same way through the same place at no\n     further charge.  You need not require recipients to copy the\n     Corresponding Source along with the object code.  If the place to\n     copy the object code is a network server, the Corresponding Source\n     may be on a different server (operated by you or a third party)\n     that supports equivalent copying facilities, provided you maintain\n     clear directions next to the object code saying where to find the\n     Corresponding Source.  Regardless of what server hosts the\n     Corresponding Source, you remain obligated to ensure that it is\n     available for as long as needed to satisfy these requirements.\n\n     e) Convey the object code using peer-to-peer transmission, provided\n     you inform other peers where the object code and Corresponding\n     Source of the work are being offered to the general public at no\n     charge under subsection 6d.\n\n   A separable portion of the object code, whose source code is excluded\n from the Corresponding Source as a System Library, need not be\n included in conveying the object code work.\n\n   A \"User Product\" is either (1) a \"consumer product\", which means any\n tangible personal property which is normally used for personal, family,\n or household purposes, or (2) anything designed or sold for incorporation\n into a dwelling.  In determining whether a product is a consumer product,\n doubtful cases shall be resolved in favor of coverage.  For a particular\n product received by a particular user, \"normally used\" refers to a\n typical or common use of that class of product, regardless of the status\n of the particular user or of the way in which the particular user\n actually uses, or expects or is expected to use, the product.  A product\n is a consumer product regardless of whether the product has substantial\n commercial, industrial or non-consumer uses, unless such uses represent\n the only significant mode of use of the product.\n\n   \"Installation Information\" for a User Product means any methods,\n procedures, authorization keys, or other information required to install\n and execute modified versions of a covered work in that User Product from\n a modified version of its Corresponding Source.  The information must\n suffice to ensure that the continued functioning of the modified object\n code is in no case prevented or interfered with solely because\n modification has been made.\n\n   If you convey an object code work under this section in, or with, or\n specifically for use in, a User Product, and the conveying occurs as\n part of a transaction in which the right of possession and use of the\n User Product is transferred to the recipient in perpetuity or for a\n fixed term (regardless of how the transaction is characterized), the\n Corresponding Source conveyed under this section must be accompanied\n by the Installation Information.  But this requirement does not apply\n if neither you nor any third party retains the ability to install\n modified object code on the User Product (for example, the work has\n been installed in ROM).\n\n   The requirement to provide Installation Information does not include a\n requirement to continue to provide support service, warranty, or updates\n for a work that has been modified or installed by the recipient, or for\n the User Product in which it has been modified or installed.  Access to a\n network may be denied when the modification itself materially and\n adversely affects the operation of the network or violates the rules and\n protocols for communication across the network.\n\n   Corresponding Source conveyed, and Installation Information provided,\n in accord with this section must be in a format that is publicly\n documented (and with an implementation available to the public in\n source code form), and must require no special password or key for\n unpacking, reading or copying.\n\n   7. Additional Terms.\n\n   \"Additional permissions\" are terms that supplement the terms of this\n License by making exceptions from one or more of its conditions.\n Additional permissions that are applicable to the entire Program shall\n be treated as though they were included in this License, to the extent\n that they are valid under applicable law.  If additional permissions\n apply only to part of the Program, that part may be used separately\n under those permissions, but the entire Program remains governed by\n this License without regard to the additional permissions.\n\n   When you convey a copy of a covered work, you may at your option\n remove any additional permissions from that copy, or from any part of\n it.  (Additional permissions may be written to require their own\n removal in certain cases when you modify the work.)  You may place\n additional permissions on material, added by you to a covered work,\n for which you have or can give appropriate copyright permission.\n\n   Notwithstanding any other provision of this License, for material you\n add to a covered work, you may (if authorized by the copyright holders of\n that material) supplement the terms of this License with terms:\n\n     a) Disclaiming warranty or limiting liability differently from the\n     terms of sections 15 and 16 of this License; or\n\n     b) Requiring preservation of specified reasonable legal notices or\n     author attributions in that material or in the Appropriate Legal\n     Notices displayed by works containing it; or\n\n     c) Prohibiting misrepresentation of the origin of that material, or\n     requiring that modified versions of such material be marked in\n     reasonable ways as different from the original version; or\n\n     d) Limiting the use for publicity purposes of names of licensors or\n     authors of the material; or\n\n     e) Declining to grant rights under trademark law for use of some\n     trade names, trademarks, or service marks; or\n\n     f) Requiring indemnification of licensors and authors of that\n     material by anyone who conveys the material (or modified versions of\n     it) with contractual assumptions of liability to the recipient, for\n     any liability that these contractual assumptions directly impose on\n     those licensors and authors.\n\n   All other non-permissive additional terms are considered \"further\n restrictions\" within the meaning of section 10.  If the Program as you\n received it, or any part of it, contains a notice stating that it is\n governed by this License along with a term that is a further\n restriction, you may remove that term.  If a license document contains\n a further restriction but permits relicensing or conveying under this\n License, you may add to a covered work material governed by the terms\n of that license document, provided that the further restriction does\n not survive such relicensing or conveying.\n\n   If you add terms to a covered work in accord with this section, you\n must place, in the relevant source files, a statement of the\n additional terms that apply to those files, or a notice indicating\n where to find the applicable terms.\n\n   Additional terms, permissive or non-permissive, may be stated in the\n form of a separately written license, or stated as exceptions;\n the above requirements apply either way.\n\n   8. Termination.\n\n   You may not propagate or modify a covered work except as expressly\n provided under this License.  Any attempt otherwise to propagate or\n modify it is void, and will automatically terminate your rights under\n this License (including any patent licenses granted under the third\n paragraph of section 11).\n\n   However, if you cease all violation of this License, then your\n license from a particular copyright holder is reinstated (a)\n provisionally, unless and until the copyright holder explicitly and\n finally terminates your license, and (b) permanently, if the copyright\n holder fails to notify you of the violation by some reasonable means\n prior to 60 days after the cessation.\n\n   Moreover, your license from a particular copyright holder is\n reinstated permanently if the copyright holder notifies you of the\n violation by some reasonable means, this is the first time you have\n received notice of violation of this License (for any work) from that\n copyright holder, and you cure the violation prior to 30 days after\n your receipt of the notice.\n\n   Termination of your rights under this section does not terminate the\n licenses of parties who have received copies or rights from you under\n this License.  If your rights have been terminated and not permanently\n reinstated, you do not qualify to receive new licenses for the same\n material under section 10.\n\n   9. Acceptance Not Required for Having Copies.\n\n   You are not required to accept this License in order to receive or\n run a copy of the Program.  Ancillary propagation of a covered work\n occurring solely as a consequence of using peer-to-peer transmission\n to receive a copy likewise does not require acceptance.  However,\n nothing other than this License grants you permission to propagate or\n modify any covered work.  These actions infringe copyright if you do\n not accept this License.  Therefore, by modifying or propagating a\n covered work, you indicate your acceptance of this License to do so.\n\n   10. Automatic Licensing of Downstream Recipients.\n\n   Each time you convey a covered work, the recipient automatically\n receives a license from the original licensors, to run, modify and\n propagate that work, subject to this License.  You are not responsible\n for enforcing compliance by third parties with this License.\n\n   An \"entity transaction\" is a transaction transferring control of an\n organization, or substantially all assets of one, or subdividing an\n organization, or merging organizations.  If propagation of a covered\n work results from an entity transaction, each party to that\n transaction who receives a copy of the work also receives whatever\n licenses to the work the party's predecessor in interest had or could\n give under the previous paragraph, plus a right to possession of the\n Corresponding Source of the work from the predecessor in interest, if\n the predecessor has it or can get it with reasonable efforts.\n\n   You may not impose any further restrictions on the exercise of the\n rights granted or affirmed under this License.  For example, you may\n not impose a license fee, royalty, or other charge for exercise of\n rights granted under this License, and you may not initiate litigation\n (including a cross-claim or counterclaim in a lawsuit) alleging that\n any patent claim is infringed by making, using, selling, offering for\n sale, or importing the Program or any portion of it.\n\n   11. Patents.\n\n   A \"contributor\" is a copyright holder who authorizes use under this\n License of the Program or a work on which the Program is based.  The\n work thus licensed is called the contributor's \"contributor version\".\n\n   A contributor's \"essential patent claims\" are all patent claims\n owned or controlled by the contributor, whether already acquired or\n hereafter acquired, that would be infringed by some manner, permitted\n by this License, of making, using, or selling its contributor version,\n but do not include claims that would be infringed only as a\n consequence of further modification of the contributor version.  For\n purposes of this definition, \"control\" includes the right to grant\n patent sublicenses in a manner consistent with the requirements of\n this License.\n\n   Each contributor grants you a non-exclusive, worldwide, royalty-free\n patent license under the contributor's essential patent claims, to\n make, use, sell, offer for sale, import and otherwise run, modify and\n propagate the contents of its contributor version.\n\n   In the following three paragraphs, a \"patent license\" is any express\n agreement or commitment, however denominated, not to enforce a patent\n (such as an express permission to practice a patent or covenant not to\n sue for patent infringement).  To \"grant\" such a patent license to a\n party means to make such an agreement or commitment not to enforce a\n patent against the party.\n\n   If you convey a covered work, knowingly relying on a patent license,\n and the Corresponding Source of the work is not available for anyone\n to copy, free of charge and under the terms of this License, through a\n publicly available network server or other readily accessible means,\n then you must either (1) cause the Corresponding Source to be so\n available, or (2) arrange to deprive yourself of the benefit of the\n patent license for this particular work, or (3) arrange, in a manner\n consistent with the requirements of this License, to extend the patent\n license to downstream recipients.  \"Knowingly relying\" means you have\n actual knowledge that, but for the patent license, your conveying the\n covered work in a country, or your recipient's use of the covered work\n in a country, would infringe one or more identifiable patents in that\n country that you have reason to believe are valid.\n\n   If, pursuant to or in connection with a single transaction or\n arrangement, you convey, or propagate by procuring conveyance of, a\n covered work, and grant a patent license to some of the parties\n receiving the covered work authorizing them to use, propagate, modify\n or convey a specific copy of the covered work, then the patent license\n you grant is automatically extended to all recipients of the covered\n work and works based on it.\n\n   A patent license is \"discriminatory\" if it does not include within\n the scope of its coverage, prohibits the exercise of, or is\n conditioned on the non-exercise of one or more of the rights that are\n specifically granted under this License.  You may not convey a covered\n work if you are a party to an arrangement with a third party that is\n in the business of distributing software, under which you make payment\n to the third party based on the extent of your activity of conveying\n the work, and under which the third party grants, to any of the\n parties who would receive the covered work from you, a discriminatory\n patent license (a) in connection with copies of the covered work\n conveyed by you (or copies made from those copies), or (b) primarily\n for and in connection with specific products or compilations that\n contain the covered work, unless you entered into that arrangement,\n or that patent license was granted, prior to 28 March 2007.\n\n   Nothing in this License shall be construed as excluding or limiting\n any implied license or other defenses to infringement that may\n otherwise be available to you under applicable patent law.\n\n   12. No Surrender of Others' Freedom.\n\n   If conditions are imposed on you (whether by court order, agreement or\n otherwise) that contradict the conditions of this License, they do not\n excuse you from the conditions of this License.  If you cannot convey a\n covered work so as to satisfy simultaneously your obligations under this\n License and any other pertinent obligations, then as a consequence you may\n not convey it at all.  For example, if you agree to terms that obligate you\n to collect a royalty for further conveying from those to whom you convey\n the Program, the only way you could satisfy both those terms and this\n License would be to refrain entirely from conveying the Program.\n\n   13. Use with the GNU Affero General Public License.\n\n   Notwithstanding any other provision of this License, you have\n permission to link or combine any covered work with a work licensed\n under version 3 of the GNU Affero General Public License into a single\n combined work, and to convey the resulting work.  The terms of this\n License will continue to apply to the part which is the covered work,\n but the special requirements of the GNU Affero General Public License,\n section 13, concerning interaction through a network will apply to the\n combination as such.\n\n   14. Revised Versions of this License.\n\n   The Free Software Foundation may publish revised and/or new versions of\n the GNU General Public License from time to time.  Such new versions will\n be similar in spirit to the present version, but may differ in detail to\n address new problems or concerns.\n\n   Each version is given a distinguishing version number.  If the\n Program specifies that a certain numbered version of the GNU General\n Public License \"or any later version\" applies to it, you have the\n option of following the terms and conditions either of that numbered\n version or of any later version published by the Free Software\n Foundation.  If the Program does not specify a version number of the\n GNU General Public License, you may choose any version ever published\n by the Free Software Foundation.\n\n   If the Program specifies that a proxy can decide which future\n versions of the GNU General Public License can be used, that proxy's\n public statement of acceptance of a version permanently authorizes you\n to choose that version for the Program.\n\n   Later license versions may give you additional or different\n permissions.  However, no additional obligations are imposed on any\n author or copyright holder as a result of your choosing to follow a\n later version.\n\n   15. Disclaimer of Warranty.\n\n   THERE IS NO WARRANTY FOR THE PROGRAM, TO THE EXTENT PERMITTED BY\n APPLICABLE LAW.  EXCEPT WHEN OTHERWISE STATED IN WRITING THE COPYRIGHT\n HOLDERS AND/OR OTHER PARTIES PROVIDE THE PROGRAM \"AS IS\" WITHOUT WARRANTY\n OF ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING, BUT NOT LIMITED TO,\n THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR\n PURPOSE.  THE ENTIRE RISK AS TO THE QUALITY AND PERFORMANCE OF THE PROGRAM\n IS WITH YOU.  SHOULD THE PROGRAM PROVE DEFECTIVE, YOU ASSUME THE COST OF\n ALL NECESSARY SERVICING, REPAIR OR CORRECTION.\n\n   16. Limitation of Liability.\n\n   IN NO EVENT UNLESS REQUIRED BY APPLICABLE LAW OR AGREED TO IN WRITING\n WILL ANY COPYRIGHT HOLDER, OR ANY OTHER PARTY WHO MODIFIES AND/OR CONVEYS\n THE PROGRAM AS PERMITTED ABOVE, BE LIABLE TO YOU FOR DAMAGES, INCLUDING ANY\n GENERAL, SPECIAL, INCIDENTAL OR CONSEQUENTIAL DAMAGES ARISING OUT OF THE\n USE OR INABILITY TO USE THE PROGRAM (INCLUDING BUT NOT LIMITED TO LOSS OF\n DATA OR DATA BEING RENDERED INACCURATE OR LOSSES SUSTAINED BY YOU OR THIRD\n PARTIES OR A FAILURE OF THE PROGRAM TO OPERATE WITH ANY OTHER PROGRAMS),\n EVEN IF SUCH HOLDER OR OTHER PARTY HAS BEEN ADVISED OF THE POSSIBILITY OF\n SUCH DAMAGES.\n\n   17. Interpretation of Sections 15 and 16.\n\n   If the disclaimer of warranty and limitation of liability provided\n above cannot be given local legal effect according to their terms,\n reviewing courts shall apply local law that most closely approximates\n an absolute waiver of all civil liability in connection with the\n Program, unless a warranty or assumption of liability accompanies a\n copy of the Program in return for a fee.\n\n                      END OF TERMS AND CONDITIONS\n\n             How to Apply These Terms to Your New Programs\n\n   If you develop a new program, and you want it to be of the greatest\n possible use to the public, the best way to achieve this is to make it\n free software which everyone can redistribute and change under these terms.\n\n   To do so, attach the following notices to the program.  It is safest\n to attach them to the start of each source file to most effectively\n state the exclusion of warranty; and each file should have at least\n the \"copyright\" line and a pointer to where the full notice is found.\n\n     <one line to give the program's name and a brief idea of what it does.>\n     Copyright (C) <year>  <name of author>\n\n     This program is free software: you can redistribute it and/or modify\n     it under the terms of the GNU General Public License as published by\n     the Free Software Foundation, either version 3 of the License, or\n     (at your option) any later version.\n\n     This program is distributed in the hope that it will be useful,\n     but WITHOUT ANY WARRANTY; without even the implied warranty of\n     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the\n     GNU General Public License for more details.\n\n     You should have received a copy of the GNU General Public License\n     along with this program.  If not, see <http://www.gnu.org/licenses/>.\n\n Also add information on how to contact you by electronic and paper mail.\n\n   If the program does terminal interaction, make it output a short\n notice like this when it starts in an interactive mode:\n\n     <program>  Copyright (C) <year>  <name of author>\n     This program comes with ABSOLUTELY NO WARRANTY; for details type `show w'.\n     This is free software, and you are welcome to redistribute it\n     under certain conditions; type `show c' for details.\n\n The hypothetical commands `show w' and `show c' should show the appropriate\n parts of the General Public License.  Of course, your program's commands\n might be different; for a GUI interface, you would use an \"about box\".\n\n   You should also get your employer (if you work as a programmer) or school,\n if any, to sign a \"copyright disclaimer\" for the program, if necessary.\n For more information on this, and how to apply and follow the GNU GPL, see\n <http://www.gnu.org/licenses/>.\n\n   The GNU General Public License does not permit incorporating your program\n into proprietary programs.  If your program is a subroutine library, you\n may consider it more useful to permit linking proprietary applications with\n the library.  If this is what you want to do, use the GNU Lesser General\n Public License instead of this License.  But first, please read\n <http://www.gnu.org/philosophy/why-not-lgpl.html>.\n\n",
+      "files": [
+        "python/numpy-2.2.6/LICENSE.txt",
+        "python/numpy-2.2.6/numpy/_core/include/numpy/random/LICENSE.txt",
+        "python/numpy-2.2.6/numpy/ma/LICENSE",
+        "python/numpy-2.2.6/numpy/random/LICENSE.md"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "onnxocr-ppocrv5",
+      "version": "0.0.14",
+      "license": "Apache License\n                           Version 2.0, January 2004\n                        http://www.apache.org/licenses/\n\n   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n\n   1. Definitions.\n\n      \"License\" shall mean the terms and conditions for use, reproduction,\n      and distribution as defined by Sections 1 through 9 of this document.\n\n      \"Licensor\" shall mean the copyright owner or entity authorized by\n      the copyright owner that is granting the License.\n\n      \"Legal Entity\" shall mean the union of the acting entity and all\n      other entities that control, are controlled by, or are under common\n      control with that entity. For the purposes of this definition,\n      \"control\" means (i) the power, direct or indirect, to cause the\n      direction or management of such entity, whether by contract or\n      otherwise, or (ii) ownership of fifty percent (50%) or more of the\n      outstanding shares, or (iii) beneficial ownership of such entity.\n\n      \"You\" (or \"Your\") shall mean an individual or Legal Entity\n      exercising permissions granted by this License.\n\n      \"Source\" form shall mean the preferred form for making modifications,\n      including but not limited to software source code, documentation\n      source, and configuration files.\n\n      \"Object\" form shall mean any form resulting from mechanical\n      transformation or translation of a Source form, including but\n      not limited to compiled object code, generated documentation,\n      and conversions to other media types.\n\n      \"Work\" shall mean the work of authorship, whether in Source or\n      Object form, made available under the License, as indicated by a\n      copyright notice that is included in or attached to the work\n      (an example is provided in the Appendix below).\n\n      \"Derivative Works\" shall mean any work, whether in Source or Object\n      form, that is based on (or derived from) the Work and for which the\n      editorial revisions, annotations, elaborations, or other modifications\n      represent, as a whole, an original work of authorship. For the purposes\n      of this License, Derivative Works shall not include works that remain\n      separable from, or merely link (or bind by name) to the interfaces of,\n      the Work and Derivative Works thereof.\n\n      \"Contribution\" shall mean any work of authorship, including\n      the original version of the Work and any modifications or additions\n      to that Work or Derivative Works thereof, that is intentionally\n      submitted to Licensor for inclusion in the Work by the copyright owner\n      or by an individual or Legal Entity authorized to submit on behalf of\n      the copyright owner. For the purposes of this definition, \"submitted\"\n      means any form of electronic, verbal, or written communication sent\n      to the Licensor or its representatives, including but not limited to\n      communication on electronic mailing lists, source code control systems,\n      and issue tracking systems that are managed by, or on behalf of, the\n      Licensor for the purpose of discussing and improving the Work, but\n      excluding communication that is conspicuously marked or otherwise\n      designated in writing by the copyright owner as \"Not a Contribution.\"\n\n      \"Contributor\" shall mean Licensor and any individual or Legal Entity\n      on behalf of whom a Contribution has been received by Licensor and\n      subsequently incorporated within the Work.\n\n   2. Grant of Copyright License. Subject to the terms and conditions of\n      this License, each Contributor hereby grants to You a perpetual,\n      worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n      copyright license to reproduce, prepare Derivative Works of,\n      publicly display, publicly perform, sublicense, and distribute the\n      Work and such Derivative Works in Source or Object form.\n\n   3. Grant of Patent License. Subject to the terms and conditions of\n      this License, each Contributor hereby grants to You a perpetual,\n      worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n      (except as stated in this section) patent license to make, have made,\n      use, offer to sell, sell, import, and otherwise transfer the Work,\n      where such license applies only to those patent claims licensable\n      by such Contributor that are necessarily infringed by their\n      Contribution(s) alone or by combination of their Contribution(s)\n      with the Work to which such Contribution(s) was submitted. If You\n      institute patent litigation against any entity (including a\n      cross-claim or counterclaim in a lawsuit) alleging that the Work\n      or a Contribution incorporated within the Work constitutes direct\n      or contributory patent infringement, then any patent licenses\n      granted to You under this License for that Work shall terminate\n      as of the date such litigation is filed.\n\n   4. Redistribution. You may reproduce and distribute copies of the\n      Work or Derivative Works thereof in any medium, with or without\n      modifications, and in Source or Object form, provided that You\n      meet the following conditions:\n\n      (a) You must give any other recipients of the Work or\n          Derivative Works a copy of this License; and\n\n      (b) You must cause any modified files to carry prominent notices\n          stating that You changed the files; and\n\n      (c) You must retain, in the Source form of any Derivative Works\n          that You distribute, all copyright, patent, trademark, and\n          attribution notices from the Source form of the Work,\n          excluding those notices that do not pertain to any part of\n          the Derivative Works; and\n\n      (d) If the Work includes a \"NOTICE\" text file as part of its\n          distribution, then any Derivative Works that You distribute must\n          include a readable copy of the attribution notices contained\n          within such NOTICE file, excluding those notices that do not\n          pertain to any part of the Derivative Works, in at least one\n          of the following places: within a NOTICE text file distributed\n          as part of the Derivative Works; within the Source form or\n          documentation, if provided along with the Derivative Works; or,\n          within a display generated by the Derivative Works, if and\n          wherever such third-party notices normally appear. The contents\n          of the NOTICE file are for informational purposes only and\n          do not modify the License. You may add Your own attribution\n          notices within Derivative Works that You distribute, alongside\n          or as an addendum to the NOTICE text from the Work, provided\n          that such additional attribution notices cannot be construed\n          as modifying the License.\n\n      You may add Your own copyright statement to Your modifications and\n      may provide additional or different license terms and conditions\n      for use, reproduction, or distribution of Your modifications, or\n      for any such Derivative Works as a whole, provided Your use,\n      reproduction, and distribution of the Work otherwise complies with\n      the conditions stated in this License.\n\n   5. Submission of Contributions. Unless You explicitly state otherwise,\n      any Contribution intentionally submitted for inclusion in the Work\n      by You to the Licensor shall be under the terms and conditions of\n      this License, without any additional terms or conditions.\n      Notwithstanding the above, nothing herein shall supersede or modify\n      the terms of any separate license agreement you may have executed\n      with Licensor regarding such Contributions.\n\n   6. Trademarks. This License does not grant permission to use the trade\n      names, trademarks, service marks, or product names of the Licensor,\n      except as required for reasonable and customary use in describing the\n      origin of the Work and reproducing the content of the NOTICE file.\n\n   7. Disclaimer of Warranty. Unless required by applicable law or\n      agreed to in writing, Licensor provides the Work (and each\n      Contributor provides its Contributions) on an \"AS IS\" BASIS,\n      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or\n      implied, including, without limitation, any warranties or conditions\n      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A\n      PARTICULAR PURPOSE. You are solely responsible for determining the\n      appropriateness of using or redistributing the Work and assume any\n      risks associated with Your exercise of permissions under this License.\n\n   8. Limitation of Liability. In no event and under no legal theory,\n      whether in tort (including negligence), contract, or otherwise,\n      unless required by applicable law (such as deliberate and grossly\n      negligent acts) or agreed to in writing, shall any Contributor be\n      liable to You for damages, including any direct, indirect, special,\n      incidental, or consequential damages of any character arising as a\n      result of this License or out of the use or inability to use the\n      Work (including but not limited to damages for loss of goodwill,\n      work stoppage, computer failure or malfunction, or any and all\n      other commercial damages or losses), even if such Contributor\n      has been advised of the possibility of such damages.\n\n   9. Accepting Warranty or Additional Liability. While redistributing\n      the Work or Derivative Works thereof, You may choose to offer,\n      and charge a fee for, acceptance of support, warranty, indemnity,\n      or other liability obligations and/or rights consistent with this\n      License. However, in accepting such obligations, You may act only\n      on Your own behalf and on Your sole responsibility, not on behalf\n      of any other Contributor, and only if You agree to indemnify,\n      defend, and hold each Contributor harmless for any liability\n      incurred by, or claims asserted against, such Contributor by reason\n      of your accepting any such warranty or additional liability.\n\n   END OF TERMS AND CONDITIONS\n\n   APPENDIX: How to apply the Apache License to your work.\n\n      To apply the Apache License to your work, attach the following\n      boilerplate notice, with the fields enclosed by brackets \"[]\"\n      replaced with your own identifying information. (Don't include\n      the brackets!)  The text should be enclosed in the appropriate\n      comment syntax for the file format. We also recommend that a\n      file or class name and description of purpose be included on the\n      same \"printed page\" as the copyright notice for easier\n      identification within third-party archives.\n\n   Copyright [yyyy] [name of copyright owner]\n\n   Licensed under the Apache License, Version 2.0 (the \"License\");\n   you may not use this file except in compliance with the License.\n   You may obtain a copy of the License at\n\n       http://www.apache.org/licenses/LICENSE-2.0\n\n   Unless required by applicable law or agreed to in writing, software\n   distributed under the License is distributed on an \"AS IS\" BASIS,\n   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n   See the License for the specific language governing permissions and\n   limitations under the License.\n",
+      "files": [
+        "python/onnxocr-ppocrv5-0.0.14/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "opencv-python",
+      "version": "4.12.0.88",
+      "license": "Apache 2.0",
+      "files": [
+        "python/opencv-python-4.12.0.88/cv2/LICENSE-3RD-PARTY.txt",
+        "python/opencv-python-4.12.0.88/cv2/LICENSE.txt",
+        "python/opencv-python-4.12.0.88/LICENSE-3RD-PARTY.txt",
+        "python/opencv-python-4.12.0.88/LICENSE.txt"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "opentelemetry-api",
+      "version": "1.45.1",
+      "license": "Apache-2.0",
+      "files": [
+        "python/opentelemetry-api-1.45.1/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "openvino",
+      "version": "2026.0.0",
+      "license": "Apache-2.0",
+      "files": [
+        "python/openvino-2026.0.0/licenses/LICENSE",
+        "python/openvino-2026.0.0/licenses/licensing/onednn_third-party-programs.txt",
+        "python/openvino-2026.0.0/licenses/licensing/onetbb_third-party-programs.txt",
+        "python/openvino-2026.0.0/licenses/licensing/runtime-third-party-programs.txt"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "openvino-telemetry",
+      "version": "2025.2.0",
+      "license": "OSI Approved :: Apache Software License",
+      "files": [
+        "python/openvino-telemetry-2025.2.0/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "packaging",
+      "version": "26.3",
+      "license": "Apache-2.0 OR BSD-2-Clause",
+      "files": [
+        "python/packaging-26.3/licenses/LICENSE",
+        "python/packaging-26.3/licenses/LICENSE.APACHE",
+        "python/packaging-26.3/licenses/LICENSE.BSD",
+        "python/packaging-26.3/packaging/licenses/__init__.py",
+        "python/packaging-26.3/packaging/licenses/_spdx.py"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "pefile",
+      "version": "2024.8.26",
+      "license": "MIT",
+      "files": [
+        "python/pefile-2024.8.26/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "pillow",
+      "version": "12.3.0",
+      "license": "MIT-CMU",
+      "files": [
+        "python/pillow-12.3.0/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "proxy_tools",
+      "version": "0.1.0",
+      "license": "MIT",
+      "files": [
+        "python/proxy-tools-0.1.0/upstream-LICENSE.txt"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含",
+      "license_metadata": "MIT",
+      "license_expression": "NOASSERTION",
+      "license_review": "包元数据MIT与源码BSD及历史仓库正文不一致，原文含占位符和异常拼接；不作为清权结论。",
+      "upstream_evidence": {
+        "license_url": "https://raw.githubusercontent.com/jtushman/proxy_tools/70b751ef5e0647d974506fd5871903711b5e1811/LICENSE.txt",
+        "content_match_commit": "70b751ef5e0647d974506fd5871903711b5e1811",
+        "pre_release_license_commit": "f82ae43524fd6d9917b0e9490c7d0394dff8d155",
+        "sdist_sha256": "ccb3751f529c047e2d8a58440d86b205303cf0fe8146f784d1cbcd94f0a28010",
+        "module_sha256": "d1539d95e1a713c068ca81d42e047b2c76568964cf277596d4e19efb22f476be",
+        "binding": "sdist源码及setup/README与发布后历史提交逐字节匹配；不是发布tag或构建来源commit证明"
+      }
+    },
+    {
+      "ecosystem": "python",
+      "name": "psutil",
+      "version": "7.2.2",
+      "license": "BSD-3-Clause",
+      "files": [
+        "python/psutil-7.2.2/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "pyclipper",
+      "version": "1.4.0",
+      "license": "MIT",
+      "files": [
+        "python/pyclipper-1.4.0/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "pycparser",
+      "version": "3.12",
+      "license": "BSD-3-Clause",
+      "files": [
+        "python/pycparser-3.12/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "pydantic",
+      "version": "2.14.1",
+      "license": "MIT",
+      "files": [
+        "python/pydantic-2.14.1/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "pydantic_core",
+      "version": "2.50.1",
+      "license": "MIT",
+      "files": [
+        "python/pydantic-core-2.50.1/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "pyinstaller",
+      "version": "6.22.3",
+      "license": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
+      "files": [
+        "python/pyinstaller-6.22.3/licenses/COPYING.txt"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "pyinstaller-hooks-contrib",
+      "version": "2026.9",
+      "license": "NOASSERTION",
+      "files": [
+        "python/pyinstaller-hooks-contrib-2026.9/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "pynput",
+      "version": "1.8.2",
+      "license": "LGPLv3",
+      "files": [
+        "python/pynput-1.8.2/licenses/COPYING.LGPL"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "pythonnet",
+      "version": "3.2.1",
+      "license": "MIT",
+      "files": [
+        "python/pythonnet-3.2.1/licenses/AUTHORS.md",
+        "python/pythonnet-3.2.1/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "pywebview",
+      "version": "6.2.1",
+      "license": "BSD 3-Clause License\n\nCopyright (c) 2014-2017, Roman Sirokov\nAll rights reserved.\n\nRedistribution and use in source and binary forms, with or without\nmodification, are permitted provided that the following conditions are met:\n\n* Redistributions of source code must retain the above copyright notice, this\n  list of conditions and the following disclaimer.\n\n* Redistributions in binary form must reproduce the above copyright notice,\n  this list of conditions and the following disclaimer in the documentation\n  and/or other materials provided with the distribution.\n\n* Neither the name of the copyright holder nor the names of its\n  contributors may be used to endorse or promote products derived from\n  this software without specific prior written permission.\n\nTHIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\"\nAND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE\nIMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE\nDISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE\nFOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL\nDAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR\nSERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER\nCAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,\nOR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE\nOF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.\n",
+      "files": [
+        "python/pywebview-6.2.1/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "pywin32",
+      "version": "311",
+      "license": "PSF",
+      "files": [
+        "python/pywin32-311/adodbapi/license.txt",
+        "python/pywin32-311/pythonwin/license.txt",
+        "python/pywin32-311/win32/license.txt",
+        "python/pywin32-311/win32com/License.txt"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "pywin32-ctypes",
+      "version": "0.2.3",
+      "license": "BSD-3-Clause",
+      "files": [
+        "python/pywin32-ctypes-0.2.3/LICENSE.txt"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "setuptools",
+      "version": "84.2.1",
+      "license": "MIT",
+      "files": [
+        "python/setuptools-84.2.1/licenses/LICENSE",
+        "python/setuptools-84.2.1/setuptools/_vendor/autocommand-2.2.2.dist-info/LICENSE",
+        "python/setuptools-84.2.1/setuptools/_vendor/backports.tarfile-1.2.0.dist-info/LICENSE",
+        "python/setuptools-84.2.1/setuptools/_vendor/importlib_metadata-8.7.1.dist-info/licenses/LICENSE",
+        "python/setuptools-84.2.1/setuptools/_vendor/jaraco.text-4.0.0.dist-info/LICENSE",
+        "python/setuptools-84.2.1/setuptools/_vendor/jaraco_context-6.1.0.dist-info/licenses/LICENSE",
+        "python/setuptools-84.2.1/setuptools/_vendor/jaraco_functools-4.4.0.dist-info/licenses/LICENSE",
+        "python/setuptools-84.2.1/setuptools/_vendor/more_itertools-10.8.0.dist-info/licenses/LICENSE",
+        "python/setuptools-84.2.1/setuptools/_vendor/packaging-26.3.dist-info/licenses/LICENSE",
+        "python/setuptools-84.2.1/setuptools/_vendor/packaging-26.3.dist-info/licenses/LICENSE.APACHE",
+        "python/setuptools-84.2.1/setuptools/_vendor/packaging-26.3.dist-info/licenses/LICENSE.BSD",
+        "python/setuptools-84.2.1/setuptools/_vendor/packaging/licenses/__init__.py",
+        "python/setuptools-84.2.1/setuptools/_vendor/packaging/licenses/_spdx.py",
+        "python/setuptools-84.2.1/setuptools/_vendor/platformdirs-4.4.0.dist-info/licenses/LICENSE",
+        "python/setuptools-84.2.1/setuptools/_vendor/tomli-2.4.0.dist-info/licenses/LICENSE",
+        "python/setuptools-84.2.1/setuptools/_vendor/wheel-0.46.3.dist-info/licenses/LICENSE.txt",
+        "python/setuptools-84.2.1/setuptools/_vendor/zipp-3.23.0.dist-info/licenses/LICENSE",
+        "python/setuptools-84.2.1/setuptools/config/NOTICE",
+        "python/setuptools-84.2.1/setuptools/config/_validate_pyproject/NOTICE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "shapely",
+      "version": "2.1.2",
+      "license": "BSD 3-Clause",
+      "files": [
+        "python/shapely-2.1.2/licenses/LICENSE.txt",
+        "python/shapely-2.1.2/licenses/LICENSE_GEOS",
+        "python/shapely-2.1.2/licenses/LICENSE_win32"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "six",
+      "version": "1.17.0",
+      "license": "MIT",
+      "files": [
+        "python/six-1.17.0/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "starlette",
+      "version": "1.9.0",
+      "license": "BSD-3-Clause",
+      "files": [
+        "python/starlette-1.9.0/licenses/LICENSE.md"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "typing-inspection",
+      "version": "0.4.4",
+      "license": "MIT",
+      "files": [
+        "python/typing-inspection-0.4.4/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "typing_extensions",
+      "version": "4.16.0",
+      "license": "PSF-2.0",
+      "files": [
+        "python/typing-extensions-4.16.0/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "uvicorn",
+      "version": "0.54.0",
+      "license": "BSD-3-Clause",
+      "files": [
+        "python/uvicorn-0.54.0/licenses/LICENSE.md"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "websockets",
+      "version": "17.3",
+      "license": "BSD-3-Clause",
+      "files": [
+        "python/websockets-17.3/licenses/LICENSE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    },
+    {
+      "ecosystem": "python",
+      "name": "windows-capture",
+      "version": "2.0.1",
+      "license": "MIT",
+      "files": [
+        "python/windows-capture-2.0.1/licenses/LICENCE"
+      ],
+      "scope": "锁内本机环境组件；不等于最终二进制实际包含"
+    }
+  ],
+  "files": [
+    {
+      "path": "python/altgraph-0.17.5/LICENSE",
+      "bytes": 1002,
+      "sha256": "6c194d6db0c64d45535d10c95142b9b0cda7b7dcc7f1ddee302b3d536f3dbe46"
+    },
+    {
+      "path": "python/annotated-doc-0.0.5/licenses/LICENSE",
+      "bytes": 1086,
+      "sha256": "fff170779a6acbf65abdb405c087f1cee1786691e4a96a4034517e4a504a0cdf"
+    },
+    {
+      "path": "python/annotated-types-0.8.0/licenses/LICENSE",
+      "bytes": 1083,
+      "sha256": "fe1049884b1a0d9342901e88e07f32925d24b3121d9972b6a6805fb9824b095d"
+    },
+    {
+      "path": "python/anyio-4.15.1/licenses/LICENSE",
+      "bytes": 1081,
+      "sha256": "5361ac9dc58f2ef5fd2e9b09c68297c17f04950909bbc8023bdb82eacf22c2b0"
+    },
+    {
+      "path": "python/bottle-0.13.4/licenses/LICENSE",
+      "bytes": 1066,
+      "sha256": "af150257b1f7cce92b6207854f2e8f90ea9ae52d7cac758d13a47bd12e2a2443"
+    },
+    {
+      "path": "python/certifi-2026.10.23/licenses/LICENSE",
+      "bytes": 989,
+      "sha256": "e93716da6b9c0d5a4a1df60fe695b370f0695603d21f6f83f053e42cfc10caf7"
+    },
+    {
+      "path": "python/cffi-2.1.1/licenses/LICENSE",
+      "bytes": 1123,
+      "sha256": "5ba24ddc57067f9249add644c3afc41a5d6dc37e23433ef759d95df370b0af63"
+    },
+    {
+      "path": "python/click-8.5.0/licenses/LICENSE.txt",
+      "bytes": 1475,
+      "sha256": "9a8ad106a394e853bfe21f42f4e72d592819a22805d991b5f3275029292b658d"
+    },
+    {
+      "path": "python/clr-loader-0.3.1/licenses/LICENSE",
+      "bytes": 1079,
+      "sha256": "dd6bdca10cdc3b24c6b0b6cef5fd611b7feb6917f127833283ddcdb310d3b453"
+    },
+    {
+      "path": "python/comtypes-1.4.17/licenses/LICENSE.txt",
+      "bytes": 1273,
+      "sha256": "3b1767f010980b46926b23bf0afce5d72f3359ee5e2b27baca71b9b4209ab383"
+    },
+    {
+      "path": "python/fastapi-0.161.1/licenses/LICENSE",
+      "bytes": 1086,
+      "sha256": "4ec89ffc81485b97fec584b2d4a961032eeffe834453894fd9c1274906cc744e"
+    },
+    {
+      "path": "python/h11-0.16.0/licenses/LICENSE.txt",
+      "bytes": 1124,
+      "sha256": "37db5bb85926db28a427a25867f10b1232003aea1be69ccb851138adb8e6f361"
+    },
+    {
+      "path": "python/httpcore-1.0.9/licenses/LICENSE.md",
+      "bytes": 1518,
+      "sha256": "fdcb59154c74cbaba16a11242f7740bea9f23d6feb5547917d8c5f94a80392a5"
+    },
+    {
+      "path": "python/httpx-0.28.1/licenses/LICENSE.md",
+      "bytes": 1508,
+      "sha256": "4ec59d544f12b5f539a3a716fd321ac58ccd8030b465221f2c880200cdf28d8d"
+    },
+    {
+      "path": "python/idna-3.20/licenses/LICENSE.md",
+      "bytes": 1541,
+      "sha256": "1a9a4f0e3d479a27240ddd59a9137a66ab4a0f9dfdc8ca6188cc0bfd85187f04"
+    },
+    {
+      "path": "python/json5-0.15.0/licenses/LICENSE",
+      "bytes": 14728,
+      "sha256": "e2127cbdb467d31a1cbbc3d41b24c7fda12f92fae47dda1b565e7e0b2bc37c7c"
+    },
+    {
+      "path": "python/numpy-2.2.6/LICENSE.txt",
+      "bytes": 47709,
+      "sha256": "14256cc3a2c9d32ac284da96b937feb44f72dd90bee2317ac3020166846ad99d"
+    },
+    {
+      "path": "python/numpy-2.2.6/numpy/_core/include/numpy/random/LICENSE.txt",
+      "bytes": 1039,
+      "sha256": "d544761558b510866c21f7e8a2d5716fca76e0b98117e3b6b86314db7244d150"
+    },
+    {
+      "path": "python/numpy-2.2.6/numpy/ma/LICENSE",
+      "bytes": 1616,
+      "sha256": "d78dbb208b80d92b4d333e41a4baae50d12444f46e53199fa7726a91de6e2da7"
+    },
+    {
+      "path": "python/numpy-2.2.6/numpy/random/LICENSE.md",
+      "bytes": 3582,
+      "sha256": "b4bc2f4fa1c95778f1ed3dd8f14706bece399475b978f9f34b5d3cd72521b48a"
+    },
+    {
+      "path": "python/onnxocr-ppocrv5-0.0.14/licenses/LICENSE",
+      "bytes": 11558,
+      "sha256": "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6"
+    },
+    {
+      "path": "python/opencv-python-4.12.0.88/cv2/LICENSE-3RD-PARTY.txt",
+      "bytes": 177945,
+      "sha256": "d8ec888320fcb9d99317a77af4a4a3a91208676067ec1fa9bc1967a522411730"
+    },
+    {
+      "path": "python/opencv-python-4.12.0.88/cv2/LICENSE.txt",
+      "bytes": 1090,
+      "sha256": "edef0fac1eb08d29d34563f724742e078da2513e196133a12c6ad9ff01e26107"
+    },
+    {
+      "path": "python/opencv-python-4.12.0.88/LICENSE-3RD-PARTY.txt",
+      "bytes": 177945,
+      "sha256": "d8ec888320fcb9d99317a77af4a4a3a91208676067ec1fa9bc1967a522411730"
+    },
+    {
+      "path": "python/opencv-python-4.12.0.88/LICENSE.txt",
+      "bytes": 1090,
+      "sha256": "edef0fac1eb08d29d34563f724742e078da2513e196133a12c6ad9ff01e26107"
+    },
+    {
+      "path": "python/opentelemetry-api-1.45.1/licenses/LICENSE",
+      "bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    {
+      "path": "python/openvino-2026.0.0/licenses/LICENSE",
+      "bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    {
+      "path": "python/openvino-2026.0.0/licenses/licensing/onednn_third-party-programs.txt",
+      "bytes": 28475,
+      "sha256": "f1b16991dfe8488f3f5f07cccba575c31c91175a9f2c8d9e1569665f86e0b2f6"
+    },
+    {
+      "path": "python/openvino-2026.0.0/licenses/licensing/onetbb_third-party-programs.txt",
+      "bytes": 46979,
+      "sha256": "b10997cc50652ba6ab365e3bc43e13057681cd4a56533b46171529bd249749f3"
+    },
+    {
+      "path": "python/openvino-2026.0.0/licenses/licensing/runtime-third-party-programs.txt",
+      "bytes": 98131,
+      "sha256": "7a8dce1367db91f163881aac0476e6e565dd47a22601ce58f4dc883c78cdb8e5"
+    },
+    {
+      "path": "python/openvino-telemetry-2025.2.0/LICENSE",
+      "bytes": 11558,
+      "sha256": "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6"
+    },
+    {
+      "path": "python/packaging-26.3/licenses/LICENSE",
+      "bytes": 197,
+      "sha256": "cad1ef5bd340d73e074ba614d26f7deaca5c7940c3d8c34852e65c4909686c48"
+    },
+    {
+      "path": "python/packaging-26.3/licenses/LICENSE.APACHE",
+      "bytes": 10174,
+      "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
+      "path": "python/packaging-26.3/licenses/LICENSE.BSD",
+      "bytes": 1344,
+      "sha256": "b70e7e9b742f1cc6f948b34c16aa39ffece94196364bc88ff0d2180f0028fac5"
+    },
+    {
+      "path": "python/packaging-26.3/packaging/licenses/__init__.py",
+      "bytes": 7859,
+      "sha256": "590d12eee73ddbec53b4e9ee5bfc64d9cb3aacb4940e8ebcba260757ce56740b"
+    },
+    {
+      "path": "python/packaging-26.3/packaging/licenses/_spdx.py",
+      "bytes": 51122,
+      "sha256": "596ec35e2ca0ebcba9fd8343ff0a51625af548786257815f24b41f7e08613314"
+    },
+    {
+      "path": "python/pefile-2024.8.26/LICENSE",
+      "bytes": 1083,
+      "sha256": "b44409c067c6da52bfb54bb6624fb11a7b52157c3a13ae1400232f8196e86ad3"
+    },
+    {
+      "path": "python/pillow-12.3.0/licenses/LICENSE",
+      "bytes": 78016,
+      "sha256": "4f7866a74802c6326f81faff59a56546b6aec2b10b91973e0e9308de95e79857"
+    },
+    {
+      "path": "python/psutil-7.2.2/LICENSE",
+      "bytes": 1577,
+      "sha256": "c7adc4d5d1337a548b967421f1fbe258b93033a0417708fd6f4e38f8ecbceb80"
+    },
+    {
+      "path": "python/pyclipper-1.4.0/licenses/LICENSE",
+      "bytes": 1131,
+      "sha256": "73c25539e7fb486b834c33747d579e0bc56c0f984294c88f3cb2329420ba300f"
+    },
+    {
+      "path": "python/pycparser-3.12/licenses/LICENSE",
+      "bytes": 1543,
+      "sha256": "0a9e78156ae8b96caf1b4f11ac2df424b83de29736f9e757630548a6272fdf90"
+    },
+    {
+      "path": "python/pydantic-2.14.1/licenses/LICENSE",
+      "bytes": 1129,
+      "sha256": "a9e186f3ca16b5eef84318e7a701721351a00cb7b8ae3a4394b67b49e3529ef3"
+    },
+    {
+      "path": "python/pydantic-core-2.50.1/licenses/LICENSE",
+      "bytes": 1101,
+      "sha256": "fbe7f615f18d135c07000e5a86325db27f42c7729699ef166ac1f7a3f4586bf4"
+    },
+    {
+      "path": "python/pyinstaller-6.22.3/licenses/COPYING.txt",
+      "bytes": 32604,
+      "sha256": "0598064c7d2718e38d7914a7d08343b2fa008e3bea9ebba2aa7a6ffa5900dd64"
+    },
+    {
+      "path": "python/pyinstaller-hooks-contrib-2026.9/licenses/LICENSE",
+      "bytes": 27666,
+      "sha256": "91d0baaff00773038e72c0a1fc9d5d2d38706b7a2b9c04f34296608f931b9cd0"
+    },
+    {
+      "path": "python/pynput-1.8.2/licenses/COPYING.LGPL",
+      "bytes": 7656,
+      "sha256": "7889e5c2c7c986d842d66e7f6c15424353267f99d352d2fc3298ca7d9c62d0b5"
+    },
+    {
+      "path": "python/pythonnet-3.2.1/licenses/AUTHORS.md",
+      "bytes": 5096,
+      "sha256": "65a13631f078bed51e9a4033dea257e57a7f23097f3003b1ce1ba1c8a9136c93"
+    },
+    {
+      "path": "python/pythonnet-3.2.1/licenses/LICENSE",
+      "bytes": 1104,
+      "sha256": "e1dc3a6ff017a6800dc27a7220500f512b95fbcd996d38ebbbff85c693245369"
+    },
+    {
+      "path": "python/pywebview-6.2.1/licenses/LICENSE",
+      "bytes": 1518,
+      "sha256": "4a988dd3598832cd3653de20dc33cb677d0fb53ab5551c879ca31280ae653675"
+    },
+    {
+      "path": "python/pywin32-311/adodbapi/license.txt",
+      "bytes": 26925,
+      "sha256": "5ea2f23c7f00c3006bacf267183e816d8d4b6dc95ea57a4ddb0ff81de6d8719e"
+    },
+    {
+      "path": "python/pywin32-311/pythonwin/license.txt",
+      "bytes": 1540,
+      "sha256": "11d8462e134e8efe8f4bd52372292a72ff0b670753d2f49f71675eed0dbfd085"
+    },
+    {
+      "path": "python/pywin32-311/win32/license.txt",
+      "bytes": 1540,
+      "sha256": "11d8462e134e8efe8f4bd52372292a72ff0b670753d2f49f71675eed0dbfd085"
+    },
+    {
+      "path": "python/pywin32-311/win32com/License.txt",
+      "bytes": 1569,
+      "sha256": "c3bdfa1152a9b9d404ddc90b817e1b6945803879ac53a14d2dde30d677f883bd"
+    },
+    {
+      "path": "python/pywin32-ctypes-0.2.3/LICENSE.txt",
+      "bytes": 1644,
+      "sha256": "dfa83b3e2709adfcdb838d9ad55823ca674abb780e60563d9dd9544ccbf785e9"
+    },
+    {
+      "path": "python/setuptools-84.2.1/licenses/LICENSE",
+      "bytes": 1023,
+      "sha256": "86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/_vendor/autocommand-2.2.2.dist-info/LICENSE",
+      "bytes": 7634,
+      "sha256": "ade78d04982d69972d444a8e14a94f87a2334dd3855cc80348ea8e240aa0df2d"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/_vendor/backports.tarfile-1.2.0.dist-info/LICENSE",
+      "bytes": 1023,
+      "sha256": "86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/_vendor/importlib_metadata-8.7.1.dist-info/licenses/LICENSE",
+      "bytes": 10278,
+      "sha256": "458502e12d97bbf64438606a20044aa85eb05fb0a8a807bb35dbec253fd1fc04"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/_vendor/jaraco.text-4.0.0.dist-info/LICENSE",
+      "bytes": 1023,
+      "sha256": "86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/_vendor/jaraco_context-6.1.0.dist-info/licenses/LICENSE",
+      "bytes": 1076,
+      "sha256": "9755a18519666e5f0f4cae3daad3d7012bcae48a600b31237d75e9fe134e6683"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/_vendor/jaraco_functools-4.4.0.dist-info/licenses/LICENSE",
+      "bytes": 1076,
+      "sha256": "5a57cb4db85e2a2dd88c290628908add57e3451449e0a9a71fdfb38776fd759d"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/_vendor/more_itertools-10.8.0.dist-info/licenses/LICENSE",
+      "bytes": 1053,
+      "sha256": "09f1c8c9e941af3e584d59641ea9b87d83c0cb0fd007eb5ef391a7e2643c1a46"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/_vendor/packaging-26.3.dist-info/licenses/LICENSE",
+      "bytes": 197,
+      "sha256": "cad1ef5bd340d73e074ba614d26f7deaca5c7940c3d8c34852e65c4909686c48"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/_vendor/packaging-26.3.dist-info/licenses/LICENSE.APACHE",
+      "bytes": 10174,
+      "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/_vendor/packaging-26.3.dist-info/licenses/LICENSE.BSD",
+      "bytes": 1344,
+      "sha256": "b70e7e9b742f1cc6f948b34c16aa39ffece94196364bc88ff0d2180f0028fac5"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/_vendor/packaging/licenses/__init__.py",
+      "bytes": 7859,
+      "sha256": "590d12eee73ddbec53b4e9ee5bfc64d9cb3aacb4940e8ebcba260757ce56740b"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/_vendor/packaging/licenses/_spdx.py",
+      "bytes": 51122,
+      "sha256": "596ec35e2ca0ebcba9fd8343ff0a51625af548786257815f24b41f7e08613314"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/_vendor/platformdirs-4.4.0.dist-info/licenses/LICENSE",
+      "bytes": 1089,
+      "sha256": "29e0fd62e929850e86eb28c3fdccf0cefdf4fa94879011cffb3d0d4bed6d4db6"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/_vendor/tomli-2.4.0.dist-info/licenses/LICENSE",
+      "bytes": 1072,
+      "sha256": "b80816b0d530b8accb4c2211783790984a6e3b61922c2b5ee92f3372ab2742fe"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/_vendor/wheel-0.46.3.dist-info/licenses/LICENSE.txt",
+      "bytes": 1107,
+      "sha256": "30c23618679108f3e8ea1d2a658c7ca417bdfc891c98ef1a89fa4ff0c9828654"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/_vendor/zipp-3.23.0.dist-info/licenses/LICENSE",
+      "bytes": 1076,
+      "sha256": "5a57cb4db85e2a2dd88c290628908add57e3451449e0a9a71fdfb38776fd759d"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/config/NOTICE",
+      "bytes": 493,
+      "sha256": "2dddf08818297a3b89d43d95ff659d8da85741108c9136dfa3a4d856c0623bd8"
+    },
+    {
+      "path": "python/setuptools-84.2.1/setuptools/config/_validate_pyproject/NOTICE",
+      "bytes": 18737,
+      "sha256": "09c9bcea95ca086f8bc5bed174e40bc835b297d40fb5f86bbbb570fe0a5581a7"
+    },
+    {
+      "path": "python/shapely-2.1.2/licenses/LICENSE.txt",
+      "bytes": 1612,
+      "sha256": "e8cd7d34604d2758ff589f0f34d6ed79c3f7fb14aaf5e12fb09221421391a3bf"
+    },
+    {
+      "path": "python/shapely-2.1.2/licenses/LICENSE_GEOS",
+      "bytes": 27295,
+      "sha256": "91a5bb11df4d44bfddc0c68db43681705326107781599fb6c6ff821042072d64"
+    },
+    {
+      "path": "python/shapely-2.1.2/licenses/LICENSE_win32",
+      "bytes": 1179,
+      "sha256": "9b30cd1a09789884dd54e5828e31d2bf8e6879034e7cf7b6e0321444cf6dd11d"
+    },
+    {
+      "path": "python/six-1.17.0/LICENSE",
+      "bytes": 1066,
+      "sha256": "4375ba20e2b9c6c4e7cad2940a628fd90e95cc3d50ee92aae755715d8ba1fbd0"
+    },
+    {
+      "path": "python/starlette-1.9.0/licenses/LICENSE.md",
+      "bytes": 1518,
+      "sha256": "dcb95677a02240243187e964f941847d19b17821cf99e5afae684fab328c19bf"
+    },
+    {
+      "path": "python/typing-extensions-4.16.0/licenses/LICENSE",
+      "bytes": 13936,
+      "sha256": "3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf"
+    },
+    {
+      "path": "python/typing-inspection-0.4.4/licenses/LICENSE",
+      "bytes": 1090,
+      "sha256": "804b59b25f2c31bd278f9202a19ae49a3945aa2664387e2d0a128c7cacc61ec3"
+    },
+    {
+      "path": "python/uvicorn-0.54.0/licenses/LICENSE.md",
+      "bytes": 1526,
+      "sha256": "efe1acf3e62fb99c288b0ec73e5a773b7268ef4320fe757ea994214e4b63c371"
+    },
+    {
+      "path": "python/websockets-17.3/licenses/LICENSE",
+      "bytes": 1538,
+      "sha256": "0f44514998aca209d3482d10204a8adf2aa4296ff157a36a5c0922f2280632d3"
+    },
+    {
+      "path": "python/windows-capture-2.0.1/licenses/LICENCE",
+      "bytes": 1091,
+      "sha256": "e11eff681f6f0eb76dbea5787b100d646e4eb5d711e50cb5c9032595f6ca6a68"
+    },
+    {
+      "path": "npm/@floating-ui__core-1.8.0/LICENSE",
+      "bytes": 1089,
+      "sha256": "0e4c9a9b6c71019cbbea3bdc20b01223110a9035700f9c960c8fcbf78c2325ce"
+    },
+    {
+      "path": "npm/@floating-ui__dom-1.8.0/LICENSE",
+      "bytes": 1089,
+      "sha256": "0e4c9a9b6c71019cbbea3bdc20b01223110a9035700f9c960c8fcbf78c2325ce"
+    },
+    {
+      "path": "npm/@floating-ui__react-dom-2.1.9/LICENSE",
+      "bytes": 1089,
+      "sha256": "0e4c9a9b6c71019cbbea3bdc20b01223110a9035700f9c960c8fcbf78c2325ce"
+    },
+    {
+      "path": "npm/@floating-ui__utils-0.2.12/LICENSE",
+      "bytes": 1089,
+      "sha256": "0e4c9a9b6c71019cbbea3bdc20b01223110a9035700f9c960c8fcbf78c2325ce"
+    },
+    {
+      "path": "npm/@radix-ui__number-1.1.3/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__primitive-1.2.0/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-accessible-icon-1.2.0/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-accordion-1.3.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-alert-dialog-1.2.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-arrow-1.1.17/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-aspect-ratio-1.2.0/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-avatar-1.3.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-checkbox-1.4.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-collapsible-1.2.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-collection-1.2.0/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-compose-refs-1.1.5/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-context-1.3.0/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-context-menu-2.4.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-dialog-1.3.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-direction-1.2.0/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-dismissable-layer-1.2.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-dropdown-menu-2.2.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-focus-guards-1.2.0/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-focus-scope-1.3.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-form-0.3.0/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-hover-card-1.2.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-id-1.1.4/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-label-2.1.17/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-menu-2.2.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-menubar-1.2.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-navigation-menu-1.4.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-one-time-password-field-0.2.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-password-toggle-field-0.2.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-popover-1.3.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-popper-1.4.0/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-portal-1.2.0/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-presence-1.1.11/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-primitive-2.2.0/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-progress-1.2.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-radio-group-1.5.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-roving-focus-1.2.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-scroll-area-1.4.0/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-select-2.4.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-separator-1.2.0/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-slider-1.6.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-slot-1.5.0/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-switch-1.4.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-tabs-1.2.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-toast-1.3.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-toggle-1.2.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-toggle-group-1.2.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-toolbar-1.2.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-tooltip-1.4.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-use-callback-ref-1.1.5/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-use-controllable-state-1.3.0/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-use-effect-event-0.0.5/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-use-escape-keydown-1.1.6/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-use-is-hydrated-0.1.3/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-use-layout-effect-1.1.4/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-use-previous-1.1.4/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-use-rect-1.1.4/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-use-size-1.1.5/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__react-visually-hidden-1.2.13/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@radix-ui__rect-1.1.3/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/@tanstack__query-core-5.104.5/LICENSE",
+      "bytes": 1079,
+      "sha256": "a405ee70c632bb938acb7ac5f210e814409b3760ea9d2329d8ed8ffcfd11a0e7"
+    },
+    {
+      "path": "npm/@tanstack__react-query-5.104.5/LICENSE",
+      "bytes": 1079,
+      "sha256": "a405ee70c632bb938acb7ac5f210e814409b3760ea9d2329d8ed8ffcfd11a0e7"
+    },
+    {
+      "path": "npm/@types__react-19.3.0/LICENSE",
+      "bytes": 1141,
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    },
+    {
+      "path": "npm/@types__react-dom-19.3.0/LICENSE",
+      "bytes": 1141,
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    },
+    {
+      "path": "npm/aria-hidden-1.2.6/LICENSE",
+      "bytes": 1071,
+      "sha256": "30f0cfddf483d1128e3610205020f2041a6c5e837aa999e0aa82e5576187d4a9"
+    },
+    {
+      "path": "npm/class-variance-authority-0.7.1/LICENSE",
+      "bytes": 10753,
+      "sha256": "0ccbf956cffc8dcf515809433cb5242ee67c94513d46e48c261d68d0880de406"
+    },
+    {
+      "path": "npm/clsx-2.1.1/license",
+      "bytes": 1104,
+      "sha256": "9a9edad7baae52622bddf3c15b2ef8a33d2c89f2d25408ad13e8a7481c6b0c97"
+    },
+    {
+      "path": "npm/csstype-3.2.3/LICENSE",
+      "bytes": 1062,
+      "sha256": "11d55bd4541c75ee7879547ac49089c489163dae49551389713c3d026cab383e"
+    },
+    {
+      "path": "npm/detect-node-es-1.1.0/LICENSE",
+      "bytes": 1068,
+      "sha256": "54b32293ea560d22cd9b62af9b2cda1a030d910a48c6601d227c5ff2338d95f8"
+    },
+    {
+      "path": "npm/get-nonce-1.0.1/LICENSE",
+      "bytes": 1071,
+      "sha256": "acf3b087b348d2f2e731b9d4131af185aad694c1204ce14a46909483fd42da05"
+    },
+    {
+      "path": "npm/leaflet-1.9.4/LICENSE",
+      "bytes": 1395,
+      "sha256": "53e8dc25862014e4324741ca18fbe3611e11d42ef69f59f86ea8c5389647d4cb"
+    },
+    {
+      "path": "npm/lucide-react-1.61.0/LICENSE",
+      "bytes": 3208,
+      "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
+    },
+    {
+      "path": "npm/radix-ui-1.8.1/LICENSE",
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    {
+      "path": "npm/react-19.3.1/LICENSE",
+      "bytes": 1088,
+      "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93"
+    },
+    {
+      "path": "npm/react-dom-19.3.1/LICENSE",
+      "bytes": 1088,
+      "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93"
+    },
+    {
+      "path": "npm/react-remove-scroll-2.7.2/LICENSE",
+      "bytes": 1071,
+      "sha256": "30f0cfddf483d1128e3610205020f2041a6c5e837aa999e0aa82e5576187d4a9"
+    },
+    {
+      "path": "npm/react-style-singleton-2.2.3/LICENSE",
+      "bytes": 1071,
+      "sha256": "30f0cfddf483d1128e3610205020f2041a6c5e837aa999e0aa82e5576187d4a9"
+    },
+    {
+      "path": "npm/scheduler-0.28.0/LICENSE",
+      "bytes": 1088,
+      "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93"
+    },
+    {
+      "path": "npm/tailwind-merge-3.7.0/LICENSE.md",
+      "bytes": 1070,
+      "sha256": "d4c70c7ce38cea8778f0aed3fc0bef0a9dbd27f13bd8b6773cbd6d37941971e5"
+    },
+    {
+      "path": "npm/tslib-2.8.1/LICENSE.txt",
+      "bytes": 655,
+      "sha256": "210b19e543130388c68654b7497e967119ce17145f66ab7d85688fbd70f08751"
+    },
+    {
+      "path": "npm/use-callback-ref-1.3.3/LICENSE",
+      "bytes": 1071,
+      "sha256": "30f0cfddf483d1128e3610205020f2041a6c5e837aa999e0aa82e5576187d4a9"
+    },
+    {
+      "path": "npm/use-sidecar-1.1.3/LICENSE",
+      "bytes": 1071,
+      "sha256": "30f0cfddf483d1128e3610205020f2041a6c5e837aa999e0aa82e5576187d4a9"
+    },
+    {
+      "path": "npm/zustand-5.0.16/LICENSE",
+      "bytes": 1070,
+      "sha256": "c1e6e266563517467b1bf874817d23e426f3149252bd7d42758cd697514b8417"
+    },
+    {
+      "path": "python/setuptools-84.2.1/_vendor/autocommand-2.2.2.dist-info/LICENSE",
+      "bytes": 7634,
+      "sha256": "ade78d04982d69972d444a8e14a94f87a2334dd3855cc80348ea8e240aa0df2d",
+      "scope": "保留的上次收集路径别名"
+    },
+    {
+      "path": "python/setuptools-84.2.1/_vendor/backports.tarfile-1.2.0.dist-info/LICENSE",
+      "bytes": 1023,
+      "sha256": "86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741",
+      "scope": "保留的上次收集路径别名"
+    },
+    {
+      "path": "python/setuptools-84.2.1/_vendor/jaraco.text-4.0.0.dist-info/LICENSE",
+      "bytes": 1023,
+      "sha256": "86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741",
+      "scope": "保留的上次收集路径别名"
+    },
+    {
+      "path": "python/setuptools-84.2.1/_vendor/importlib_metadata-8.7.1.dist-info/licenses/LICENSE",
+      "bytes": 10278,
+      "sha256": "458502e12d97bbf64438606a20044aa85eb05fb0a8a807bb35dbec253fd1fc04",
+      "scope": "保留的上次收集路径别名"
+    },
+    {
+      "path": "python/setuptools-84.2.1/_vendor/jaraco_context-6.1.0.dist-info/licenses/LICENSE",
+      "bytes": 1076,
+      "sha256": "9755a18519666e5f0f4cae3daad3d7012bcae48a600b31237d75e9fe134e6683",
+      "scope": "保留的上次收集路径别名"
+    },
+    {
+      "path": "python/setuptools-84.2.1/_vendor/jaraco_functools-4.4.0.dist-info/licenses/LICENSE",
+      "bytes": 1076,
+      "sha256": "5a57cb4db85e2a2dd88c290628908add57e3451449e0a9a71fdfb38776fd759d",
+      "scope": "保留的上次收集路径别名"
+    },
+    {
+      "path": "python/setuptools-84.2.1/_vendor/more_itertools-10.8.0.dist-info/licenses/LICENSE",
+      "bytes": 1053,
+      "sha256": "09f1c8c9e941af3e584d59641ea9b87d83c0cb0fd007eb5ef391a7e2643c1a46",
+      "scope": "保留的上次收集路径别名"
+    },
+    {
+      "path": "python/setuptools-84.2.1/_vendor/packaging-26.3.dist-info/licenses/LICENSE",
+      "bytes": 197,
+      "sha256": "cad1ef5bd340d73e074ba614d26f7deaca5c7940c3d8c34852e65c4909686c48",
+      "scope": "保留的上次收集路径别名"
+    },
+    {
+      "path": "python/setuptools-84.2.1/_vendor/packaging-26.3.dist-info/licenses/LICENSE.APACHE",
+      "bytes": 10174,
+      "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "scope": "保留的上次收集路径别名"
+    },
+    {
+      "path": "python/setuptools-84.2.1/_vendor/packaging-26.3.dist-info/licenses/LICENSE.BSD",
+      "bytes": 1344,
+      "sha256": "b70e7e9b742f1cc6f948b34c16aa39ffece94196364bc88ff0d2180f0028fac5",
+      "scope": "保留的上次收集路径别名"
+    },
+    {
+      "path": "python/setuptools-84.2.1/_vendor/platformdirs-4.4.0.dist-info/licenses/LICENSE",
+      "bytes": 1089,
+      "sha256": "29e0fd62e929850e86eb28c3fdccf0cefdf4fa94879011cffb3d0d4bed6d4db6",
+      "scope": "保留的上次收集路径别名"
+    },
+    {
+      "path": "python/setuptools-84.2.1/_vendor/tomli-2.4.0.dist-info/licenses/LICENSE",
+      "bytes": 1072,
+      "sha256": "b80816b0d530b8accb4c2211783790984a6e3b61922c2b5ee92f3372ab2742fe",
+      "scope": "保留的上次收集路径别名"
+    },
+    {
+      "path": "python/setuptools-84.2.1/_vendor/wheel-0.46.3.dist-info/licenses/LICENSE.txt",
+      "bytes": 1107,
+      "sha256": "30c23618679108f3e8ea1d2a658c7ca417bdfc891c98ef1a89fa4ff0c9828654",
+      "scope": "保留的上次收集路径别名"
+    },
+    {
+      "path": "python/setuptools-84.2.1/_vendor/zipp-3.23.0.dist-info/licenses/LICENSE",
+      "bytes": 1076,
+      "sha256": "5a57cb4db85e2a2dd88c290628908add57e3451449e0a9a71fdfb38776fd759d",
+      "scope": "保留的上次收集路径别名"
+    },
+    {
+      "path": "python/proxy-tools-0.1.0/upstream-LICENSE.txt",
+      "bytes": 1436,
+      "sha256": "a428fb8a2e762af3eb0a6edbbb88e9b42ccfee80fd9b423958bcacf9b9abbfe4",
+      "scope": "内容对应的历史仓库许可原文；元数据/正文冲突仍待核"
+    },
+    {
+      "path": "native/cpython-3.12.10/LICENSE.txt",
+      "bytes": 36874,
+      "sha256": "e502c6b880ff58d614901495a9009c136539cd0b1e2a2abb8fc00b934c203419",
+      "scope": "与旧制品python312.dll完全匹配的基础安装随附原文"
+    },
+    {
+      "path": "native/microsoft-web-webview2-1.0.3856.49/LICENSE.txt",
+      "bytes": 1487,
+      "sha256": "0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55",
+      "scope": "与旧制品五份SDK DLL完全匹配的官方NuGet包随附原文；不覆盖系统Runtime"
+    },
+    {
+      "path": "native/microsoft-web-webview2-1.0.3856.49/NOTICE.txt",
+      "bytes": 3894,
+      "sha256": "106423785c5b7eba0a8e61d1837f2132e9c828e20ad530f565d981c1df60dd90",
+      "scope": "与旧制品五份SDK DLL完全匹配的官方NuGet包随附原文；不覆盖系统Runtime"
+    },
+    {
+      "path": "native/openssl-3.0.16/LICENSE.txt",
+      "bytes": 10175,
+      "sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a",
+      "scope": "二进制报告版本对应的上游固定标签原文；不是精确构建或补丁来源证明"
+    },
+    {
+      "path": "native/openssl-3.0.16/AUTHORS.md",
+      "bytes": 990,
+      "sha256": "5076ca441daef7fb35e904c2ac070880c7b3d58300a5a6aecac41e8f525f4412",
+      "scope": "二进制报告版本对应的上游固定标签原文；不是精确构建或补丁来源证明"
+    }
+  ],
+  "pending": [
+    {
+      "name": "proxy_tools",
+      "reason": "历史BSD原文已保留；发布包元数据MIT与源码/正文冲突，原文含异常条款，适用许可仍待核。"
+    },
+    {
+      "name": "react-remove-scroll-bar",
+      "reason": "2.3.8发布包缺正文，npm gitHead在声明仓库不可解析；2025后补MIT正文未与2.3.8建立准确关联，待核。"
+    }
+  ],
+  "native_components": [
+    {
+      "name": "CPython",
+      "version": "3.12.10",
+      "license": "PSF version 2 and bundled historical/Windows terms; see original text",
+      "files": [
+        "native/cpython-3.12.10/LICENSE.txt"
+      ],
+      "binaries": [
+        {
+          "path": "_internal/python312.dll",
+          "size": 6945272,
+          "sha256": "9a0e3435aaa680d868150f87ab3e388ad2eebc22f87e036155c7b4eda8cd2120",
+          "file_version": "3.12.10",
+          "product_version": "3.12.10",
+          "manifest_matches": true
+        }
+      ],
+      "binding": "PE版本3.12.10，基础安装python312.dll与制品及其manifest逐字节哈希一致；原文来自同一基础安装。",
+      "remaining": [
+        "最终新制品重新绑定通知与文件身份",
+        "内部包含的组件仍分别核条款"
+      ],
+      "artifact": "package-11",
+      "artifact_build_id": "20261113T214853Z-5eff2ade3a41",
+      "redistribution_approved": false
+    },
+    {
+      "name": "Microsoft.Web.WebView2 SDK",
+      "version": "1.0.3856.49",
+      "license": "Microsoft BSD-style three-condition text and third-party NOTICE; see exact NuGet contents",
+      "files": [
+        "native/microsoft-web-webview2-1.0.3856.49/LICENSE.txt",
+        "native/microsoft-web-webview2-1.0.3856.49/NOTICE.txt"
+      ],
+      "binaries": [
+        {
+          "path": "_internal/webview/lib/Microsoft.Web.WebView2.Core.dll",
+          "size": 649800,
+          "sha256": "8219a3135436c147f8eb02fb831e99596103eebc18b6d7b794ca93f4c67018a2",
+          "file_version": "1.0.3856.49",
+          "product_version": "1.0.3856.49",
+          "manifest_matches": true
+        },
+        {
+          "path": "_internal/webview/lib/Microsoft.Web.WebView2.WinForms.dll",
+          "size": 39016,
+          "sha256": "c48f8d729dc531288d2c53a6241effe7922ed1b947850b2442008a945c098c48",
+          "file_version": "1.0.3856.49",
+          "product_version": "1.0.3856.49",
+          "manifest_matches": true
+        },
+        {
+          "path": "_internal/webview/lib/runtimes/win-arm64/native/WebView2Loader.dll",
+          "size": 147016,
+          "sha256": "0937030efc718f3da77c5e0978fb5046e381d0bb7b01acaad31a535a1b588a33",
+          "file_version": "1.0.3856.49",
+          "product_version": "1.0.3856.49",
+          "manifest_matches": true
+        },
+        {
+          "path": "_internal/webview/lib/runtimes/win-x64/native/WebView2Loader.dll",
+          "size": 161864,
+          "sha256": "eb5335edeaa6f2122c044e82aab2351dc8c9b4e0fe5e578c71922fb61be285e7",
+          "file_version": "1.0.3856.49",
+          "product_version": "1.0.3856.49",
+          "manifest_matches": true
+        },
+        {
+          "path": "_internal/webview/lib/runtimes/win-x86/native/WebView2Loader.dll",
+          "size": 121928,
+          "sha256": "04814b2c59314c6452d61b821a4a3a5c5f8e8577b55b985f6a7a4b59f8907ec5",
+          "file_version": "1.0.3856.49",
+          "product_version": "1.0.3856.49",
+          "manifest_matches": true
+        }
+      ],
+      "source_url": "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.3856.49",
+      "archive_sha256": "bc0f76eb911b569838dc4aa8f8d325269b966bedb592863d26211aef3a099f1a",
+      "binding": "Core、WinForms及三架构Loader与官方NuGet相应成员和旧制品manifest哈希完全相同；nuspec版本和license路径已核。",
+      "archive_binary_matches": [
+        {
+          "artifact_path": "_internal/webview/lib/Microsoft.Web.WebView2.Core.dll",
+          "sha256": "8219a3135436c147f8eb02fb831e99596103eebc18b6d7b794ca93f4c67018a2",
+          "artifact_manifest_matches": true,
+          "nuget_members": [
+            "lib/net462/Microsoft.Web.WebView2.Core.dll",
+            "lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.Core.dll"
+          ]
+        },
+        {
+          "artifact_path": "_internal/webview/lib/Microsoft.Web.WebView2.WinForms.dll",
+          "sha256": "c48f8d729dc531288d2c53a6241effe7922ed1b947850b2442008a945c098c48",
+          "artifact_manifest_matches": true,
+          "nuget_members": [
+            "lib/net462/Microsoft.Web.WebView2.WinForms.dll"
+          ]
+        },
+        {
+          "artifact_path": "_internal/webview/lib/runtimes/win-arm64/native/WebView2Loader.dll",
+          "sha256": "0937030efc718f3da77c5e0978fb5046e381d0bb7b01acaad31a535a1b588a33",
+          "artifact_manifest_matches": true,
+          "nuget_members": [
+            "build/native/arm64/WebView2Loader.dll",
+            "runtimes/win-arm64/native/WebView2Loader.dll"
+          ]
+        },
+        {
+          "artifact_path": "_internal/webview/lib/runtimes/win-x64/native/WebView2Loader.dll",
+          "sha256": "eb5335edeaa6f2122c044e82aab2351dc8c9b4e0fe5e578c71922fb61be285e7",
+          "artifact_manifest_matches": true,
+          "nuget_members": [
+            "build/native/x64/WebView2Loader.dll",
+            "runtimes/win-x64/native/WebView2Loader.dll"
+          ]
+        },
+        {
+          "artifact_path": "_internal/webview/lib/runtimes/win-x86/native/WebView2Loader.dll",
+          "sha256": "04814b2c59314c6452d61b821a4a3a5c5f8e8577b55b985f6a7a4b59f8907ec5",
+          "artifact_manifest_matches": true,
+          "nuget_members": [
+            "build/native/x86/WebView2Loader.dll",
+            "runtimes/win-x86/native/WebView2Loader.dll"
+          ]
+        }
+      ],
+      "remaining": [
+        "此记录不是系统WebView2 Runtime身份或条款证明",
+        "最终新制品携带原始LICENSE及NOTICE"
+      ],
+      "artifact": "package-11",
+      "artifact_build_id": "20261113T214853Z-5eff2ade3a41",
+      "redistribution_approved": false
+    },
+    {
+      "name": "OpenSSL",
+      "version": "3.0.16",
+      "license": "Apache License 2.0 at the pinned source tag; exact binary build remains unverified",
+      "files": [
+        "native/openssl-3.0.16/LICENSE.txt",
+        "native/openssl-3.0.16/AUTHORS.md"
+      ],
+      "binaries": [
+        {
+          "path": "_internal/libcrypto-3.dll",
+          "size": 5231472,
+          "sha256": "ccfffddcd3defb8d899026298af9af43bc186130f8483d77e97c93233d5f27d7",
+          "file_version": "3.0.16",
+          "product_version": "3.0.16",
+          "manifest_matches": true
+        },
+        {
+          "path": "_internal/libssl-3.dll",
+          "size": 794992,
+          "sha256": "007142039f04d04e0ed607bda53de095e5bc6a8a10d26ecedde94ea7d2d7eefe",
+          "file_version": "3.0.16",
+          "product_version": "3.0.16",
+          "manifest_matches": true
+        }
+      ],
+      "source_tag": "openssl-3.0.16",
+      "source_commit": "fa1e5dfb142bb1c26c3c38a10aafa7a095df52e5",
+      "source_urls": [
+        "https://raw.githubusercontent.com/openssl/openssl/fa1e5dfb142bb1c26c3c38a10aafa7a095df52e5/LICENSE.txt",
+        "https://raw.githubusercontent.com/openssl/openssl/fa1e5dfb142bb1c26c3c38a10aafa7a095df52e5/AUTHORS.md"
+      ],
+      "binding": "PE报告3.0.16，DLL与基础Python安装同文件；上游标签原文已收，未证明此二进制由该提交无修改构建。",
+      "remaining": [
+        "精确二进制构建来源及修改/附带通知",
+        "最终新制品重新绑定"
+      ],
+      "artifact": "package-11",
+      "artifact_build_id": "20261113T214853Z-5eff2ade3a41",
+      "redistribution_approved": false
+    },
+    {
+      "name": "GEOS",
+      "version": "3.13.1 / CAPI 1.19.2",
+      "license": "LGPL 2.1 text from Shapely distribution LICENSE_GEOS",
+      "files": [
+        "python/shapely-2.1.2/licenses/LICENSE_GEOS"
+      ],
+      "binaries": [
+        {
+          "path": "_internal/Shapely.libs/geos-ae6efa0782962b98e358f10ea539ae5f.dll",
+          "size": 2564608,
+          "sha256": "094508747b6bb6eb785b2aa67d7899724ce78ee6cc375e7a66e11be3bcf5a08e",
+          "file_version": null,
+          "product_version": null,
+          "manifest_matches": true
+        },
+        {
+          "path": "_internal/Shapely.libs/geos_c-072b7a9224d16d3e4ab2395bb855b2d3.dll",
+          "size": 451072,
+          "sha256": "7e4d87ccb640eda92f150b7cee178ef13abe282acd36af08f6dca5eddaf931a4",
+          "file_version": null,
+          "product_version": null,
+          "manifest_matches": true
+        }
+      ],
+      "binding": "锁定Shapely 2.1.2 Windows wheel实际下载哈希与uv.lock一致；两份GEOS DLL与wheel成员及旧制品字节相同。发布workflow固定GEOS 3.13.1，Windows脚本采用共享库构建；两个官方源站tar内容相同。",
+      "remaining": [
+        "最终交付处提供相应源码/构建材料及原始通知",
+        "选择并完成适用的LGPL共享库替换或重链接交付安排",
+        "新制品重新绑定文件身份与材料；不要求将逐字节复现当作统一许可条件"
+      ],
+      "artifact": "package-11",
+      "artifact_build_id": "20261113T214853Z-5eff2ade3a41",
+      "redistribution_approved": false,
+      "build_provenance": {
+        "wheel": {
+          "url": "https://files.pythonhosted.org/packages/ec/bf/cb6c1c505cb31e818e900b9312d514f381fbfa5c4363edfce0fcc4f8c1a4/shapely-2.1.2-cp312-cp312-win_amd64.whl",
+          "size": 1722861,
+          "sha256": "743044b4cfb34f9a67205cee9279feaf60ba7d02e69febc2afc609047cb49179",
+          "download_matches_lock": true
+        },
+        "wheel_binary_matches": [
+          {
+            "distribution": "shapely",
+            "wheel_sha256": "743044b4cfb34f9a67205cee9279feaf60ba7d02e69febc2afc609047cb49179",
+            "wheel_member": "shapely.libs/geos-ae6efa0782962b98e358f10ea539ae5f.dll",
+            "artifact_path": "_internal/Shapely.libs/geos-ae6efa0782962b98e358f10ea539ae5f.dll",
+            "size": 2564608,
+            "sha256": "094508747b6bb6eb785b2aa67d7899724ce78ee6cc375e7a66e11be3bcf5a08e",
+            "artifact_manifest_matches": true
+          },
+          {
+            "distribution": "shapely",
+            "wheel_sha256": "743044b4cfb34f9a67205cee9279feaf60ba7d02e69febc2afc609047cb49179",
+            "wheel_member": "shapely.libs/geos_c-072b7a9224d16d3e4ab2395bb855b2d3.dll",
+            "artifact_path": "_internal/Shapely.libs/geos_c-072b7a9224d16d3e4ab2395bb855b2d3.dll",
+            "size": 451072,
+            "sha256": "7e4d87ccb640eda92f150b7cee178ef13abe282acd36af08f6dca5eddaf931a4",
+            "artifact_manifest_matches": true
+          }
+        ],
+        "shapely_release_commit": "5fb639d1056888d135fe56bfaf750c9648addeec",
+        "geos_source_tag_commit": "431568d6e311e0bbfb057b4ec3d44d0d3ba3335f",
+        "build_inputs": [
+          {
+            "url": "https://raw.githubusercontent.com/shapely/shapely/5fb639d1056888d135fe56bfaf750c9648addeec/.github/workflows/release.yml",
+            "size": 10494,
+            "sha256": "95843acc6dc381616ead5dfa2327a7abf3904886fe82a524faeb8c2e78fb5519"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/shapely/shapely/5fb639d1056888d135fe56bfaf750c9648addeec/ci/install_geos.cmd",
+            "size": 916,
+            "sha256": "cbabb6b280091037c5bb9f00e27271671afa89dc15e17d41a9328ba8889f33cd"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/shapely/shapely/5fb639d1056888d135fe56bfaf750c9648addeec/pyproject.toml",
+            "size": 4294,
+            "sha256": "e5eefc28e5ffade59b0aae7a5efe43c6105bb8e43b565e087e5189a530a083ab"
+          }
+        ],
+        "source_archives": [
+          {
+            "url": "https://github.com/libgeos/geos/releases/download/3.13.1/geos-3.13.1.tar.bz2",
+            "mirror_url": "https://download.osgeo.org/geos/geos-3.13.1.tar.bz2",
+            "size": 6839955,
+            "sha256": "df2c50503295f325e7c8d7b783aca8ba4773919cde984193850cf9e361dfd28c",
+            "downloaded_and_mirrors_match": true
+          }
+        ],
+        "source_materials_local": true,
+        "distributed_to_recipients": false,
+        "rebuilt_locally": false,
+        "replacement_tested": false,
+        "limitations": [
+          "workflow可能使用已存在GEOS构建缓存；原脚本未固定源码归档摘要或全部工具版本",
+          "未本地重新构建或实测接口兼容替换；不是逐字节可复现构建证明"
+        ]
+      }
+    },
+    {
+      "name": "FFmpeg in OpenCV",
+      "version": "4.4.6 (wrapper PE 2025.06.0)",
+      "license": "LGPL 2.1 per bundled OpenCV LICENSE-3RD-PARTY",
+      "files": [
+        "python/opencv-python-4.12.0.88/LICENSE-3RD-PARTY.txt"
+      ],
+      "binaries": [
+        {
+          "path": "_internal/cv2/opencv_videoio_ffmpeg4120_64.dll",
+          "size": 28349440,
+          "sha256": "a0f01e4ee5e97b4a513cd70f01fafadc0dd187ba5d1293cb7fc6b77e7d17c631",
+          "file_version": "2025.06.0",
+          "product_version": "2025.06.0",
+          "manifest_matches": true
+        }
+      ],
+      "binding": "锁定opencv-python Windows wheel实际下载哈希与uv.lock一致；wrapper DLL与wheel成员、上游固定二进制提交和旧制品字节相同。官方源码提交直接以该二进制提交为父，六份源码/构建归档均通过Git tree/blob身份及SHA256核验。",
+      "remaining": [
+        "最终交付处提供对应六份源码/构建材料并核完整性与通知",
+        "wrapper内部静态链接不等于可仅替换独立FFmpeg DLL，需验证适用的重建/替换安排",
+        "源码本地归档不等于已向接收者提供；不伪造三年书面提供承诺"
+      ],
+      "artifact": "package-11",
+      "artifact_build_id": "20261113T214853Z-5eff2ade3a41",
+      "redistribution_approved": false,
+      "build_provenance": {
+        "wheel": {
+          "url": "https://files.pythonhosted.org/packages/fa/80/eb88edc2e2b11cd2dd2e56f1c80b5784d11d6e6b7f04a1145df64df40065/opencv_python-4.12.0.88-cp37-abi3-win_amd64.whl",
+          "size": 39000307,
+          "sha256": "d98edb20aa932fd8ebd276a72627dad9dc097695b3d435a4257557bbb49a79d2",
+          "download_matches_lock": true
+        },
+        "wheel_binary_matches": [
+          {
+            "distribution": "opencv-python",
+            "wheel_sha256": "d98edb20aa932fd8ebd276a72627dad9dc097695b3d435a4257557bbb49a79d2",
+            "wheel_member": "cv2/opencv_videoio_ffmpeg4120_64.dll",
+            "artifact_path": "_internal/cv2/opencv_videoio_ffmpeg4120_64.dll",
+            "size": 28349440,
+            "sha256": "a0f01e4ee5e97b4a513cd70f01fafadc0dd187ba5d1293cb7fc6b77e7d17c631",
+            "artifact_manifest_matches": true,
+            "upstream_binary_commit": "ea9240e39bc0d6a69d2b1f0ba4513bdc7612a41e",
+            "upstream_binary_matches": true
+          }
+        ],
+        "opencv_python_release_commit": "fa742a47d3993e45502dff54d96af6a4efb65153",
+        "opencv_submodule_commit": "49486f61fb25722cbcf586b7f4320921d46fb38e",
+        "wrapper_opencv_commit": "e9f1da7e8e977a65b8bf8fe7ea8b92eef9171f19",
+        "binary_commit": "ea9240e39bc0d6a69d2b1f0ba4513bdc7612a41e",
+        "binary_url": "https://raw.githubusercontent.com/opencv/opencv_3rdparty/ea9240e39bc0d6a69d2b1f0ba4513bdc7612a41e/ffmpeg/opencv_videoio_ffmpeg_64.dll",
+        "binary_sha256": "a0f01e4ee5e97b4a513cd70f01fafadc0dd187ba5d1293cb7fc6b77e7d17c631",
+        "source_commit": "0d945ea464a6eb9cdd26ea95b6fd1f691a6f13f2",
+        "source_tree": "bb8fdaf11d4f5845dc9270086d2c4dfaf8e6603c",
+        "source_parent_is_binary_commit": true,
+        "source_archives": [
+          {
+            "url": "https://raw.githubusercontent.com/opencv/opencv_3rdparty/0d945ea464a6eb9cdd26ea95b6fd1f691a6f13f2/sources/build/aom/aom-src-v3.12.1.tar.xz",
+            "size": 3864420,
+            "sha256": "9c210ff551284b0d14389b35ef355027291d6edd1aed2f8e52cce57cc70de319",
+            "git_blob_sha1": "1c7a2ce2f78d4cf3d24d1d47098bc15144b1c3d3",
+            "git_tree_match": true,
+            "archived_source_commit": "10aece4157eb79315da205f39e19bf6ab3ee30d0"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/opencv/opencv_3rdparty/0d945ea464a6eb9cdd26ea95b6fd1f691a6f13f2/sources/build/ffmpeg/ffmpeg-src-n4.4.6.tar.xz",
+            "size": 9401104,
+            "sha256": "5fae660a212ba26ef02c673ad0f762a3ede8874144dac66a46db60779c8d28b0",
+            "git_blob_sha1": "dbc91659a44680f5caf5fcbba00cdc8f71420402",
+            "git_tree_match": true,
+            "archived_source_commit": "44b04492bfc83215e136f2a68783bff71d328692"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/opencv/opencv_3rdparty/0d945ea464a6eb9cdd26ea95b6fd1f691a6f13f2/sources/build/libvpx/libvpx-src-v1.15.2.tar.xz",
+            "size": 4389248,
+            "sha256": "78012fc3819cfcde7b160b0fa40a85133b6b2c50d0cc368af40b6e8d3d42a934",
+            "git_blob_sha1": "a5be82f5fec3b7e51b4b05b1c81ec7518f74b43f",
+            "git_tree_match": true,
+            "archived_source_commit": "d168454ecd099805c675d4a98c66f4891373302a"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/opencv/opencv_3rdparty/0d945ea464a6eb9cdd26ea95b6fd1f691a6f13f2/sources/build/openh264/openh264-api-headers-v1.8.0.tar.xz",
+            "size": 15432,
+            "sha256": "90c9333fe8dd9ce8f6585b7a2dae595276338f42b2850dbe2a75218e2957d1db",
+            "git_blob_sha1": "5c44920eff87e8b856864c67e8cf573d556613a1",
+            "git_tree_match": true,
+            "archived_source_commit": "6fe15a6b82d492bebe388c55b7ee5131208e7334"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/opencv/opencv_3rdparty/0d945ea464a6eb9cdd26ea95b6fd1f691a6f13f2/sources/opencv/opencv-videoio-ffmpeg.tar.xz",
+            "size": 35240,
+            "sha256": "fc30c384b251a7101ae537f3029c266ed8a699256cf61c18a6a2e0c608049be7",
+            "git_blob_sha1": "6f6ec51fb69036df75c8e480395d3b0b57ddebfa",
+            "git_tree_match": true,
+            "archived_source_commit": "e9f1da7e8e977a65b8bf8fe7ea8b92eef9171f19"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/opencv/opencv_3rdparty/0d945ea464a6eb9cdd26ea95b6fd1f691a6f13f2/sources/opencv_ffmpeg.tar.xz",
+            "size": 17008,
+            "sha256": "c73d53f7ad016867f508e4599a82db49ba35635b2b0c572c31b806e7fcb5f1bc",
+            "git_blob_sha1": "f54c097535c4c77397d5624af953f511c054f481",
+            "git_tree_match": true,
+            "archived_source_commit": "f4805e0abeb02181961f2aae128c3409e5675c9d"
+          }
+        ],
+        "build_inputs": [
+          {
+            "url": "https://raw.githubusercontent.com/opencv/opencv_3rdparty/ea9240e39bc0d6a69d2b1f0ba4513bdc7612a41e/ffmpeg/download_src.sh",
+            "size": 976,
+            "sha256": "fb3a3c1d78054cd451894eeacd874720ff9da997f0a8e4fc77015f4588c129b8"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/opencv/opencv_3rdparty/ea9240e39bc0d6a69d2b1f0ba4513bdc7612a41e/ffmpeg/archive_src.sh",
+            "size": 1169,
+            "sha256": "20c5a48f3447d1a8de5449fdff1f05dda6a6118f3022faa6ad14b4456790cfb6"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/opencv/opencv_3rdparty/ea9240e39bc0d6a69d2b1f0ba4513bdc7612a41e/ffmpeg/make_mingw.sh",
+            "size": 6098,
+            "sha256": "a3514071d54cb0137c690c299eec77d80ffe9775d094fa0d1382a7066a4353b0"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/opencv/opencv_3rdparty/ea9240e39bc0d6a69d2b1f0ba4513bdc7612a41e/ffmpeg/build_videoio_plugin.sh",
+            "size": 3748,
+            "sha256": "bf43155fa73dbf63615c9e01c3cd925611daf428b128b6e8f9260740f6a1e2b7"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/opencv/opencv_3rdparty/ea9240e39bc0d6a69d2b1f0ba4513bdc7612a41e/ffmpeg/docker/Dockerfile",
+            "size": 725,
+            "sha256": "3bd9dfbab22a85a4a7f81073f28ffc0e47b1dd6beb7b7079eafad09ad647f125"
+          },
+          {
+            "url": "https://raw.githubusercontent.com/opencv/opencv_3rdparty/ea9240e39bc0d6a69d2b1f0ba4513bdc7612a41e/build_update.sh",
+            "size": 2780,
+            "sha256": "394ad2f5d4ebd5380b734f203b4834f956380bf9bd197fc44aac23d57b0547f2"
+          }
+        ],
+        "script_archive_commit": "f4805e0abeb02181961f2aae128c3409e5675c9d",
+        "script_archive_is_binary_commit_parent": true,
+        "archived_scripts_match_binary_commit": true,
+        "linkage": "FFmpeg/libvpx/AOM静态链接到可单独分发的OpenCV wrapper DLL；OpenH264接口头和动态加载wrapper另列",
+        "source_materials_local": true,
+        "distributed_to_recipients": false,
+        "rebuilt_locally": false,
+        "replacement_tested": false,
+        "limitations": [
+          "未逐文件对比全部归档与各上游标签，不宣称已排除所有修改",
+          "Docker基础标签与apt工具未全部固定；未执行构建或替换实验"
+        ]
+      }
+    },
+    {
+      "name": "Microsoft VC/MFC runtime",
+      "version": "multiple; see per-file version resources",
+      "license": "NOASSERTION; source-specific redistribution evidence incomplete",
+      "files": [
+        "native/cpython-3.12.10/LICENSE.txt",
+        "python/shapely-2.1.2/licenses/LICENSE_win32"
+      ],
+      "binaries": [
+        {
+          "path": "_internal/MSVCP140.dll",
+          "size": 643512,
+          "sha256": "7c26614e1d733892c2deac7e245ce115504b1d80592dd0a01b08e3e5a55f89ca",
+          "file_version": "14.51.36247.0",
+          "product_version": "14.51.36247.0",
+          "manifest_matches": true
+        },
+        {
+          "path": "_internal/numpy.libs/msvcp140-263139962577ecda4cd9469ca360a746.dll",
+          "size": 575056,
+          "sha256": "a4c2229bdc2a2a630acdc095b4d86008e5c3e3bc7773174354f3da4f5beb9cde",
+          "file_version": "14.40.33810.0",
+          "product_version": "14.40.33810.0",
+          "manifest_matches": true
+        },
+        {
+          "path": "_internal/Pythonwin/mfc140u.dll",
+          "size": 5664848,
+          "sha256": "643ce7fe6a203c53a96a00f272a1a5b42d5b0c320c84364a6fe866307a19bb65",
+          "file_version": "14.44.35211.0",
+          "product_version": "14.44.35211.0",
+          "manifest_matches": true
+        },
+        {
+          "path": "_internal/Shapely.libs/msvcp140-90bc62d4947a5878f1dc1057312f3be2.dll",
+          "size": 557704,
+          "sha256": "90bc62d4947a5878f1dc1057312f3be2137eb376039f4afda2f64c06353f2198",
+          "file_version": "14.44.35215.0",
+          "product_version": "14.44.35215.0",
+          "manifest_matches": true
+        },
+        {
+          "path": "_internal/VCRUNTIME140.dll",
+          "size": 120400,
+          "sha256": "052ad6a20d375957e82aa6a3c441ea548d89be0981516ca7eb306e063d5027f4",
+          "file_version": "14.42.34438.0",
+          "product_version": "14.42.34438.0",
+          "manifest_matches": true
+        },
+        {
+          "path": "_internal/VCRUNTIME140_1.dll",
+          "size": 49776,
+          "sha256": "6a99bc0128e0c7d6cbbf615fcc26909565e17d4ca3451b97f8987f9c6acbc6c8",
+          "file_version": "14.42.34438.0",
+          "product_version": "14.42.34438.0",
+          "manifest_matches": true
+        }
+      ],
+      "binding": "五份源包/基础Python运行库已有RECORD或文件哈希绑定；顶层MSVCP虽与System32同文件，原安装包/产品来源尚未锁定。官方Runtime安装使用条款与VS产品Distributable Code授权不同，已保存参考原文但未泛化适用。",
+      "remaining": [
+        "确认各来源实际适用的分发授权链及下游履行条件，不能以安装使用许可替代",
+        "顶层MSVCP原安装包/产品来源待核；不从二进制版本推断许可权",
+        "不是要求每个DLL build分别取得EULA；Shapely旧VS2015摘录也不能独立证明所有当前文件适用条款"
+      ],
+      "artifact": "package-11",
+      "artifact_build_id": "20261113T214853Z-5eff2ade3a41",
+      "redistribution_approved": false,
+      "redistribution_reference_documents": [
+        {
+          "id": "runtime-2015-2022",
+          "url": "https://visualstudio.microsoft.com/wp-content/uploads/2021/09/Visual-C-Runtime-2015-2022-License-1.docx",
+          "size": 39644,
+          "sha256": "f1e3d56ceb2ad68aae0711b910375009e651ac5530fa0760f0dea6e81e54fae1",
+          "eula_id": "Cpp_2015-2022_ENU.1033",
+          "scope": "官方参考原文；未证明本项目/各源包适用的授权链，不作为该制品已获批准的许可"
+        },
+        {
+          "id": "runtime-v14",
+          "url": "https://visualstudio.microsoft.com/wp-content/uploads/2025/10/Visual-C-V14-License-Redistributable_and_Runtime_ENU.docx",
+          "size": 39553,
+          "sha256": "08651651a7602fc7c0e2763de0fde1ff9f868df2780597cd1775ee9d6441c783",
+          "eula_id": "Cpp_v14_ENU.1033",
+          "scope": "官方参考原文；未证明本项目/各源包适用的授权链，不作为该制品已获批准的许可"
+        },
+        {
+          "id": "vs2022-community",
+          "url": "https://visualstudio.microsoft.com/wp-content/uploads/2021/11/Visual-Studio-2022-Community-License-EN.docx",
+          "size": 62859,
+          "sha256": "41a207b10c8ab91d0d2f10a854715f73dca54509581692d2fe179aa3ffcb8540",
+          "eula_id": "VS_Comm_2022_ENU.1033",
+          "scope": "官方参考原文；未证明本项目/各源包适用的授权链，不作为该制品已获批准的许可"
+        },
+        {
+          "id": "vs2022-tools",
+          "url": "https://visualstudio.microsoft.com/wp-content/uploads/2024/03/Visual-Studio-2022-Diagnostic-Build-Tools-Agent-License_Update-March-2024_EN.docx",
+          "size": 34395,
+          "sha256": "2f66b86a00e8d9833789897ce23d05a4a2dbea370cf39c8c1098dbc17d0e7bdc",
+          "eula_id": "VS_2022_Tools_2024Mar_ENU.1033",
+          "scope": "官方参考原文；未证明本项目/各源包适用的授权链，不作为该制品已获批准的许可"
+        }
+      ],
+      "redist_reference_url": "https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution"
+    }
+  ]
+}

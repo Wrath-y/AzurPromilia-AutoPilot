@@ -1,0 +1,2037 @@
+"""本地地图 reviewer 的数据层。
+
+包含以下纯数据逻辑（逐函数保真，含全部 45m 坐标门槛 / 分组 / 隐藏 / 人工修正语义）：
+
+1. 纯本地数据层，新应用的 reviewer 模块直接以 Python 调用，读文件在工作线程执行。
+2. 巡航由全景中枢与扫描面板直接驱动真实引擎（skibo.engine.EngineRuntime）。
+
+数据目录布局：assets/map、checkpoints/short_full_patrol、special_kibo_outputs、configs。
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+import hashlib
+import json
+import math
+import re
+from pathlib import Path
+from uuid import uuid4
+import threading
+import time
+from urllib.parse import quote
+
+from viewer.cache import JsonFileCache, indexed_json_files
+from viewer.result import (project_result, published_waypoints, recorded_follow_attempt,
+                           recorded_follow_stop_reason)
+from viewer.archive import RunArchiveStore, safe_index_path
+from src.core.file_util import atomic_write_json
+
+from src.map.altitude_diagnostics import ALTITUDE_INTERRUPTION_REASONS
+from src.map.boss_sites import boss_sites
+from src.map.map_data import load_map, load_maps, MapDataError
+from src.map.daily_patrol import SCAN_RADIUS_METERS, kibo_day, map_identity, load_patrol_points
+from src.map.patrol_drafts import generate_drafts, landmark_tp_names
+from src.map.patrol_routes import (_LOCK, list_routes, save_route, set_active_route,
+                                   baseline_path, delete_route, reset_route,
+                                   reset_default_routes, DEFAULT_ROUTE_IDS, is_recorded_path, validate_route)
+
+ROOT = Path(__file__).resolve().parents[1]
+_LIVE_UNSET = object()
+
+
+def read_json(path, default=None):
+    if not path.exists():
+        return default
+    if path.stat().st_size > 32 * 1024 * 1024:
+        raise ValueError('JSON 文件超过读取上限')
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def normalize_route_id(rid, mid=None) -> str:
+    """归一化旧版航线 ID 兼容历史巡航记录（如 generated-101..112 -> 201..212）。"""
+    if not rid:
+        return ''
+    s = str(rid).strip()
+    if mid == 'sprout_valley':
+        match = re.fullmatch(r'generated-(\d+)', s)
+        if match:
+            number = int(match.group(1))
+            if 221 <= number <= 232:
+                return str(number - 120)
+            if 101 <= number <= 112:
+                return str(number)
+        return s
+    match = re.fullmatch(r'generated-(?:1|00?|2)(\d{2})', s)
+    if match:
+        return f"2{match.group(1)}"
+    if s.isdigit() and len(s) == 3 and s.startswith('1'):
+        return f"2{s[1:]}"
+    return s
+
+
+def classification_records(path, reader=read_json):
+    """Optional, read-only evidence sidecars; unknown/broken data changes nothing."""
+    if path.is_symlink() or any(parent.is_symlink() for parent in path.parents):
+        return {}
+    try:
+        data = reader(path, {})
+        if not isinstance(data, dict) or type(data.get('schema')) is not int or data.get('schema') != 1:
+            return {}
+        records = data.get('records')
+        return records if isinstance(records, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def record_classification(record, overrides, key):
+    allowed = ('egg', 'puzzle', 'background', 'special', 'unknown')
+    override = overrides.get(str(key))
+    if not isinstance(override, dict) or override.get('classification') not in allowed:
+        override = None
+    if override is not None and override['classification'] != 'unknown':
+        return override['classification'], override
+    value = record.get('classification')
+    return (value if value in allowed else 'unknown'), override
+
+
+def classification_provenance(record, evidence, key, path, pointer, sidecar):
+    """记录已采用的分类来源；不增加分类规则，也不推断sidecar的分数门槛。"""
+    escaped = str(key).replace('~', '~0').replace('/', '~1')
+    sidecar_pointer = f'/records/{escaped}'
+    applied = evidence is not None and evidence.get('classification') != 'unknown'
+    declared = record.get('classification')
+    return {
+        'kind': 'sidecar' if applied else 'record' if declared in
+                ('egg', 'puzzle', 'background', 'special', 'unknown') else 'unknown',
+        'file': str(sidecar if applied else path),
+        'json_pointer': sidecar_pointer + '/classification' if applied else
+                        pointer + ('/classification' if 'classification' in record else ''),
+        'declared_classification': declared,
+        'sidecar': {'file': str(sidecar), 'json_pointer': sidecar_pointer,
+                    'classification': evidence['classification'], 'applied': bool(applied)}
+                   if evidence is not None else None,
+    }
+
+
+class DismissalStore:
+    """Viewer-side hide list for discovery records; raw evidence stays untouched.
+
+    隐藏 ≠ 删除文件：sightings.json / eggs.json 与截图证据不动，只在这份
+    ``viewer_dismissals.json`` 里按 ref 记录。键与聚合响应一致：
+    发现 = ``run:index:id``，蛋 = ``run:egg:index``（重分类蛋沿用其发现 ref）。
+    条目记录 map_id，恢复可按图过滤；线程锁保护并发写。
+    """
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self._lock = threading.Lock()
+        try:
+            data = read_json(self.path, {})
+        except (OSError, ValueError, TypeError):
+            data = None
+        self._invalid = self.path.exists() and (not isinstance(data, dict) or data.get('schema') != 1
+                or not isinstance(data.get('sightings'), dict)
+                or not isinstance(data.get('eggs'), dict))
+        if self._invalid or not data:
+            data = {'schema': 1, 'sightings': {}, 'eggs': {}}
+        self.data = data
+
+    def _flush_locked(self):
+        if self._invalid:
+            raise ValueError('隐藏索引损坏，拒绝覆盖')
+        safe_index_path(self.path.parent.parent, self.path.name)
+        atomic_write_json(self.path, self.data)
+
+    def dismissed(self, kind):
+        with self._lock:
+            return {ref: dict(entry) for ref, entry in self.data.get(kind, {}).items()
+                    if isinstance(entry, dict) and entry.get('map_id')}
+
+    def dismiss(self, kind, refs, *, map_id):
+        if kind not in ('sightings', 'eggs'):
+            raise ValueError('不支持的忽略类型')
+        with self._lock:
+            previous = dict(self.data.get(kind, {}))
+            table = self.data.setdefault(kind, {})
+            stamp = time.time()
+            for ref in refs:
+                table[ref] = {'map_id': map_id, 'dismissed_at': stamp}
+            if refs:
+                try:
+                    self._flush_locked()
+                except Exception:
+                    self.data[kind] = previous
+                    raise
+
+    def restore(self, kind, refs):
+        if kind not in ('sightings', 'eggs'):
+            raise ValueError('不支持的忽略类型')
+        with self._lock:
+            previous = dict(self.data.get(kind, {}))
+            table = self.data.setdefault(kind, {})
+            targets = [ref for ref in refs if ref in table]
+            for ref in targets:
+                table.pop(ref, None)
+            if targets:
+                try:
+                    self._flush_locked()
+                except Exception:
+                    self.data[kind] = previous
+                    raise
+
+
+def xy(value):
+    if isinstance(value, dict):
+        value = [value.get('x'), value.get('y')]
+    if isinstance(value, (list, tuple)) and len(value) == 2 and all(
+        isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n) for n in value
+    ):
+        return list(value)
+    return None
+
+
+def _is_preflight_trajectory_record(record, evidence_stem=None):
+    """准备阶段坐标仅供诊断；兼容旧报告及同名重试帧，不误伤传送后原点。"""
+    if record.get('stage') == 'preflight' or record.get('trajectory_eligible') is False:
+        return True
+    return any(isinstance(label, str) and re.fullmatch(r'ground_origin(?:_\d+)?', label)
+               for label in (record.get('label'), evidence_stem))
+
+
+def _native_display_connection(previous, point):
+    """同源短缺口只用于显示连接；帧拒绝与按键换代本身不等于传送/暂停。"""
+    if not previous or previous.get('kind') != 'input_track_fix' or point.get('kind') != 'input_track_fix':
+        return False
+    identity = ('run_id', 'map_id', 'route_id', 'source', 'phase', 'capture_clock', 'frame_clock')
+    if (point.get('source') != 'input_track_sift' or point.get('capture_clock') != 'perf_counter'
+            or point.get('frame_clock') != 'perf_counter'
+            or not all(isinstance(point.get(key), str) and point[key]
+                       and point[key] == previous.get(key) for key in identity)):
+        return False
+    stamp, old_stamp = point.get('capture_timestamp'), previous.get('capture_timestamp')
+    frame, old_frame = point.get('frame_seq'), previous.get('frame_seq')
+    return (finite_number(stamp) and finite_number(old_stamp) and 0 < stamp - old_stamp < .45
+            and type(frame) is int and type(old_frame) is int and frame > old_frame)
+
+
+def display_trajectory(records, map_id, *, run_id=None, route_id=None):
+    """历史与增量共用只读投影；保留每个原始点和来源，断段不充定位/访问。"""
+    points, previous = [], None
+    for row in records:
+        if (not isinstance(row, dict) or _is_preflight_trajectory_record(row) or not xy(row)
+                or row.get('kind') not in ('verified', 'estimated', 'input_track_fix')
+                or row.get('map_id', map_id) != map_id
+                or run_id is not None and row.get('run_id', run_id) != run_id):
+            previous = None
+            continue
+        point = dict(row)
+        point.setdefault('segment_id', 0)
+        point.setdefault('map_id', map_id)
+        if run_id is not None:
+            point.setdefault('run_id', run_id)
+        if route_id is not None:
+            point.setdefault('route_id', route_id)
+        point.setdefault('source', 'input_track_sift' if point['kind'] == 'input_track_fix' else
+                         'fused_estimate' if str(point.get('label', '')).startswith('autopilot:') else
+                         'navigation_estimate' if point['kind'] == 'estimated' else 'verified_observation')
+        stamp, error, frame_seq = (point.get(k) for k in ('capture_timestamp', 'uncertainty_world', 'frame_seq'))
+        if point['kind'] == 'input_track_fix':
+            tagged = any(k in row for k in ('source', 'map_id', 'route_id', 'frame_seq'))
+            if (not finite_number(stamp) or stamp <= 0 or not finite_number(error) or error < 0
+                    or tagged and (point['source'] != 'input_track_sift' or not point.get('route_id')
+                                   or type(frame_seq) is not int or frame_seq < 1)):
+                previous = None
+                continue
+        reasons = list(point.get('break_reasons') or [])
+        if point.get('break_before'):
+            reasons.append('explicit')
+        if previous is None:
+            reasons.append('start_or_invalid')
+        else:
+            native_connection = _native_display_connection(previous, point)
+            for key, reason in (('kind', 'kind'), ('source', 'source'), ('segment_id', 'segment'),
+                                ('run_id', 'run'), ('map_id', 'map'), ('route_id', 'route'),
+                                ('pause_epoch', 'pause'), ('anchor_epoch', 'reanchor'),
+                                ('resume_epoch', 'resume'), ('phase', 'phase'), ('action_epoch', 'action'),
+                                ('capture_clock', 'capture_clock'), ('frame_clock', 'frame_clock')):
+                if point.get(key) != previous.get(key) and not (key == 'action_epoch' and native_connection):
+                    reasons.append(reason)
+            old_stamp = previous.get('capture_timestamp')
+            if finite_number(stamp) and finite_number(old_stamp):
+                if not 0 < stamp - old_stamp < (.45 if point['kind'] == 'input_track_fix' else 2.):
+                    reasons.append('frame_clock_gap')
+            elif point['kind'] != 'verified' and previous['kind'] == point['kind']:
+                reasons.append('missing_clock')
+            if point['kind'] == 'input_track_fix' and previous['kind'] == point['kind']:
+                old_seq = previous.get('frame_seq')
+                if (frame_seq is not None or old_seq is not None) and not native_connection and (
+                        frame_seq is None or old_seq is None or frame_seq != old_seq + 1):
+                    reasons.append('frame_sequence_gap')
+            if 'seq' in point and 'seq' in previous and point['seq'] != previous['seq'] + 1:
+                reasons.append('sequence_gap')
+        if point['kind'] == 'verified':
+            reasons.append('verified_point')
+        if reasons:
+            point.update(break_before=True, break_reasons=list(dict.fromkeys(reasons)))
+        previous = point
+        points.append(point)
+    return points
+
+
+def finite_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def kibo_cycle_start(timestamp):
+    """Epoch seconds for the Beijing 04:00 refresh, independent of host timezone."""
+    return math.floor((timestamp + 4 * 3600) / 86400) * 86400 - 4 * 3600 if finite_number(timestamp) else None
+
+
+# Archived policy-v1 validation mirrors src.map.tracker ICON_TRUSTED_RADIUS_M /
+# ICON_MAX_POSE_ERROR_M without importing its image-registration dependencies.
+# Separate from route coverage and sensing-lifetime distances.
+# 45m since G52; old records keep their own recorded trusted_radius_m (35).
+COORDINATE_RADIUS_M = 45.0
+ANCHOR_POSE_ERROR_M = 10.0
+
+
+def mapping(value):
+    return value if isinstance(value, dict) else {}
+
+
+def minimap_coordinate_gate(observation, units, geometry=None, *, policy=False):
+    """Validate raw pixels, never infer eligibility from an existing world point."""
+    icon = mapping(observation.get('icon'))
+    geometry = geometry or {}
+    scale = mapping(observation.get('scale_assumption')) or mapping(geometry.get('scale_assumption'))
+    offset = xy(icon.get('pixel_offset')) or xy(observation.get('pixel_offset')) or xy(geometry.get('pixel_offset'))
+    radius, pixels = scale.get('radius_m'), scale.get('effective_radius_px')
+    distance = (math.hypot(*offset) / pixels * radius if offset is not None
+                and finite_number(radius) and radius > 0 and finite_number(pixels) and pixels > 0 else None)
+    if distance is not None and not math.isfinite(distance):
+        distance = None
+    result = {'eligible': False, 'trusted_radius_m': COORDINATE_RADIUS_M,
+              'apparent_distance_m': distance, 'pixel_offset': offset,
+              'scale_assumption': scale, 'geometry_source': geometry.get('source', 'record_pixels')}
+    reason = None
+    if observation.get('source') == 'world_marker':
+        reason = 'screen_marker_only'
+    elif observation.get('edge_clamped') is True or icon.get('edge_clamped') is True:
+        reason = 'edge_bearing_only'
+    elif distance is None:
+        reason = 'missing_minimap_pixel_geometry'
+    elif distance > COORDINATE_RADIUS_M:
+        reason = 'outside_trusted_radius'
+    elif observation.get('coordinate_eligible') is False:
+        reason = observation.get('projection_reason') or 'coordinate_ineligible'
+    elif policy:
+        limit = observation.get('trusted_radius_m')
+        error = observation.get('player_pose_uncertainty_units')
+        apparent = observation.get('apparent_distance_m')
+        if (type(observation.get('coordinate_policy_version')) is not int
+                or observation['coordinate_policy_version'] != 1
+                or observation.get('coordinate_eligible') is not True
+                or observation.get('coordinate_status') != 'near_center_anchor'
+                or icon.get('edge_clamped') is not False
+                or not finite_number(limit) or not 0 < limit <= COORDINATE_RADIUS_M
+                or distance > limit):
+            reason = 'invalid_coordinate_policy'
+        elif observation.get('player_pose_verified') is not True:
+            reason = 'pose_unverified'
+        elif not finite_number(error) or not 0 <= error <= ANCHOR_POSE_ERROR_M * units:
+            reason = 'pose_uncertain'
+        elif not finite_number(apparent) or not math.isclose(apparent, distance, rel_tol=1e-6, abs_tol=1e-6):
+            reason = 'inconsistent_pixel_distance'
+    result.update(eligible=reason is None, reason=reason or 'within_trusted_radius')
+    return result
+
+
+def legacy_egg_geometry(record, directory):
+    """Version-2 egg pixels used this layout; image dimensions supply the scale.
+
+    A first-frame screenshot is resolution evidence only, NOT evidence that the
+    retained world coordinate was acquired in that frame. coordinate_view also
+    requires the coordinate to reproduce from the last observation's raw pixels.
+    Older/missing evidence never defaults to a 1080p frame or to an inner icon.
+    """
+    if record.get('source') != 'minimap' or record.get('detector_version') != 2:
+        return None
+    center = xy(record.get('screen_xy'))
+    image = record.get('image')
+    if center is None or not isinstance(image, str):
+        return None
+    path = directory / image
+    if (not path.resolve().is_relative_to(directory.resolve()) or path.suffix.lower() != '.png'
+            or path.is_symlink() or any(p.is_symlink() for p in path.parents)):
+        return None
+    try:
+        with path.open('rb') as handle:
+            header = handle.read(24)
+        if len(header) != 24 or header[:8] != b'\x89PNG\r\n\x1a\n' or header[12:16] != b'IHDR':
+            return None
+        width, height = int.from_bytes(header[16:20], 'big'), int.from_bytes(header[20:24], 'big')
+        if not 0 < width <= 16384 or not 0 < height <= 16384:
+            return None
+    except OSError:
+        return None
+    scale = height / 1080
+    return {'pixel_offset': [center[0] - 144.5 * scale, center[1] - 123 * scale],
+            'scale_assumption': {'radius_m': 60, 'effective_radius_px': 84.8 * scale,
+                                 'north_up': True, 'calibrated': False},
+            'source': {'kind': 'legacy_v2_egg_screen_pixels', 'screen_xy_field': 'screen_xy',
+                       'resolution_image': str(path), 'frame_size': [width, height],
+                       'image_timestamp': record.get('image_timestamp'),
+                       'note': 'Image provides resolution only; position must match the current pixel projection.'}}
+
+
+def coordinate_view(record, units, *, egg=False, geometry=None, cycle=None, spans_refresh=False):
+    """One source-specific 45m gate for eggs and specials, old and new records."""
+    if egg:
+        from src.map.special_kibo_sightings import project_egg_record
+        record = project_egg_record(record)
+        if record.get('source_projection'):
+            geometry = None  # 旧混杂 screen_xy 不再配上另一帧位姿重投影。
+    latest_gate = minimap_coordinate_gate(record, units, geometry)
+    proposals, decisions = [], []
+    if 'coordinate_anchor' in record:
+        anchor = mapping(record.get('coordinate_anchor'))
+        # A new writer's null/invalid anchor is authoritative. Never revive a
+        # deprecated estimate or a stale best_interior_estimate behind its back.
+        proposals.append(('coordinate_anchor', xy(anchor.get('position')), anchor, anchor.get('timestamp'),
+                          anchor.get('uncertainty_units'), None, True))
+    else:
+        if not egg:
+            best = mapping(record.get('best_interior_estimate'))
+            if xy(best.get('position')) is not None:
+                evidence = best
+                if not mapping(best.get('icon')):
+                    # Legacy best snapshots omitted pixels/pose. Only the SAME
+                    # timestamp + SAME position can borrow the current pixels.
+                    evidence = record if (finite_number(best.get('timestamp'))
+                        and best['timestamp'] == record.get('last_seen')
+                        and xy(best.get('position')) == xy(record.get('estimated_world'))) else {}
+                proposals.append(('best_interior_estimate', xy(best.get('position')), evidence,
+                                  best.get('timestamp'), best.get('uncertainty_units'), None, False))
+        source = 'world_estimate' if egg else 'estimated_world'
+        uncertainty = record.get('uncertainty_units', record.get(f'{source}_uncertainty_units'))
+        proposals.append((source, xy(record.get(source)), record, record.get('last_seen'),
+                          uncertainty, geometry, False))
+    estimates = []
+    for source, position, evidence, stamp, uncertainty, pixels, policy in proposals:
+        gate = minimap_coordinate_gate(evidence, units, pixels, policy=policy)
+        reason = 'screen_marker_only' if record.get('source') == 'world_marker' else (
+            gate['reason'] if not gate['eligible'] else None)
+        if egg and gate['eligible']:
+            error = evidence.get('player_pose_uncertainty_units', evidence.get('pose_error'))
+            if evidence.get('player_pose_verified') is not True:
+                reason = 'pose_unverified'
+            elif not finite_number(error) or not 0 <= error <= ANCHOR_POSE_ERROR_M * units:
+                reason = 'pose_uncertain'
+        pose = xy(evidence.get('player_pose'))
+        if position is None:
+            reason = reason or 'no_recorded_coordinate'
+        elif not finite_number(stamp):
+            reason = reason or 'missing_coordinate_timestamp'
+        elif spans_refresh and kibo_cycle_start(stamp) != cycle:
+            reason = reason or 'cross_refresh_coordinate'
+        elif pose is None:
+            reason = reason or 'missing_source_player_pose'
+        elif gate['eligible']:
+            scale = gate['scale_assumption']
+            dx, dy = gate['pixel_offset']
+            factor = scale['radius_m'] * units / scale['effective_radius_px']
+            projected = [pose[0] + dx * factor, pose[1] - dy * factor]
+            if scale.get('north_up') is not True or math.dist(position, projected) > .01:
+                reason = 'coordinate_observation_mismatch'
+        if reason:
+            gate = {**gate, 'eligible': False, 'reason': reason}
+        decisions.append({'source': source, 'timestamp': stamp, 'gate': gate})
+        if not gate['eligible']:
+            continue
+        uncertainty = uncertainty if finite_number(uncertainty) and uncertainty >= 0 else None
+        icon = mapping(evidence.get('icon'))
+        confidence = evidence.get('confidence', icon.get('confidence'))
+        provenance = {'source_field': source, 'timestamp': stamp,
+                      'observation_binding': 'snapshot' if evidence is not record else 'matching_current_pixels',
+                      'player_pose': pose, 'player_pose_verified': evidence.get('player_pose_verified'),
+                      'icon': icon, 'screen_xy': evidence.get('screen_xy'), 'gate': gate,
+                      'confidence': confidence}
+        quality = (not policy, uncertainty if uncertainty is not None else math.inf,
+                   evidence.get('player_pose_verified') is not True,
+                   -confidence if finite_number(confidence) else 0, -stamp)
+        estimates.append((quality, {'position': position, 'uncertainty_units': uncertainty,
+                                   'position_source': source, 'position_timestamp': stamp,
+                                   'position_provenance': provenance, 'position_gate': gate}))
+    chosen = min(estimates, key=lambda p: p[0])[1] if estimates else {}
+    if not egg and 'candidate_spawns' in record and not record.get('candidate_spawns'):
+        snap = (record.get('bearing_fix') or {}).get('snap') or {}
+        if snap.get('status') not in ('unique', 'ambiguous'):
+            chosen = {}
+    if not chosen and record.get('triangulated_position'):
+        if egg:
+            from src.map.special_kibo_sightings import qualified_egg_triangulation
+            tri = qualified_egg_triangulation(record, units) or {}
+        else:
+            tri = record['triangulated_position']
+        pos = xy(tri.get('position'))
+        if pos is not None:
+            chosen = {
+                'position': pos,
+                'uncertainty_units': tri.get('uncertainty_units'),
+                'position_source': 'bearing_triangulation',
+                'position_timestamp': tri.get('timestamp', record.get('last_seen')) if egg else record.get('last_seen'),
+                'position_provenance': {'source_field': 'triangulated_position', 'triangulation': tri},
+                'position_gate': {'eligible': True, 'reason': None, 'method': 'bearing_triangulation'},
+                'coordinate_status': 'bearing_triangulated',
+            }
+    # 目录位置独立于测量anchor；仅在服务器重放两原帧唯一候选后用于显示。
+    from src.map.site_binding import qualified_site_binding
+    fixed = qualified_site_binding(record, units)
+    if fixed and (not spans_refresh or kibo_cycle_start(fixed['timestamp']) == cycle):
+        chosen = {
+            'position': fixed['position'], 'uncertainty_units': None,
+            'position_source': 'fixed_site_catalog', 'position_timestamp': fixed['timestamp'],
+            'coordinate_status': 'catalog_associated',
+            'fixed_site_id': fixed['site_id'], 'fixed_site_label': fixed['label'],
+            'catalog_fingerprint': fixed['catalog_fingerprint'],
+            'position_provenance': {'source_field': 'fixed_site_binding',
+                'measurement': False, 'human_confirmed': False, 'validation': fixed['validation'],
+                'binding': fixed['binding'],
+                'note': ('方位目录推测；仅在已知目录中唯一匹配，不是实测或物种确认。'
+                         if fixed.get('method') == 'same_frame_bearing_catalog'
+                         else '目录关联推测；坐标来自固定站点目录，不是实测位置。'),
+                'method': fixed.get('method', 'near_center_catalog')},
+            'position_gate': {'eligible': True,
+                'reason': fixed['binding'].get('reason', 'two_unique_near_center_frames'),
+                'method': 'fixed_site_catalog'},
+        }
+    unlocated_reason = decisions[0]['gate']['reason'] if decisions else None
+    if 'coordinate_anchor' in record and record['coordinate_anchor'] is None and not latest_gate['eligible']:
+        unlocated_reason = latest_gate['reason']
+    if egg and not chosen and record.get('source_projection'):
+        unlocated_reason = 'legacy_mixed_sources'
+    return {'position': None, 'uncertainty_units': None, 'position_source': None,
+            'position_timestamp': None, 'position_provenance': None, 'position_gate': None,
+            **chosen, 'position_allowed': bool(chosen), 'bearing_only': not bool(chosen),
+            'coordinate_status': (chosen.get('coordinate_status') if chosen and chosen.get('coordinate_status')
+                                  else 'near_center_anchor' if chosen and chosen['position_source'] == 'coordinate_anchor'
+                                  else 'legacy_near_center_estimate' if chosen else 'sensed_only'),
+            'projection_reason': None if chosen else unlocated_reason,
+            'coordinate_decisions': decisions, 'latest_observation_gate': latest_gate}
+
+
+def discovery_state(view, *, confirmed=True):
+    """类别待确认优先；分类排除/隐藏不改变发现状态，定位只取既有门控结果。"""
+    return ('pending' if not confirmed else
+            'located' if view.get('position_allowed') and view.get('position') is not None else 'unlocated')
+
+
+def sighting_view(record, run_id, index, mid, units, *, egg=False, geometry=None, persistent=False):
+    raw_record = record
+    if egg:
+        from src.map.special_kibo_sightings import project_egg_record, egg_category_confirmed
+        record = project_egg_record(record)
+    first = record.get('first_seen')
+    last = record.get('last_seen', first)
+    cycle = kibo_cycle_start(first if finite_number(first) else last)
+    spans_refresh = not (egg or persistent) and cycle is not None and kibo_cycle_start(last) not in (None, cycle)
+    icon = mapping(record.get('icon'))
+    coordinates = coordinate_view(record, units, egg=egg, geometry=geometry, cycle=cycle, spans_refresh=spans_refresh)
+    observations = record.get('observations')
+    observations = observations if isinstance(observations, int) and not isinstance(observations, bool) and observations > 0 else 1
+    ref = f'{run_id}:egg:{index}' if egg else f'{run_id}:{index}:{record.get("id", "")}'
+    return {
+        'id': record.get('id'), 'run_id': run_id, 'map_id': mid, 'record_index': index, 'ref': ref,
+        'first_seen': first, 'last_seen': last, 'cycle_start': cycle,
+        'spans_refresh': spans_refresh, 'observations': observations, **coordinates,
+        'discovery_state': discovery_state(coordinates,
+            confirmed=egg_category_confirmed(raw_record) if egg else True),
+        'bearing_deg': icon.get('bearing_deg'),
+        'edge_clamped': record.get('edge_clamped', icon.get('edge_clamped')),
+        # 蛋的玩家位姿只保留在原始证据；旧界面会把顶层 player_pose 当地图落点。
+        'player_pose': xy(record.get('player_pose')) if not spans_refresh and not egg else None,
+        'ocr_distance_m': record.get('ocr_distance_m'), 'suspected': record.get('suspected'),
+        'units_per_meter': units,
+        'candidates': [{'point_id': c.get('point_id'), 'position': xy(c.get('position'))}
+                       for c in record.get('candidate_spawns', []) if isinstance(c, dict)],
+        'raw_record': raw_record,
+    }
+
+
+def apply_coordinate_correction(view, corrections, kind):
+    """Run-scoped, fingerprint-bound human review; never edit the raw record."""
+    scope = mapping(mapping(corrections.get('kinds')).get(kind))
+    if scope.get('default_action') != 'unlocated':
+        return
+    anchor = mapping(mapping(scope.get('anchors')).get(view['ref']))
+    raw = view['raw_record']
+    fingerprint = hashlib.sha256(json.dumps(raw, sort_keys=True, ensure_ascii=False,
+                                           separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
+    valid = (anchor.get('basis') == 'user_confirmed' and anchor.get('record_sha256') == fingerprint
+             and anchor.get('record_id') == view['id'] and anchor.get('record_index') == view['record_index']
+             and xy(anchor.get('position')) is not None)
+    view['coordinate_correction'] = {'sidecar': corrections['sidecar'], 'run_id': view['run_id'],
+        'reason': scope.get('reason'), 'action': 'user_confirmed_anchor' if valid else 'unlocated',
+        'anchor': anchor or None, 'record_fingerprint_matched': bool(valid),
+        'automatic_position_before_review': view['position'],
+        'automatic_position_provenance': view['position_provenance']}
+    view.update(position=None, world_estimate=None, position_allowed=False, bearing_only=True,
+                position_source=None, position_timestamp=None, position_provenance=None,
+                position_gate=None, uncertainty_units=None, coordinate_status='user_review_unlocated',
+                projection_reason='run_review_unconfirmed', association_blocked=True)
+    if valid:
+        view.update(position=xy(anchor['position']), position_allowed=True, bearing_only=False,
+                    coordinate_status='user_confirmed_anchor', projection_reason=None,
+                    position_source='user_confirmed_sidecar',
+                    position_provenance={'sidecar': corrections['sidecar'], 'basis': 'user_confirmed',
+                                         'record_ref': view['ref'], 'source': anchor.get('source'),
+                                         'note': 'Human confirmation, not a passed 45m projection or a new observation.'})
+
+
+def apply_boss_verdict(view, record):
+    """扫描时的 boss 点位结论（G53）。不改原始记录。
+
+    ``boss_site``：确定是 boss 图标，排除出特殊奇波档案（证据保留在排除列表里）。
+    ``boss_suspect``：boss 旁边的普通刷新点也说得通，标“疑似”。还没有合格坐标时，
+    用最可能的刷新点坐标显示，并在来源里写明这不是实测。
+    """
+    boss = mapping(record.get('boss_site'))
+    suspect = mapping(record.get('boss_suspect'))
+    if boss and not view.get('excluded_from_special'):
+        view.update(excluded_from_special=True, boss_site=boss)
+        return
+    if not suspect:
+        return
+    spots = [xy(mapping(s).get('position')) for s in suspect.get('spawns') or []]
+    spots = [s for s in spots if s is not None]
+    view['boss_suspect'] = {'name': suspect.get('name'), 'kind': suspect.get('kind'),
+                            'site': xy(suspect.get('site')), 'spawns': spots}
+    if view['position'] is None and spots and view.get('coordinate_status') != 'user_review_unlocated':
+        view.update(position=spots[0], position_allowed=True, bearing_only=False,
+                    position_source='boss_suspect_spawn', coordinate_status='boss_suspect_spawn',
+                    projection_reason=None,
+                    position_provenance={'source_field': 'boss_suspect', 'boss': suspect.get('name'),
+                                         'spawns': spots,
+                                         'note': 'Catalogue spawn next to a known boss; not a measured position.'})
+
+
+def group_sightings(sightings, *, persistent=False):
+    """Group only allowed anchors; sensing batches are NOT creature identities."""
+    def quality(s):
+        uncertainty = s['uncertainty_units']
+        evidence = mapping(s.get('position_provenance'))
+        confidence = evidence.get('confidence')
+        return (s['position'] is None, s['position_source'] != 'user_confirmed_sidecar',
+                uncertainty if uncertainty is not None else math.inf,
+                evidence.get('player_pose_verified') is not True,
+                -confidence if finite_number(confidence) else 0, s['ref'])
+
+    def same_cycle(a, b):
+        return (a['map_id'] == b['map_id'] and (persistent or (a['cycle_start'] is not None
+                and a['cycle_start'] == b['cycle_start'] and not a['spans_refresh'] and not b['spans_refresh'])))
+
+    def candidates(s):
+        # Co-located catalog entries are multiple possible species, not distinct identities.
+        return {tuple(c['position']) for c in s['candidates'] if c['position']}
+
+    def simultaneous_conflict(a, b):
+        def observation(s):
+            if s['position'] is not None:
+                return s['position_timestamp'], mapping(s.get('position_provenance'))
+            return s['last_seen'], s['raw_record']
+        ta, ra = observation(a)
+        tb, rb = observation(b)
+        if a['run_id'] != b['run_id'] or not finite_number(ta) or ta != tb:
+            return False
+        pa = xy(mapping(ra.get('icon')).get('center')) or xy(ra.get('screen_xy'))
+        pb = xy(mapping(rb.get('icon')).get('center')) or xy(rb.get('screen_xy'))
+        scale_info = mapping(mapping(ra.get('gate')).get('scale_assumption')) or mapping(ra.get('scale_assumption'))
+        radius = scale_info.get('effective_radius_px', 84.8)
+        scale = radius / 84.8 if finite_number(radius) and radius > 0 else 1
+        # Different simultaneous glyphs never collapse just because their world
+        # fixes are nearby. Compare the ANCHOR frame, not its latest outer icon.
+        return pa is None or pb is None or math.dist(pa, pb) > 6 * scale
+
+    def near_interior(a, b):
+        if a.get('association_blocked') or b.get('association_blocked'):
+            return False  # Human review must not silently endorse other records.
+        fixed_a, fixed_b = a.get('fixed_site_id'), b.get('fixed_site_id')
+        if fixed_a or fixed_b:
+            # 同周期的同目录站点精确归组；不跨类、跨地图或跨刷新合并。
+            # 不让近距离旧测量/方位记录绕过目录身份重新聚类。
+            same_site = (bool(fixed_a and fixed_b) and fixed_a == fixed_b
+                         and a.get('fixed_site_label') == b.get('fixed_site_label')
+                         and a['map_id'] == b['map_id'] and a['cycle_start'] is not None
+                         and a['cycle_start'] == b['cycle_start']
+                         and not a['spans_refresh'] and not b['spans_refresh'])
+            if not same_site:
+                return False
+            if a.get('fixed_site_label') == 'egg':
+                return True  # 同巢穴最多一颗；相邻但不同site_id永不合并。
+            # 同刷新周期（同一天 04:00）内同站点重复发现自动去重；仅同帧双图标不合并。
+            return not simultaneous_conflict(a, b)
+        ca, cb = candidates(a), candidates(b)
+        return (same_cycle(a, b) and not simultaneous_conflict(a, b)
+                and math.dist(a['position'], b['position']) <= 20 * min(a['units_per_meter'], b['units_per_meter'])
+                and (not ca or not cb or bool(ca & cb)))
+
+    def bearing_matches(s, anchor):
+        if (s.get('fixed_site_id') or anchor.get('fixed_site_id')
+                or s.get('association_blocked') or anchor.get('association_blocked')
+                or not same_cycle(s, anchor) or s['run_id'] != anchor['run_id']
+                or s['latest_observation_gate'].get('reason') not in ('edge_bearing_only', 'outside_trusted_radius')
+                or not s['player_pose'] or not finite_number(s['bearing_deg'])
+                or not finite_number(s['last_seen']) or not finite_number(anchor['position_timestamp'])
+                or abs(s['last_seen'] - anchor['position_timestamp']) > 30
+                or not (candidates(s) & candidates(anchor))):
+            return False
+        dx, dy = (anchor['position'][i] - s['player_pose'][i] for i in (0, 1))
+        distance_m = math.hypot(dx, dy) / s['units_per_meter']
+        angle = abs((math.degrees(math.atan2(dx, dy)) - s['bearing_deg'] + 180) % 360 - 180)
+        # This is detection persistence, NOT the 45m scan-coverage radius.
+        return 0 < distance_m <= 195 and angle <= 12
+
+    groups = []
+    for s in sorted((s for s in sightings if s['position']), key=quality):
+        # Complete-link (8m, the existing tracker's spatial identity threshold),
+        # never transitive distance chaining or uncertainty-sized creature clusters.
+        matches = [g for g in groups if all(near_interior(s, member) for member in g)]
+        if len(matches) == 1:
+            matches[0].append(s)
+        else:
+            groups.append([s])
+    proposals = {}
+    unplaced = []
+    for s in (s for s in sightings if not s['position']):
+        matches = [i for i, g in enumerate(groups) if any(bearing_matches(s, a) for a in g)]
+        if len(matches) == 1:
+            proposals.setdefault(matches[0], []).append(s)
+        else:
+            unplaced.append(s)  # No anchor or ambiguous direction: keep separate, no invented location.
+    for i, pending in proposals.items():
+        peers = groups[i] + pending
+        for s in pending:
+            if any(p is not s and simultaneous_conflict(s, p) for p in peers):
+                unplaced.append(s)
+            else:
+                groups[i].append(s)
+    # Unlocated tracks remain inspectable, but are shown as a run/cycle sensing
+    # batch, not a swarm of guessed boxes or a claimed single creature identity.
+    batches = {}
+    for s in unplaced:
+        key = (s['map_id'], s['run_id'], None if persistent else s['cycle_start'], s['spans_refresh'])
+        batches.setdefault(key, []).append(s)
+    groups.extend(batches.values())
+    out = []
+    for members in groups:
+        representative = min(members, key=quality)
+        group = {k: v for k, v in representative.items() if k != 'raw_record'}
+        first = [s['first_seen'] for s in members if finite_number(s['first_seen'])]
+        last = [s['last_seen'] for s in members if finite_number(s['last_seen'])]
+        group.update(
+            group_id=f'{representative["map_id"]}:{representative["cycle_start"]}:{representative["ref"]}',
+            group_kind='anchor' if representative['position'] is not None else 'sensing_batch',
+            representative_ref=representative['ref'],
+            first_seen=min(first) if first else None, last_seen=max(last) if last else None,
+            observations=sum(s['observations'] for s in members), member_count=len(members),
+            anchor_member_count=sum(s['position'] is not None for s in members),
+            suspected=False if any(s['suspected'] is False for s in members) else
+                      True if any(s['suspected'] is True for s in members) else None,
+            # 组里只要有一条不靠近 boss 的观测，就不是 boss 疑似。
+            boss_suspect=(representative.get('boss_suspect')
+                          if all(s.get('boss_suspect') for s in members) else None),
+            members=[{k: s[k] for k in ('ref', 'id', 'run_id', 'record_index', 'observations', 'discovery_state',
+                                      'position_source', 'position_provenance', 'coordinate_status')} for s in members],
+        )
+        out.append(group)
+    return sorted(out, key=lambda s: s['first_seen'] or 0, reverse=True)
+
+
+# 历史记录里的地图名别名（改名前旧数据按旧名落盘）
+MAP_NAME_ALIASES = {
+    'felis': ('弗利斯', '弗利斯城邦'),
+    'sprout_valley': ('新芽山谷',),
+}
+
+
+def route_items(value):
+    if isinstance(value, dict):
+        return [value]
+    return value if isinstance(value, list) else []
+
+
+def report_route_ids(report, mid=None):
+    """Read both historical metadata lists and modern route snapshots."""
+    ids = []
+
+    def add(value):
+        if isinstance(value, dict):
+            value = value.get('route_id') or value.get('id')
+        if isinstance(value, (str, int)) and not isinstance(value, bool):
+            rid = normalize_route_id(value, mid)
+            if rid and rid not in ids:
+                ids.append(rid)
+
+    for key in ('planned_routes', 'planned_route', 'camera_steering_routes'):
+        for item in route_items(report.get(key)):
+            if isinstance(item, dict) and (xy(item) is None or 'route_id' in item):
+                add(item)
+    config = mapping(report.get('task_config'))
+    selected = config.get('selected_routes') or config.get('巡航航线') or []
+    for item in ([selected] if isinstance(selected, str) else route_items(selected)):
+        add(item)
+    add(report.get('current_route'))
+    source = mapping(report.get('route_source'))
+    add(source.get('route_id'))
+    for key, value in (('route_ids', source.get('route_ids')),
+                       ('routes_completed', report.get('routes_completed')),
+                       ('routes_failed', report.get('routes_failed')),
+                       ('skipped_routes', report.get('skipped_routes'))):
+        for item in ([value] if isinstance(value, str) else route_items(value)):
+            add(item)
+    add(recorded_follow_attempt(report)[0])
+    return ids
+
+
+def route_points(values):
+    """Normalize mixed point encodings without fabricating any coordinates."""
+    out = []
+    for value in route_items(values):
+        point = xy(value)
+        if point is not None:
+            out.append({**(value if isinstance(value, dict) else {}), 'x': point[0], 'y': point[1]})
+    return out
+
+
+def read_planned_routes(report, store_routes, mid=None):
+    """Report geometry wins per route; current geometry is explicitly a fallback."""
+    ids = report_route_ids(report, mid)
+    groups = []
+    seen = set()
+
+    def append(rid, name, points, source, mode=None, document=None):
+        if not points or rid in seen:
+            return
+        seen.add(rid)
+        groups.append({'route_id': rid, 'name': name or f'航线 {rid}',
+                       **({'follow_mode': mode} if mode is not None else {}),
+                       **({key: deepcopy(document[key]) for key in ('input_track', 'actions_version', 'recorded_edit', 'recorded_vertical')
+                           if document and key in document}),
+                       'waypoints': points, 'geometry_source': source})
+
+    for key in ('planned_routes', 'planned_route'):
+        for item in route_items(report.get(key)):
+            if not isinstance(item, dict) or xy(item) is not None:
+                continue
+            points = route_points(item.get('waypoints'))
+            rid = normalize_route_id(item.get('route_id') or item.get('id'), mid)
+            if points:
+                rid = rid or f'report_snapshot_{len(groups)}'
+                append(rid, item.get('name'), points, 'report_snapshot', item.get('follow_mode'), item)
+    plan = route_items(report.get('planned_route'))
+    direct = {}
+    for item in plan:
+        point = xy(item)
+        if point is None:
+            continue
+        rid = normalize_route_id(item.get('route_id'), mid) if isinstance(item, dict) else ''
+        rid = rid or (ids[0] if len(ids) == 1 else 'direct_pts')
+        direct.setdefault(rid, []).append(item)
+    for rid, points in direct.items():
+        append(rid, '计划航线点集', route_points(points), 'report_snapshot')
+
+    routes_map = {normalize_route_id(r.get('id'), mid): r for r in store_routes if isinstance(r, dict)}
+    inferred = False
+    if not ids and not groups:
+        ref_pts = route_points(report.get('trajectory'))
+        if not ref_pts:
+            ref_pts = route_points([mapping(mapping(o).get('measurement')).get('position')
+                                   for o in route_items(report.get('observations'))])
+        if not ref_pts:
+            confirmed = mapping(mapping(report.get('daily_progress')).get('confirmed'))
+            ref_pts = route_points([mapping(v).get('point_position') for v in confirmed.values()])
+        for rid, route in routes_map.items():
+            wps = route_points(route.get('waypoints'))
+            hits = sum(any(math.dist((wp['x'], wp['y']), (p['x'], p['y'])) <= 220
+                           for p in ref_pts) for wp in wps)
+            if wps and (hits >= 3 or hits / len(wps) >= .35):
+                ids.append(rid)
+                inferred = True
+    missing = []
+    for rid in ids:
+        if rid in seen:
+            continue
+        route = routes_map.get(rid)
+        points = route_points(route.get('waypoints')) if route else []
+        if not points:
+            missing.append(rid)
+            continue
+        append(rid, route.get('name'), points,
+               'spatial_inference' if inferred else 'current_route_store', route.get('follow_mode'))
+    sources = list(dict.fromkeys(g['geometry_source'] for g in groups))
+    notes = {'report_snapshot': '报告航线快照',
+             'current_route_store': '当前航线库补全（非当时坐标）',
+             'spatial_inference': '按历史观测空间推断当前航线（非当时坐标）'}
+    note = '；'.join(notes[s] for s in sources)
+    if missing:
+        note += ('；' if note else '') + '缺少快照且现库无此航线：' + ', '.join(missing)
+    return {'planned_routes': groups, 'planned_route': groups[0]['waypoints'] if len(groups) == 1 else [],
+            'run_route_id': next((g['route_id'] for g in groups if g['route_id'] != 'direct_pts'), None),
+            'geometry_sources': sources, 'geometry_source': sources[0] if len(sources) == 1 else 'mixed' if sources else None,
+            'geometry_source_note': note, 'missing_route_ids': missing}
+
+
+def annotate_route_execution(planned_routes, report, mid=None):
+    """根据历史巡航报告标注每条规划航线及其航点的实际到达/跳过/未执行状态。"""
+    route_attempts = [row for key in ('routes_completed', 'routes_failed')
+                      for row in (report.get(key) or []) if isinstance(row, dict)]
+    def route_id(row):
+        return normalize_route_id((row.get('route_id') or row.get('id')) if isinstance(row, dict) else row, mid)
+
+    completed_by_id = {route_id(c): c for c in route_attempts if route_id(c)}
+    cur_rid = route_id(report.get('current_route'))
+    published_rid = route_id(mapping(report.get('autopilot')).get('route_id'))
+    route_cursor = report.get('route_cursor')
+    run_passed = report.get('run_passed')
+
+    total_wps = 0
+    reached_wps = 0
+    unreached_wps = 0
+    unconfirmed_wps = 0
+    follow_rid = route_id(recorded_follow_attempt(report)[0])
+
+    for r in planned_routes:
+        rid = route_id(r)
+        is_follow = bool(follow_rid and rid == follow_rid)
+        wps = r.get('waypoints') or []
+        completed = completed_by_id.get(rid)
+        # 切线时当前目标可能已换而公开清单仍属上条线。不把无归属记录分给多线首项。
+        live_matches = (not published_rid or published_rid == rid) and (not cur_rid or cur_rid == rid) and (
+            bool(published_rid or cur_rid) or (len(planned_routes) == 1 and not completed_by_id))
+        rows = completed.get('passed') if completed is not None else run_passed if live_matches else None
+        # 早期失败归档只存恢复 ID；仅当同一执行线仍有公开清单时可恢复显示，不能猜测历史。
+        if (completed is not None and completed in (report.get('routes_failed') or [])
+                and cur_rid == published_rid == rid and isinstance(rows, list)
+                and all(isinstance(item, str) for item in rows) and isinstance(run_passed, list)):
+            rows = run_passed
+        # 跟飞按位置进度控制，没有旧逐序号航点回执；仅接受明确绑定航点的记录。
+        matches = published_waypoints(wps, rows, rid, allow_legacy=not is_follow)
+
+        r_reached = 0
+        r_unreached = 0
+        r_unconfirmed = 0
+
+        for wp_idx, wp in enumerate(wps):
+            total_wps += 1
+            wp.pop('arrival_evidence', None)
+            if is_follow:
+                wp.pop('skip_reason', None)
+            if wp_idx in matches:
+                status, passed_item = matches[wp_idx]
+                p_kind = str(passed_item.get('kind', ''))
+                if status == 'skipped':
+                    wp['reached'] = False
+                    wp['status'] = 'skipped'
+                    wp['skip_reason'] = passed_item.get('reason', '航点被跳过')
+                    r_unreached += 1
+                    unreached_wps += 1
+                else:
+                    wp['reached'] = True
+                    wp['status'] = 'reached'
+                    wp['kind'] = p_kind
+                    if (p_kind == 'minimap_navigation_arrival'
+                            and passed_item.get('arrival_evidence') == 'native_sift_ordered_cross_section'):
+                        wp['arrival_evidence'] = passed_item['arrival_evidence']
+                    r_reached += 1
+                    reached_wps += 1
+            elif is_follow:
+                wp.pop('reached', None)
+                wp['status'] = 'unconfirmed'
+                r_unconfirmed += 1
+                unconfirmed_wps += 1
+            else:
+                wp['reached'] = False
+                if rid and rid == cur_rid and route_cursor is not None and wp_idx == route_cursor:
+                    wp['status'] = 'target'
+                else:
+                    wp['status'] = 'unreached'
+                r_unreached += 1
+                unreached_wps += 1
+
+        r['attempted'] = completed is not None or bool(cur_rid and cur_rid == rid)
+        r['total_waypoints'] = len(wps)
+        r['reached_count'] = r_reached
+        r['unreached_count'] = r_unreached
+        if is_follow:
+            r['unconfirmed_count'] = r_unconfirmed
+        r['execution_status'] = ('unconfirmed' if r_unconfirmed else 'completed' if r_unreached == 0
+                                 else 'partially_completed' if r_reached > 0 else 'unreached')
+
+    return {
+        'total_planned_waypoints': total_wps,
+        'total_reached_waypoints': reached_wps,
+        'total_unreached_waypoints': unreached_wps,
+        **({'total_unconfirmed_waypoints': unconfirmed_wps} if follow_rid else {}),
+    }
+
+
+def recorded_follow_history(report, mid):
+    rid, row = recorded_follow_attempt(report)
+    if not rid:
+        return None
+    row = row or {}
+
+    def nonnegative(value):
+        return value if finite_number(value) and value >= 0 else None
+
+    def diagnostic(key):
+        value = row.get(key)
+        return value.strip()[:300] if isinstance(value, str) and value.strip() else None
+
+    # released / brake_confirmed 是执行器取得松键回执后才写入的标记。
+    releases = [dict(key=action['key'], held_seconds=nonnegative(action.get('held_seconds')))
+                for action in route_items(row.get('vertical_actions'))
+                if isinstance(action, dict) and action.get('key') in ('Space', 'Ctrl')
+                and action.get('released') is True]
+    if row.get('brake_confirmed') is True:
+        releases.append(dict(key='S', held_seconds=None))
+    return dict(route_id=normalize_route_id(rid, mid), status=diagnostic('status'),
+                stop_reason=recorded_follow_stop_reason(row), progress_m=nonnegative(row.get('progress_m')),
+                confirmed_releases=releases, release_error=diagnostic('release_error'),
+                cleanup_error=diagnostic('cleanup_error'), raw=row or None)
+
+
+_STOP_REASONS = {
+    'point_not_eligible': '航点类型或状态不支持平滑升降', 'duration_not_eligible': '升降时长超出平滑范围',
+    'not_stable_flight': '没有稳定直航和新鲜飞行证据', 'next_action_or_ground': '当前或下一段为陆行',
+    'approach_ended': '到点取证窗口已结束', 'not_straight': '航向或转弯空间不满足要求',
+    'arrival_not_verified': '缺少可靠的到点定位', 'no_stopping_room': '下一航段未留出足够安全停车距离',
+    'dispatch_not_admitted': '导航未许可平滑升降', 'dispatch_not_fresh': '派发前飞行条件已变化',
+    'no_dispatch': '平滑升降未发出', 'legacy_turn': '当前转身方式不支持平滑升降',
+    'smooth_disabled': '航点指定停车升降',
+    'hold_not_owned': '未保持同一次 W 持键', 'hold_not_settled': '前进起步或转向尚未稳定',
+    'flight_guard': '缺少新鲜的世界飞行画面', 'frame_stale': '当前控制帧已过期',
+    'current_arrow_missing': '本帧角色箭头未通过识别', 'arrow_support_lost': '到点窗口内未及时重获箭头',
+    'before_approach': '尚未进入升降动作区', 'native_fix_missing': '缺少原生小地图到点定位',
+    'navigation_interrupted': '定位或当前动作被中断', 'watchdog_denied': '前进键安全截止未确认',
+}
+_POLICY_REASONS = {
+    '航点指定停车升降', '起飞或陆行交接点须停车升降', '当前导航无法在此前进段同持升降',
+    '未选择平滑升降，按原方式停车升降', '基础转身控制不支持平滑升降，按原方式停车升降',
+}
+_SPEED_VETO = {'startup': '刚开始复飞', 'gap_or_ground': '录制缺口或陆行段', 'fix': '缺少新鲜定位',
+               'arrow_or_guard': '箭头或飞行条件未确认', 'flight_guard': '世界飞行状态未确认',
+               'current_arrow_missing': '当前帧未读到角色朝向', 'arrow_sigma': '当前箭头精度不足',
+               'phase': '当前阶段不适合测速',
+               'not_cruising': '尚未稳定巡航', 'no_stable_window': '尚无稳定测速区间'}
+
+
+def _confirmed_w_overlap(actions, events):
+    """只配对同一航线、同一方向代次、同一 monotonic 时钟的已结束回执；不从位置或航点设置推断。"""
+    windows = {}
+    for event in events:
+        if (not isinstance(event, dict) or event.get('event') != 'W_motion_receipt'
+                or event.get('clock') != 'monotonic' or type(event.get('epoch')) is not int
+                or event.get('release_confirmed') is not True):
+            continue
+        start, end, up = (event.get(k) for k in ('pressed_at', 'ended_at', 'released_at'))
+        if all(finite_number(v) for v in (start, end, up)) and start <= end <= up:
+            windows.setdefault(event['epoch'], []).append((start, end))
+    counts = {'ascend': 0, 'descend': 0, 'unproven': 0}
+    for action in actions:
+        if action.get('actual_mode') != 'smooth':
+            continue
+        receipt = mapping(action.get('hold_receipt'))
+        epoch, direction = receipt.get('direction_epoch'), receipt.get('direction')
+        down, up, requested = (receipt.get(k) for k in ('dispatch_started_at', 'released_at', 'requested_seconds'))
+        pressed = receipt.get('pressed_at')
+        if (action.get('status') == 'completed' and direction in ('ascend', 'descend')
+                and receipt.get('key') == ('space' if direction == 'ascend' else 'ctrl')
+                and receipt.get('down_confirmed') is True and receipt.get('release_confirmed') is True
+                and type(epoch) is int and all(finite_number(v) for v in (down, pressed, up, requested))
+                and down <= pressed <= up and requested > 0 and up-pressed+1e-6 >= requested
+                and any(a <= down <= up <= b for a,b in windows.get(epoch, ()))):
+            counts[direction] += 1
+        else:
+            counts['unproven'] += 1
+    return counts
+
+
+def _vertical_interruption(actions):
+    for action in reversed(actions):
+        if action.get('actual_mode') != 'smooth' or action.get('status') != 'interrupted':
+            continue
+        code = action.get('interruption_reason')
+        text = ALTITUDE_INTERRUPTION_REASONS.get(code) if isinstance(code, str) else None
+        if not text:
+            text = '该记录未区分具体中断原因'
+        index = action.get('waypoint_index')
+        return dict(waypoint=index+1 if type(index) is int and index >= 0 else None, reason=text)
+    return None
+
+
+def annotate_recorded_playback(routes, report):
+    """仅向本次报告中同 ID 的航线附上小摘要，不读取现库配置或返回采样明细。"""
+    by_id = {r['route_id']: r for r in routes}
+    for row in route_items(report.get('input_track_runs')):
+        if not isinstance(row, dict) or row.get('mode') != 'input_track_v1' or not isinstance(rid := row.get('route_id'), str) or rid not in by_id:
+            continue
+        count = row.get('dispatched')
+        summary = dict(processed=count if type(count) is int and count >= 0 else None,
+                       reason=row['reason'][:220] if isinstance(row.get('reason'), str) else None)
+        failure = mapping(mapping(row.get('dispatch_diagnostics')).get('first_failure'))
+        seq, batch_seq, late = (failure.get(k) for k in ('seq','same_time_seq','late_ms'))
+        if (type(seq) is int and seq > 0 and type(batch_seq) is int and 0 < batch_seq <= seq
+                and failure.get('kind') in ('down','up','turn')
+                and failure.get('state') in ('sent','not_sent','unconfirmed')):
+            summary['failure'] = dict(seq=seq, same_time_seq=batch_seq, kind=failure['kind'], state=failure['state'],
+                                      late_ms=late if finite_number(late) and late >= 0 else None)
+        by_id[rid]['dispatch_summary'] = summary
+    latest = {}
+    for row in (*route_items(report.get('autopilot_routes')), report.get('autopilot')):
+        if isinstance(row, dict) and isinstance(rid := row.get('route_id'), str) and rid in by_id:
+            latest[rid] = row
+    actions = report.get('altitude_actions')
+    counts, reasons, by_route = {}, {}, {}
+    for action in actions if isinstance(actions, list) else ():
+        if not isinstance(action, dict) or not isinstance(rid := action.get('route_id'), str) or rid not in by_id:
+            continue
+        mode = action.get('actual_mode')
+        if mode not in ('stopped', 'smooth'):
+            continue
+        by_route.setdefault(rid, []).append(action)
+        counts.setdefault(rid, {'stopped': 0, 'smooth': 0})[mode] += 1
+        if mode == 'stopped':
+            code, text = action.get('fallback_reason'), action.get('mode_reason')
+            if isinstance(code, str) and code in _STOP_REASONS:
+                reasons[rid] = _STOP_REASONS[code]  # 优先最近一次实际回退，而非指定停车。
+            elif isinstance(text, str) and text in _POLICY_REASONS:
+                reasons.setdefault(rid, text)
+
+    for rid, route in by_id.items():
+        auto = latest.get(rid, {})
+        plan = mapping(auto.get('recorded_planning'))
+        snapshot_mode = route.get('follow_mode') if route.get('geometry_source') == 'report_snapshot' else None
+        if not plan and not (is_recorded_path(rid, snapshot_mode) and (auto or rid in counts)):
+            continue
+
+        def speed(key):
+            value = plan.get(key)
+            return value if finite_number(value) and value > 0 else None
+
+        observed = (speed('last_sift_m_s') if type(plan.get('windows')) is int and plan['windows'] > 0
+                    and finite_number(plan.get('captured_at')) else None)
+        source = plan.get('source')
+        source = source if source in ('prior', 'prior_or_vo', 'native_sift') else None
+        if source == 'native_sift' and (observed is None or plan.get('veto')):
+            source = None
+        veto = plan.get('veto')
+        route['recorded_playback'] = dict(prior_m_s=speed('prior_m_s'), planning_m_s=speed('planning_m_s'),
+            observed_m_s=observed, source=source, speed_note=_SPEED_VETO.get(veto) if isinstance(veto, str) else None,
+            counts=counts.get(rid, {'stopped': 0, 'smooth': 0}) if isinstance(actions, list) else None,
+            w_overlap=_confirmed_w_overlap(by_route.get(rid, ()), route_items(auto.get('events')))
+                if isinstance(actions, list) and isinstance(auto.get('events'), list) else None,
+            stop_reason=reasons.get(rid), arrow_wait=(mapping(auto.get('altitude_resume_failure')).get('stage')
+                == 'waiting_fresh_arrow' or mapping(auto.get('altitude_resume')).get('reason') == 'waiting_fresh_arrow'))
+        if interrupted := _vertical_interruption(by_route.get(rid, ())):
+            route['recorded_playback']['interruption'] = interrupted
+
+
+class ViewerData:
+    def __init__(self, root=ROOT, route_store=None, *, create_baseline=True, live_snapshot_provider=None):
+        self.root = Path(root).resolve()
+        self._live_snapshot_provider = live_snapshot_provider
+        self.json_cache = JsonFileCache()
+        self._report_cache = JsonFileCache(max_bytes=4 * 1024 * 1024, project=self._report_metadata)
+        self._fixed_catalogs = {}
+        self._habitat_catalogs = {}
+        self._read_json = self.json_cache.read
+        self.maps = {map_identity(m): m for m in load_maps(self.root / 'assets/map')}
+        self._map_names = {mid: (mid, m.name, *MAP_NAME_ALIASES.get(mid, ()))
+                           for mid, m in self.maps.items()}
+        self.route_store = Path(route_store) if route_store else self.root / 'special_kibo_outputs/patrol_routes.json'
+        self.catalog = self._read_json(self.root / 'assets/map/patrol_species.json', {'types': {}})
+        self.dismissals = DismissalStore(safe_index_path(self.root, 'viewer_dismissals.json'))
+        self.archives = RunArchiveStore(self.root)
+        if create_baseline:
+            self._ensure_route_baseline()
+
+    def reload_maps(self) -> list:
+        """只重扫数据与内存缓存；只读会话也不在这里写盘。"""
+        self.json_cache = JsonFileCache()
+        self._report_cache = JsonFileCache(max_bytes=4 * 1024 * 1024, project=self._report_metadata)
+        self._fixed_catalogs = {}
+        self._habitat_catalogs = {}
+        self._read_json = self.json_cache.read
+        self.maps = {map_identity(m): m for m in load_maps(self.root / 'assets/map')}
+        self._map_names = {mid: (mid, m.name, *MAP_NAME_ALIASES.get(mid, ()))
+                           for mid, m in self.maps.items()}
+        self.catalog = self._read_json(self.root / 'assets/map/patrol_species.json', {'types': {}})
+        return list(self.maps.values())
+
+    def map_issues(self):
+        issues = []
+        for path in sorted((self.root / 'assets/map').glob('*.json')):
+            if path.stem.startswith('patrol_'):
+                continue
+            try:
+                world_map = load_map(path)
+                if world_map.base_image and world_map.base_image_path is None:
+                    issues.append({'file': path.name, 'error': '底图缺失，请导入该定义引用的图片'})
+            except MapDataError as exc:
+                issues.append({'file': path.name, 'error': str(exc)})
+        return issues
+
+    def import_maps(self, files, *, preview=True, replace=False, revision=None):
+        from src.map.map_upload import _LOCK as import_lock, prepare_map_upload, commit_map_upload
+        with import_lock:
+            plan = prepare_map_upload(self.root, files)
+            result = {'ok': True, 'preview': preview, 'plan_revision': plan['revision'], **plan['preview']}
+            if not preview:
+                result['copied'] = commit_map_upload(plan, replace=replace, expected_revision=revision)
+            return result
+
+    def _ensure_route_baseline(self):
+        """Build the pristine 24-default snapshot once; never overwrite an existing one.
+
+        来源：迁移前备份（scripts/migrate_routes_20x.py 的 backup）按同一映射
+        确定性重编号/改名——用户编辑无法污染。备份缺失时退回现库默认 ID 航线
+        （此时基线只能反映编辑后的状态，重置语义退化为"恢复到建基线时"）。
+        """
+        baseline = baseline_path(self.route_store)
+        if baseline.exists():
+            return
+        try:
+            sources = []
+            backups = sorted((self.route_store.parent).glob('patrol_routes.backup-*.json'),
+                             key=lambda p: p.stat().st_mtime, reverse=True)
+            if backups:
+                backup = self._read_json(backups[0], {})
+                if isinstance(backup, dict) and isinstance(backup.get('maps'), dict):
+                    sources.append(backup)
+            # 随包默认航线基线（冻结包在 _internal/special_kibo_outputs/）：
+            # 全新数据目录没有任何本地来源时，从发行默认恢复 24 条航线。
+            from skibo.desktop import resource_root
+            bundled = resource_root() / 'special_kibo_outputs' / 'patrol_routes_baseline.json'
+            if bundled.is_file() and not self.route_store.exists():
+                bundled_data = self._read_json(bundled, {})
+                if isinstance(bundled_data, dict) and isinstance(bundled_data.get('maps'), dict):
+                    sources.append(bundled_data)
+            try:
+                store = self._read_json(self.route_store, {})
+                if isinstance(store, dict) and isinstance(store.get('maps'), dict):
+                    sources.append(store)
+            except (OSError, ValueError, TypeError):
+                pass
+            renumber = {
+                'felis': {f'generated-{200 + i}': f'101{i:03d}' for i in range(1, 13)},
+                'sprout_valley': {f'generated-{220 + i}': f'100{i:03d}' for i in range(1, 13)},
+            }
+            maps = {}
+            for mid, mapping in renumber.items():
+                world_map = self.maps.get(mid)
+                if world_map is None:
+                    continue
+                names = landmark_tp_names(world_map)
+                tps = [(float(t['x']), float(t['y']), str(t.get('name') or ''))
+                       for t in [*world_map.teleports, *world_map.bosses]]
+                bucket = maps.setdefault(mid, {})
+                for source in sources:
+                    stored = (source.get('maps') or {}).get(mid, {}).get('routes') or {}
+                    if isinstance(stored, list):
+                        stored = {r.get('id'): r for r in stored if isinstance(r, dict)}
+                    for old_id, new_id in mapping.items():
+                        if new_id in bucket:
+                            continue
+                        raw = (stored.get(old_id) or stored.get(old_id.removeprefix('generated-'))
+                               or stored.get(new_id))
+                        if not isinstance(raw, dict) or new_id not in DEFAULT_ROUTE_IDS:
+                            continue
+                        raw = {**raw, 'id': new_id}
+                        waypoints = raw.get('waypoints') or []
+                        if waypoints:
+                            start = waypoints[0]
+                            near = min(tps, key=lambda t: math.dist(t[:2], (start['x'], start['y'])),
+                                       default=None)
+                            real = None
+                            if near is not None and math.dist(near[:2], (start['x'], start['y'])) <= 10:
+                                real = names.get((round(near[0], 2), round(near[1], 2))) or near[2] or None
+                            raw['name'] = f'{new_id} · {real}' if real else str(new_id)
+                            if real:
+                                raw['waypoints'] = [{**start, 'name': f'TP 起点 · {real}'},
+                                                    *waypoints[1:]]
+                        bucket[new_id] = raw
+            if not any(maps.values()):
+                return  # no source: reset buttons will report the missing baseline
+            payload = {'schema_version': 1, 'maps': {
+                mid: {'routes': routes} for mid, routes in maps.items() if routes}}
+            atomic_write_json(baseline, payload)
+        except (OSError, ValueError, TypeError, KeyError):
+            return  # baseline stays absent; reset endpoints report it on use
+
+    def units_per_meter(self, report=None):
+        config = self._read_json(self.root / 'configs/SpecialKiboScanTask.json', {})
+        for value in [(report or {}).get('units_per_meter'), config.get('米↔单位换算'), 3.2768]:
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0:
+                return value
+
+    def ensure_corridor(self, mid, route):
+        """保存航线后同步生成/更新该航线的走廊图（从本地底图裁剪存盘）。
+
+        走廊图 = 航线 bbox+margin 裁剪的原始底图像素，存
+        ``special_kibo_outputs/route_corridors/<map_id>/<route_id>.png`` + JSON
+        元数据（源底图 sha256/mtime）。任务飞前会校验 sha256，底图升级后自动
+        重裁。只写磁盘文件，不改航线库；失败仅记录，不阻断保存。
+        """
+        from src.map.route_corridor import (CorridorError, capture_corridor, check_corridor,
+                                            corridor_path)
+        world_map = self.maps[mid]
+        base = world_map.base_image_path
+        route_id = str(route['id'])
+        out_path = corridor_path(self.root / 'special_kibo_outputs', mid, route_id)
+        try:
+            waypoints = [(float(p['x']), float(p['y'])) for p in (route.get('waypoints') or [])]
+        except (TypeError, ValueError):
+            return {'status': 'invalid_route', 'path': str(out_path)}
+        if base is None or not waypoints:
+            return {'status': 'no_base_image' if base is None else 'invalid_route',
+                    'path': str(out_path)}
+        status = check_corridor(out_path, base, waypoints)
+        if status['status'] == 'valid':
+            return {'status': 'valid', 'reason': status['reason'], 'path': str(out_path)}
+        try:
+            info = capture_corridor(base, world_map.world_size, waypoints,
+                                    self.units_per_meter(), out_path)
+        except (CorridorError, OSError, ValueError, TypeError) as exc:
+            return {'status': 'failed', 'reason': str(exc), 'path': str(out_path)}
+        return {'status': 'captured', 'captured_from': status['status'],
+                'bbox_world': list(info['bbox_world']), 'width': info['width'],
+                'height': info['height'], 'path': str(out_path)}
+
+    def _fresh_route_draft(self, mid, route, name):
+        from src.map.patrol_routes import is_recorded_path, parse_route_document
+        recorded = bool(route.get('input_track')) or is_recorded_path(route.get('route_id') or route.get('id') or '', route.get('follow_mode'))
+        points = []
+        for point in route['waypoints']:
+            source_id = point.get('id') or point.get('point_id') or point.get('waypoint_id')
+            # 航点 ID 只在所属航线内唯一。录制首样本 w1 的身份不能在复制时丢失。
+            pid = source_id if recorded and source_id else f'wp-{uuid4().hex}'
+            points.append({**point, 'id': pid})
+        return parse_route_document({'id': f'{"r" if recorded else "custom"}-{uuid4().hex}', 'name': str(name)[:160],
+                                     **({'follow_mode': 'recorded_path'} if recorded else {}),
+                                     **({key: deepcopy(route[key]) for key in ('input_track', 'actions_version', 'recorded_edit', 'recorded_vertical')
+                                         if key in route}),
+                                     'waypoints': points}, mid, self.maps[mid])
+
+    def generate_route_previews(self, mid, scope='pending', units_per_meter=None):
+        if scope not in ('pending', 'all'):
+            raise ValueError('生成范围必须是pending或all')
+        world_map = self.maps[mid]
+        points = load_patrol_points(world_map).points
+        if scope == 'pending':
+            visited = self.state(mid)['visited']
+            points = tuple(point for point in points if point.point_id not in visited)
+        units = self.units_per_meter() if units_per_meter is None else units_per_meter
+        if not finite_number(units) or units <= 0:
+            raise ValueError('单位换算必须是有限正数，请先核对任务参数')
+        result = generate_drafts(world_map, points, units_per_meter=units,
+                                 max_routes=100, max_waypoints=16, cluster_mode=False)
+        routes = [self._fresh_route_draft(mid, route, route['name']) for route in result['routes']]
+        return {'routes': routes, 'scope': scope, 'units_per_meter': units, 'requested_count': result['requested_count'],
+                'covered_count': result['covered_count'], 'deferred_ids': result['deferred_ids'],
+                'note': result['note'] + ' 本批最多100条、每条16航点；生成仅是候选草稿，不改写航线库或访问记录。'}
+
+    def route_draft_from_report(self, mid, run_id, route_id):
+        state = self.state(mid, run_id)
+        if not run_id or state.get('run_id') != run_id:
+            raise ValueError('请选择当前地图内的运行记录')
+        route = next((route for route in state['planned_routes'] if route['route_id'] == route_id), None)
+        if route is None or route.get('geometry_source') != 'report_snapshot':
+            raise ValueError('该路线缺少报告计划快照，不能以当前库或空间推断替代历史坐标')
+        report = self._read_json(self.root / 'checkpoints/short_full_patrol' / run_id / 'summary.json', {})
+        names = self._map_names.get(mid, (mid, self.maps[mid].name))
+        if report.get('map_id') and report['map_id'] not in names:
+            raise ValueError('记录声明的地图与当前地图不一致，未猜测或转换快照坐标')
+        contexts = [mapping(mapping(mapping(item).get('measurement')).get('context')).get('map_id') for item in route_items(report.get('observations'))]
+        if any(context and context not in names for context in contexts):
+            raise ValueError('记录含其他地图上下文，未载入有歧义的计划快照')
+        direct = route_items(report.get('planned_route'))
+        if any(xy(item) is not None for item in direct) and any(xy(item) is None and not (isinstance(item, dict) and 'waypoints' in item) for item in direct):
+            raise ValueError('报告直接点集存在空项或无效坐标，未跳点拼接')
+        for key in ('planned_routes', 'planned_route'):
+            for item in route_items(report.get(key)):
+                if isinstance(item, dict) and isinstance(item.get('waypoints'), list):
+                    identity = normalize_route_id(item.get('route_id') or item.get('id'), mid)
+                    if (identity == route_id or not identity) and any(xy(point) is None for point in item['waypoints']):
+                        raise ValueError('报告快照含无效坐标，未跳点拼接或修改原始记录')
+                elif key == 'planned_route' and ((isinstance(item, dict) and ('x' in item or 'y' in item)) or isinstance(item, (list, tuple))):
+                    if xy(item) is None:
+                        raise ValueError('报告直接点集含无效坐标，未载入')
+        draft = self._fresh_route_draft(mid, route, f"记录 {run_id[:8]} · {route['name']}")
+        return {'route': draft, 'run_id': run_id, 'source_route_id': route_id,
+                'note': '来自报告计划快照；不是实际执行轨迹。保存前请核对TP首点、必达与升降动作。'}
+
+    def generate(self, mid, scope='pending', forty_five=False):
+        if scope not in ('pending', 'all'):
+            raise ValueError('范围必须是 pending 或 all')
+        m = self.maps[mid]
+        # Serialize the check and saves with the route store lock: never replace an existing draft.
+        with _LOCK:
+            existing = list_routes(m, self.route_store)
+            if existing['routes']:
+                return {**existing, 'generated': False, 'note': '已有保存路线，保留所有用户修改；未覆盖。'}
+            points = load_patrol_points(m).points
+            if scope == 'pending':
+                visited = self.state(mid)['visited']
+                points = tuple(p for p in points if p.point_id not in visited)
+            result = generate_drafts(m, points, units_per_meter=self.units_per_meter(),
+                                     forty_five=forty_five, cluster_mode=not forty_five)
+            for route in result['routes']:
+                save_route(m, route, activate=False, path=self.route_store)
+            return {**result, **list_routes(m, self.route_store), 'generated': True, 'scope': scope}
+
+    def map_payload(self):
+        result = []
+        for mid, m in self.maps.items():
+            raw = self._read_json(self.root / f'assets/map/patrol_points_{mid}.json', {})
+            spawns = []
+            for p in raw.get('points', []):
+                if not xy(p):
+                    continue
+                kind = self.catalog['types'].get(str(p.get('markType')), {})
+                spawns.append({**p, 'point_id': f"{quote(str(p['markType']), safe='')}:{quote(str(p['id']), safe='')}",
+                               'name': kind.get('markTypeName', f"未知种类 #{p.get('markType')}"),
+                               'category': kind.get('type', ''), 'source_info': kind})
+            from src.map.habitat_catalog import load_habitat_catalog, enrich_spawns
+            from src.map.elevation import load_elevation_field, enrich_points_with_z, sample_elevation
+            if mid not in self._habitat_catalogs:
+                self._habitat_catalogs[mid] = load_habitat_catalog(self.root, mid)
+            habitat_catalog = self._habitat_catalogs[mid]
+            elevation_field = load_elevation_field(self.root, mid)
+            spawns = enrich_points_with_z(enrich_spawns(spawns, habitat_catalog), elevation_field)
+            landmarks = {}
+            for excluded in raw.get('excluded', []):
+                source = excluded.get('source', {})
+                position = xy(source.get('point'))
+                if position and source.get('title'):
+                    landmarks[tuple(position)] = source['title']
+            teleports = enrich_points_with_z([{**tp, 'name': landmarks.get((tp['x'], tp['y']), tp['name'])} for tp in m.teleports], elevation_field)
+            bosses = enrich_points_with_z(m.bosses, elevation_field)
+            minor_bosses = enrich_points_with_z(
+                [{'name': s['name'], 'x': s['x'], 'y': s['y']} for s in boss_sites(mid) if s['kind'] == 'minor'],
+                elevation_field,
+            )
+            if isinstance(habitat_catalog, dict) and isinstance(habitat_catalog.get('habitats'), list) and elevation_field:
+                habitat_catalog = {
+                    **habitat_catalog,
+                    'habitats': [
+                        {**h, 'z': sample_elevation(elevation_field, h['position'][0], h['position'][1])}
+                        if isinstance(h, dict) and isinstance(h.get('position'), list) and len(h['position']) == 2
+                        else h
+                        for h in habitat_catalog['habitats']
+                    ],
+                }
+            # 显示优先用 4096 显示图（*_display.png）：8192 原图解码/绘制卡顿，
+            # 坐标系同为世界中心原点（4096 下 1px=2 单位），前端按 world_size 归一化，映射不变。
+            display = m.base_image_path
+            if display is not None:
+                candidate = display.with_name(f'{display.stem}_display.png')
+                if candidate.exists() and candidate.stat().st_mtime_ns >= display.stat().st_mtime_ns:
+                    display = candidate
+            image_version = None
+            if display is not None:
+                try:
+                    stat = display.stat()
+                    image_version = [str(display), stat.st_mtime_ns, stat.st_size]
+                except OSError:
+                    display = None
+            result.append({'id': mid, 'name': m.name, 'boundary': m.boundary, 'holes': m.holes,
+                           'world_size': m.world_size or [8192, 8192],
+                           'image': f'file://{display.as_posix()}' if display else None,
+                           'image_path': str(display) if display else None,
+                           'image_version': image_version,
+                           'teleports': teleports, 'bosses': bosses, 'spawns': spawns,
+                           'habitat_catalog': habitat_catalog,
+                           'elevation': elevation_field,
+                           # 不可 TP 的小 boss（扫描黑名单同一份坐标）：地图上画成较大的黄点。
+                           'minor_bosses': minor_bosses,
+                           'sources': raw.get('sources', []), 'species_source': self.catalog.get('source'),
+                           'units_per_meter': raw.get('units_per_meter'), 'source_counts': raw.get('source_counts', {})})
+        return {'maps': result}
+
+    def _report_metadata(self, report):
+        """只缓存列表/地图归属/终态小投影；不保留轨迹、事件或发现大对象。"""
+        if not isinstance(report, dict):
+            return {}
+        contexts = [mapping(mapping(mapping(o).get('measurement')).get('context')).get('map_id')
+                    for o in route_items(report.get('observations'))]
+        contexts = list(dict.fromkeys(v for v in contexts if isinstance(v, str)))
+        maps = {}
+        for mid, m in self.maps.items():
+            names = self._map_names.get(mid, (mid, m.name))
+            if report.get('map_id') not in names and not any(v in names for v in contexts):
+                continue
+            ids = report_route_ids(report, mid)
+            maps[mid] = dict(status=report.get('status', ''), route_ids=ids,
+                result=project_result(report, run_id='', map_id=mid, map_name=m.name,
+                                      modified=0, route_ids=ids))
+        return dict(map_id=report.get('map_id'), contexts=contexts, maps=maps)
+
+    def _reports(self, mid):
+        """按版本扫描小索引，不以全局最近200份截断地图、历史或证据跳转。"""
+        self.maps[mid]
+        runs = []
+        base = self.root / 'checkpoints/short_full_patrol'
+        modified = {}
+        for path, stat in indexed_json_files(base, '*/summary.json'):
+            try:
+                if (not path.resolve().is_relative_to(self.root)
+                        or any(getattr(p, 'is_junction', lambda: False)() for p in path.parents)):
+                    continue
+                # 大报告顺序扫描一旦超过64MiB LRU，会每轮全量失效；这里独立保留小投影。
+                metadata = self._report_cache.read(path, {}, copy=False)
+                report = metadata.get('maps', {}).get(mid)
+                if report is not None:
+                    runs.append((path, report))
+                    modified[path] = stat.st_mtime
+            except (ValueError, OSError, TypeError):
+                continue
+        return runs, modified
+
+    def last_result(self, mid):
+        """比较全部小投影的真实结束时间；mtime较新不保证finished_at较新。"""
+        runs, modified = self._reports(mid)
+        results = []
+        for path, report in runs:
+            result = report['result']
+            if result is not None:
+                result = deepcopy(result)
+                result['run_id'] = path.parent.name
+                if result['finished_at'] is None:
+                    result['_order'] = modified[path]  # 旧终态沿用mtime排序，不伪造结束时间。
+                results.append(result)
+        latest = max(results, key=lambda r: (r['_order'], r['run_id']), default=None)
+        if latest is not None:
+            latest.pop('_order')
+        return {'map_id': mid, 'result': latest}
+
+    def report_index(self, mid):
+        runs, modified = self._reports(mid)
+        archived = self.archives.archived(mid)
+        entries = [{'id': p.parent.name, 'modified': modified[p], 'status': d.get('status', ''),
+                    'archived_at': archived.get(p.parent.name, {}).get('archived_at')}
+                   for p, d in runs]
+        return {'map_id': mid, 'runs': [r for r in entries if r['archived_at'] is None],
+                'archived_runs': [r for r in entries if r['archived_at'] is not None]}
+
+    def archive_runs(self, mid, action, ids):
+        if action not in ('archive', 'restore'):
+            raise ValueError('action 必须是 archive 或 restore')
+        if (not isinstance(ids, list) or not ids or any(
+                not isinstance(rid, str) or not 0 < len(rid) <= 200 for rid in ids)):
+            raise ValueError('必须明确提供待操作的报告ID集合')
+        ids = list(dict.fromkeys(ids))
+        reports, _ = self._reports(mid)
+        allowed = {p.parent.name for p, _ in reports}
+        if any(rid not in allowed for rid in ids):
+            raise ValueError('只能归档/恢复当前地图内存在的报告')
+        changed = self.archives.change(mid, ids, action)
+        return {'map_id': mid, 'action': action, 'changed': len(changed), 'ids': changed}
+
+    def state(self, mid, run_id=None):
+        m = self.maps[mid]
+        all_runs, modified = self._reports(mid)
+        archived = self.archives.archived(mid)
+        runs = [(p, d) for p, d in all_runs if p.parent.name not in archived]
+        selected = next((v for v in all_runs if v[0].parent.name == run_id), None) if run_id else next(iter(runs), None)
+        if run_id and selected is None:
+            raise ValueError('该地图没有这个巡航记录 ID')
+        if selected:
+            selected = (selected[0], self._read_json(selected[0], {}))
+        store_data = list_routes(m, self.route_store)
+        store_routes = store_data.get('routes', [])
+
+        def _extract_run_summary(d):
+            ids = d['route_ids']
+            return f"航线 {', '.join(ids[:3])}" if ids else ''
+
+        result = {'map_id': mid, 'runs': [{'id': p.parent.name, 'modified': modified[p],
+                  'status': d.get('status', ''), 'route_summary': _extract_run_summary(d)} for p, d in runs], 'run_id': None,
+                  'planned_route': [], 'trajectory': [], 'sightings': [], 'status': '暂无巡逻记录',
+                  'trajectory_note': '实测点之间的连线仅为观测连接，不代表完整运动轨迹。按键脉冲不推算位置。',
+                  'route_store': store_data, 'run_route_id': None,
+                  **read_planned_routes({}, [])}
+        result['archived_runs'] = [{'id': p.parent.name, 'modified': modified[p],
+                                   'status': d.get('status', ''),
+                                   'archived_at': archived[p.parent.name]['archived_at']}
+                                  for p, d in all_runs if p.parent.name in archived]
+        result['run_archived'] = bool(selected and selected[0].parent.name in archived)
+        if selected:
+            path, report = selected
+            result.update(run_id=path.parent.name, status=report.get('status', ''),
+                          stage=report.get('stage', ''), current_target=report.get('current_target'),
+                          route_cursor=report.get('route_cursor'), route_source=report.get('route_source'),
+                          units_per_meter=report.get('units_per_meter'), run_passed=report.get('run_passed'),
+                          pulse_count=report.get('pulse_count', len(report.get('pulses', []))))
+            result.update(read_planned_routes(report, store_routes, mid))
+            result.update(annotate_route_execution(result.get('planned_routes', []), report, mid))
+            annotate_recorded_playback(result['planned_routes'], report)
+            if follow := recorded_follow_history(report, mid):
+                result['recorded_follow'] = follow
+            result['routes_completed'] = report.get('routes_completed', [])
+            result['current_route'] = report.get('current_route')
+
+            trajectory = report.get('trajectory', [])
+            if trajectory:
+                from skibo.live_trajectory import single_route
+                result['trajectory'] = display_trajectory(
+                    [dict(row, seq=index) if isinstance(row, dict) else row
+                     for index, row in enumerate(trajectory, 1)], mid,
+                    run_id=path.parent.name, route_id=single_route(report))
+            else:
+                # Old reports: explicit verified endpoint observations only; never derive positions from pulses.
+                segment = 0
+                seen = set()
+                for item in report.get('observations', []):
+                    if _is_preflight_trajectory_record(item):
+                        continue
+                    measurement = item.get('measurement', {})
+                    position = xy(measurement.get('position'))
+                    label = item.get('label', '')
+                    if 'teleport' in label or measurement.get('verified') is not True:
+                        segment += 1
+                    if position and measurement.get('verified') is True:
+                        result['trajectory'].append({'kind': 'verified', 'x': position[0], 'y': position[1],
+                            'capture_timestamp': measurement.get('captured_at'), 'segment_id': segment, 'label': label})
+                        seen.add(label)
+                # Standalone frame evidence supplements only when no summary fixes exist; keep disconnected.
+                if not result['trajectory']:
+                    for evidence in sorted(path.parent.glob('*.json'))[:500]:
+                        if evidence.name == 'summary.json' or evidence.is_symlink():
+                            continue
+                        try:
+                            item = self._read_json(evidence, {})
+                            if _is_preflight_trajectory_record(item, evidence.stem):
+                                continue
+                            position = xy(item.get('world'))
+                            if position and item.get('marker', {}).get('verified') is True:
+                                result['trajectory'].append({'kind': 'verified', 'x': position[0], 'y': position[1],
+                                    'capture_timestamp': item.get('capture_timestamp'), 'segment_id': evidence.stem,
+                                    'label': evidence.stem})
+                        except (OSError, ValueError, TypeError):
+                            continue
+            # Keep the selected-run endpoint on the same gate as all_sightings;
+            # raw coordinates remain diagnostics only, never a second drawing path.
+            result['sightings'] = self._sighting_records(mid, path.parent.name)
+        daily = self._read_json(self.root / 'special_kibo_outputs/daily_patrol.json', {})
+        # 游戏日以北京时间 04:00 为界，与写入端 DailyPatrolStore 同一函数。
+        today = kibo_day().isoformat()
+        histories = daily.get('days', {})
+        result['today'] = today
+        result['history'] = {day: sum(len(s.get('confirmed', {})) for s in maps.get(mid, {}).values())
+                             for day, maps in histories.items()}
+        confirmed = {}
+        current_units = self.units_per_meter()
+        current_version = f'daily-scan45-v3-units-{current_units:g}'
+        for version, day_state in histories.get(today, {}).get(mid, {}).items():
+            if version == current_version:
+                confirmed.update(day_state.get('confirmed', {}))
+        result['visited'] = confirmed
+        result['visited_version'] = current_version
+        result['route_store'] = store_data
+        result['units_per_meter'] = self.units_per_meter(selected[1] if selected else None)
+        result['coverage'] = {'radius_m': SCAN_RADIUS_METERS,
+                              'radius_units': SCAN_RADIUS_METERS * current_units,
+                              'note': '当前扫描规划覆盖示意，非实测访问；地形未知'}
+        # Historical reports retain their recorded geometry; never relabel an old
+        # 50m execution as a 45m scan. Without metadata, omit its coverage band.
+        report_radius = (selected[1].get('daily_progress') or {}).get('radius_units') if selected else None
+        result['report_coverage'] = ({'radius_units': report_radius,
+                                      'radius_m': report_radius / result['units_per_meter']}
+                                     if finite_number(report_radius) and report_radius > 0 else None)
+        from skibo.live_trajectory import PROJECTION, trajectory_sweep
+        result['projection_version'] = PROJECTION
+        result['trajectory_sweep'] = trajectory_sweep(selected[1], result['trajectory']) if selected else None
+        result['tp_profiles'] = deepcopy(self._read_json(self.root / 'special_kibo_outputs/tp_observations.json', {}))
+        from src.map.tp_baseline import SAMPLES, VERSION
+        profiles = result['tp_profiles']
+        if not isinstance(profiles, dict) or profiles.get('schema_version', 1) != 1:
+            profiles = result['tp_profiles'] = {}
+        invalidations = profiles.get('baseline_invalidations', {})
+        for map_id, entries in SAMPLES.items():
+            for identity, sample in entries.items():
+                if invalidations.get(map_id, {}).get(identity) == VERSION:
+                    continue
+                teleporters = profiles.setdefault('maps', {}).setdefault(map_id, dict(map_id=map_id)).setdefault('teleporters', {})
+                if identity not in teleporters:
+                    teleporters[identity] = dict(tp_id=identity, tp_xy=[float(v) for v in identity.split(',')],
+                        samples=[deepcopy(sample)], session_count=1, consistent=False, verification_required=True,
+                        reuse_policy='historical prior; current minimap evidence required')
+        if selected:
+            report = selected[1]
+            result['tp_observations'] = report.get('tp_observations', [])
+            result['estimation_errors'] = report.get('estimation_errors', [])
+        return result
+
+    def coordinate_corrections(self, run_id, mid):
+        path = self.root / 'special_kibo_outputs/viewer_coordinate_corrections' / f'{run_id}.json'
+        if not path.exists():
+            return {}
+        if path.is_symlink() or any(p.is_symlink() for p in path.parents):
+            raise ValueError('坐标复核文件必须是普通本地文件')
+        data = self._read_json(path, {})
+        if (not isinstance(data, dict) or type(data.get('schema')) is not int or data['schema'] != 1
+                or data.get('run_id') != run_id or data.get('map_id') != mid):
+            raise ValueError('坐标复核文件的范围或数据结构不匹配')
+        return {**data, 'sidecar': str(path)}
+
+    def _live_discoveries(self, mid):
+        provider = self._live_snapshot_provider
+        snapshot = provider() if callable(provider) else None
+        if snapshot is None or snapshot.map_id not in self._map_names.get(mid, (mid, self.maps[mid].name)):
+            return None
+        # 内存来源也必须对应当前数据根下预期的原文件；不能绕过磁盘索引的目录/符号链接门。
+        run_id = snapshot.run_id
+        if not isinstance(run_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', run_id):
+            return None
+        base = self.root / 'checkpoints/short_full_patrol' / run_id
+        for field, relative in (('sightings_path', 'special_icons/sightings.json'), ('eggs_path', 'eggs.json')):
+            path = getattr(snapshot, field)
+            if path is None:
+                continue
+            expected = base / relative
+            actual = Path(path)
+            if (not actual.is_absolute() or actual != expected or actual.is_symlink()
+                    or any(parent.is_symlink() for parent in actual.parents)):
+                return None
+        return snapshot
+
+    def _discovery_sources(self, mid, kind, *, run_id=None, snapshot=_LIVE_UNSET):
+        """同run整类替换而非追加；旧run保留，截断窗口明确标live与缺省数量。"""
+        if snapshot is _LIVE_UNSET:
+            snapshot = self._live_discoveries(mid)
+        base = self.root / 'checkpoints/short_full_patrol'
+        special = kind == 'sightings'
+        relative = 'special_icons/sightings.json' if special else 'eggs.json'
+        live_path = getattr(snapshot, 'sightings_path' if special else 'eggs_path', None)
+        use_live = live_path is not None and (run_id is None or run_id == snapshot.run_id)
+        if use_live:
+            rows = getattr(snapshot, kind)
+            total = getattr(snapshot, kind + '_total')
+            data = {'map_id': snapshot.map_id, 'units_per_meter': snapshot.units_per_meter}
+            provenance = dict(storage='live', persisted=False, published_at=snapshot.published_at,
+                snapshot_record_count=len(rows), snapshot_total=total,
+                truncated=total > len(rows), omitted_count=max(0, total-len(rows)),
+                record_limit=snapshot.record_limit, kind_byte_limit=snapshot.kind_byte_limit)
+            yield Path(live_path), data, [(index, json.loads(raw)) for index, raw in rows], provenance
+        pattern = '*/' + relative
+        entries = indexed_json_files(base / run_id, relative) if run_id else indexed_json_files(base, pattern)
+        for path, _stat in entries:
+            if use_live and path == Path(live_path):
+                continue
+            try:
+                data = self._read_json(path, {})
+                if isinstance(data, dict) and isinstance(data.get(kind, []), list):
+                    yield path, data, enumerate(data.get(kind, [])), {}
+            except (OSError, ValueError, TypeError):
+                continue
+
+    def _sighting_records(self, mid, run_id=None, *, snapshot=_LIVE_UNSET):
+        """Original tracks with source-specific gates; never mutate history."""
+        m = self.maps[mid]
+        out = []
+        default_units = self.units_per_meter()
+        for path, data, rows, live in self._discovery_sources(mid, 'sightings', run_id=run_id, snapshot=snapshot):
+            try:
+                if not isinstance(data, dict) or data.get('map_id') not in self._map_names.get(mid, (mid, m.name)):
+                    continue
+                run_id = path.parent.parent.name
+                overrides = classification_records(path.parent / 'classifications.json', self._read_json)
+                corrections = self.coordinate_corrections(run_id, mid)
+                units = data.get('units_per_meter')
+                units = units if finite_number(units) and units > 0 else default_units
+                for index, record in rows:
+                    if isinstance(record, dict):
+                        classification, evidence = record_classification(record, overrides, record.get('id'))
+                        # Reclassification changes lifetime/display kind, never
+                        # the original special-coordinate field names or ref.
+                        view = sighting_view(record, run_id, index, mid, units, persistent=classification == 'egg')
+                        # 生产未验证位姿会带空candidate_spawns；仅已重放合格的目录绑定可免此旧排除。
+                        no_spawns = ('candidate_spawns' in record and not record.get('candidate_spawns')
+                                     and (record.get('bearing_fix') or {}).get('snap', {}).get('status') not in ('unique', 'ambiguous')
+                                     and view.get('position_source') != 'fixed_site_catalog')
+                        is_excluded = classification in ('egg', 'puzzle', 'background') or no_spawns
+                        view.update(classification=classification, classification_evidence=evidence,
+                                    classification_provenance=classification_provenance(
+                                        record, evidence, record.get('id'), path, f'/sightings/{index}',
+                                        path.parent / 'classifications.json'),
+                                    excluded_from_special=is_excluded,
+                                    source_provenance={'file': str(path), 'json_pointer': f'/sightings/{index}',
+                                                       'record_id': record.get('id'), **live})
+                        if live and view['classification_provenance']['kind'] != 'sidecar':
+                            view['classification_provenance'].update(storage='live', persisted=False)
+                        if no_spawns:
+                            view['exclusion_reason'] = 'no_matching_spawn'
+                        apply_coordinate_correction(view, corrections, 'eggs' if classification == 'egg' else 'sightings')
+                        apply_boss_verdict(view, record)
+                        view['discovery_state'] = discovery_state(view)
+                        out.append(view)
+            except (OSError, ValueError, TypeError):
+                continue
+        return out
+
+    @staticmethod
+    def _live_metadata(snapshot, kind):
+        if snapshot is None:
+            return {}
+        total, count = getattr(snapshot, kind + '_total'), len(getattr(snapshot, kind))
+        return {'live_snapshot': dict(run_id=snapshot.run_id, route_id=snapshot.route_id,
+            published_at=snapshot.published_at, storage='live', persisted=False,
+            record_count=count, total=total, truncated=total > count,
+            omitted_count=max(0, total-count), record_limit=snapshot.record_limit,
+            kind_byte_limit=snapshot.kind_byte_limit)}
+
+    def all_sightings(self, mid):
+        """Keep every raw record; only 45m-gated anchors create map coordinates.
+
+        Unknown classifications are not guessed. Unlocated sensing batches have
+        their own counts and are never presented as confirmed creature identities.
+        隐藏记录保留在响应里（带 dismissed 标记）供诊断，但不参与分组。
+        """
+        snapshot = self._live_discoveries(mid)
+        out = self._sighting_records(mid, snapshot=snapshot)
+        hidden = self.dismissals.dismissed('sightings')
+        for s in out:
+            s['dismissed'] = s['ref'] in hidden
+        active = [s for s in out if not s['excluded_from_special'] and not s['dismissed']]
+        excluded = [s for s in out if s['excluded_from_special'] and not s['dismissed']]
+        dismissed = [s for s in out if s['dismissed']]
+        groups = group_sightings(active)
+        return {'map_id': mid, **self._live_metadata(snapshot, 'sightings'),
+                'count': len(out), 'active_count': len(active),
+                'sightings': out, 'excluded_count': len(excluded), 'excluded': excluded,
+                'dismissed_count': len(dismissed), 'dismissed': dismissed,
+                'group_count': len(groups), 'groups': groups,
+                'located_count': sum(g['position'] is not None for g in groups),
+                'unlocated_count': sum(s['position'] is None for s in active)}
+
+    def trial_discoveries(self, mid):
+        from viewer.trial_discoveries import trial_discoveries
+        self.maps[mid]
+        return trial_discoveries(self.root, self.json_cache, mid, self._map_names[mid])
+
+    def discovery_image(self, mid, run_id, kind, source_id):
+        from viewer.trial_discoveries import evidence_image
+        self.maps[mid]
+        return evidence_image(self.root, self.json_cache, mid, self._map_names[mid], run_id, kind, source_id)
+
+    def all_eggs(self, mid):
+        """Eggs share the same source gate/grouping, but have no daily expiry.
+
+        Keep original records, including rejected historical positions. A human
+        review sidecar can authorize only its exact run/ref/fingerprint anchors.
+        """
+        m = self.maps[mid]
+        default_units = self.units_per_meter() or 3.2768
+        snapshot = self._live_discoveries(mid)
+        records, out, excluded, dismissed, pending = [], [], [], [], []
+        hidden_eggs = self.dismissals.dismissed('eggs')
+        for path, data, rows, live in self._discovery_sources(mid, 'eggs', snapshot=snapshot):
+            try:
+                rows = list(rows)
+                raw_eggs = [e for _, e in rows]
+                file_map = data.get('map_id')
+                summary_path = path.parent / 'summary.json'
+                if file_map is None and any(isinstance(e, dict) and e.get('map_id') is None for e in raw_eggs):
+                    if not summary_path.is_symlink():
+                        summary = self._report_cache.read(summary_path, {}, copy=False)
+                        file_map = summary.get('map_id')
+                        if file_map is None:
+                            contexts = summary.get('contexts', [])
+                            if len(contexts) == 1:
+                                file_map = contexts[0]
+                overrides = classification_records(path.parent / 'egg_classifications.json', self._read_json)
+                corrections = self.coordinate_corrections(path.parent.name, mid)
+                for index, e in rows:
+                    if not isinstance(e, dict) or e.get('map_id', file_map) not in self._map_names.get(mid, (mid, m.name)):
+                        continue
+                    classification, evidence = record_classification(e, overrides, index)
+                    units = e.get('units_per_meter', data.get('units_per_meter'))
+                    units = units if finite_number(units) and units > 0 else default_units
+                    from src.map.special_kibo_sightings import project_egg_record
+                    projected = project_egg_record(e)
+                    geometry = legacy_egg_geometry(projected, path.parent) if 'coordinate_anchor' not in projected else None
+                    view = sighting_view(e, path.parent.name, index, mid, units, egg=True, geometry=geometry)
+                    view.update(source=projected.get('source'), screen_xy=projected.get('screen_xy'),
+                                classification=classification, classification_evidence=evidence,
+                                classification_provenance=classification_provenance(
+                                    e, evidence, index, path, f'/eggs/{index}',
+                                    path.parent / 'egg_classifications.json'),
+                                dismissed=view['ref'] in hidden_eggs,
+                                source_provenance={'file': str(path), 'json_pointer': f'/eggs/{index}',
+                                                   'record_id': e.get('id'), **live})
+                    if live and view['classification_provenance']['kind'] != 'sidecar':
+                        view['classification_provenance'].update(storage='live', persisted=False)
+                    from viewer.trial_discoveries import image_descriptor
+                    view['evidence_image'] = image_descriptor(self.root, mid, path.parent.name, 'egg', index, e)
+                    apply_coordinate_correction(view, corrections, 'eggs')
+                    view['world_estimate'] = view['position']
+                    records.append(view)
+                    from src.map.special_kibo_sightings import egg_category_confirmed
+                    confirmed = egg_category_confirmed(e)
+                    view['discovery_state'] = discovery_state(view, confirmed=confirmed)
+                    view['classification_excluded'] = classification in ('puzzle', 'background', 'special')
+                    # 旧集合/计数合同保留；独立 pending 投影供新发现卡使用。
+                    is_transient = bool(e.get('unconfirmed')) and not confirmed
+                    if not view['dismissed'] and not view['classification_excluded'] and not confirmed:
+                        pending.append(view)
+                    if view['dismissed']:
+                        dismissed.append(view)
+                    elif view['classification_excluded'] or is_transient:
+                        if is_transient:
+                            view['exclusion_reason'] = 'single_frame_unconfirmed'
+                        excluded.append(view)
+                    else:
+                        out.append(view)
+            except (OSError, ValueError, TypeError):
+                continue
+        hidden_eggs = self.dismissals.dismissed('eggs')
+        for s in self._sighting_records(mid, snapshot=snapshot):
+            if s['classification'] == 'egg':
+                # Keep the same source-specific gate and original ref/provenance
+                # after classification, including the run-scoped review policy.
+                # 隐藏键沿用发现 ref，与蛋层其它记录同属 eggs 类，可一并恢复。
+                view = {**s, 'source': 'reclassified_special', 'world_estimate': s['position'],
+                        'player_pose': None, 'dismissed': s['ref'] in hidden_eggs}
+                if not view.get('coordinate_correction'):
+                    egg_record = {**s['raw_record'], 'world_estimate': s['raw_record'].get('estimated_world')}
+                    view.update(coordinate_view(egg_record, s['units_per_meter'], egg=True))
+                    view['world_estimate'] = view['position']
+                view['discovery_state'] = discovery_state(view)
+                view['classification_excluded'] = False
+                records.append(view)
+                if view['dismissed']:
+                    dismissed.append(view)
+                else:
+                    out.append(view)
+        groups = group_sightings([e for e in out if e['discovery_state'] != 'pending'], persistent=True)
+        from src.map.egg_vanish import find_vanished_match, load_vanished_eggs
+        vanished_records = load_vanished_eggs(self.root, mid)
+        for g in groups:
+            pos = g.get('position')
+            match = (find_vanished_match(vanished_records, float(pos[0]), float(pos[1]),
+                                         g.get('last_seen'), units_per_meter=default_units)
+                     if isinstance(pos, (list, tuple)) and len(pos) == 2 else None)
+            g['vanished'] = match is not None
+            g['vanished_at'] = match['vanished_at'] if match is not None else None
+        from src.map.fixed_sites import load_fixed_sites
+        if mid not in self._fixed_catalogs:
+            self._fixed_catalogs[mid] = load_fixed_sites(self.root, mid)
+        catalog = self._fixed_catalogs[mid]
+        fixed_catalog = dict(status='ready' if catalog['status'] == 'ok' else catalog['status'],
+            reason=catalog.get('reason'), fingerprint=catalog.get('fingerprint'),
+            coverage=catalog.get('coverage'), source_url=(catalog.get('source') or {}).get('url'),
+            egg_sites=[{key: site.get(key) for key in ('site_id', 'name', 'position', 'source_id')}
+                       for site in catalog.get('eggs', ())])
+        # count/active_count/eggs 保留旧记录集合语义；正式发现统计取 groups/located_count。
+        return {'map_id': mid, **self._live_metadata(snapshot, 'eggs'),
+                'count': len(out), 'active_count': len(out), 'eggs': out,
+                'fixed_catalog': fixed_catalog,
+                'groups': groups, 'group_count': len(groups),
+                'located_count': sum(g['position'] is not None and not g.get('vanished') for g in groups),
+                'unlocated_count': sum(e['discovery_state'] == 'unlocated' for e in out),
+                'pending_count': len(pending), 'pending': pending,
+                'confirmed_record_count': sum(e['discovery_state'] != 'pending' for e in out),
+                'records': records, 'excluded_count': len(excluded), 'excluded': excluded,
+                'dismissed_count': len(dismissed), 'dismissed': dismissed}
+
+    def logs(self):
+        path = self.root / 'logs/kibo.log'
+        if not path.exists():
+            return {'text': '', 'note': '日志不存在'}
+        with path.open('rb') as handle:
+            handle.seek(0, 2)
+            size = handle.tell()
+            handle.seek(max(0, size - 65536))
+            text = handle.read(65536).decode('utf-8', errors='replace')
+        lines = text.splitlines()
+        if size > 65536:
+            lines = lines[1:]
+        return {'text': '\n'.join(lines[-250:]), 'truncated': size > 65536}
+
+    # ── 写操作（原网页 reviewer 的 POST 端点，现在直接以方法暴露） ──
+
+    def dismiss(self, mid, kind, action, refs=None):
+        """隐藏 / 恢复。refs=None 时按原网页语义作用于当前地图当前可见集合。"""
+        self.maps[mid]
+        if kind not in ('sightings', 'eggs') or action not in ('dismiss', 'restore'):
+            raise ValueError('kind 必须是 sightings 或 eggs；action 必须是 dismiss 或 restore')
+        if refs is not None and (
+                not isinstance(refs, list) or len(refs) > 5000
+                or any(not isinstance(r, str) or not 0 < len(r) <= 200 for r in refs)):
+            raise ValueError('refs 必须是有长度上限的短字符串列表')
+        explicit_refs = refs is not None
+        if refs is None:
+            # “清空全部”只作用于当前地图当前可见集合；“恢复”按图过滤。
+            if action == 'dismiss':
+                source = self.all_sightings(mid)['sightings'] if kind == 'sightings' \
+                    else self.all_eggs(mid)['records']
+                refs = [r['ref'] for r in source if not r.get('dismissed')
+                        and not (kind == 'sightings' and r.get('excluded_from_special'))]
+            else:
+                refs = [ref for ref, entry in self.dismissals.dismissed(kind).items()
+                        if entry.get('map_id') == mid]
+        if explicit_refs and refs:
+            source = self.all_sightings(mid) if kind == 'sightings' else self.all_eggs(mid)
+            records = source['sightings'] if kind == 'sightings' else [*source['eggs'], *source['dismissed']]
+            allowed = {record['ref'] for record in records}
+            if any(ref not in allowed for ref in refs):
+                raise ValueError('隐藏/恢复只能操作当前地图内存在的观测记录')
+        refs = list(dict.fromkeys(refs))
+        hidden = self.dismissals.dismissed(kind)
+        refs = [ref for ref in refs if (ref not in hidden if action == 'dismiss' else
+                                      hidden.get(ref, {}).get('map_id') == mid)]
+        if action == 'dismiss':
+            self.dismissals.dismiss(kind, refs, map_id=mid)
+        else:
+            self.dismissals.restore(kind, refs)
+        result = self.all_sightings(mid) if kind == 'sightings' else self.all_eggs(mid)
+        return {'map_id': mid, 'kind': kind, 'action': action, 'changed': len(refs), **result}
+
+    def route_store_state(self, mid):
+        """只读航线库，不依赖运行记录或生成走廊图。"""
+        return list_routes(self.maps[mid], self.route_store)
+
+    def save_routes(self, mid, route, activate=False):
+        with _LOCK:
+            # Web 读取不建基线；显式保存前先校验，再保留编辑前的默认版本。
+            validate_route(route, self.maps[mid])
+            self._ensure_route_baseline()
+            saved = save_route(self.maps[mid], route, activate=activate, path=self.route_store)
+        # 保存成功即同步裁走廊图（飞前兜底的预生成路径）；失败不阻断保存。
+        corridor = self.ensure_corridor(mid, saved.to_dict())
+        store = list_routes(self.maps[mid], self.route_store)
+        store['corridor'] = corridor
+        return store
+
+    def set_active(self, mid, route_id):
+        set_active_route(self.maps[mid], route_id, self.route_store)
+        return list_routes(self.maps[mid], self.route_store)
+
+    def reset_routes(self, mid, route_id=None):
+        if route_id is not None and (not isinstance(route_id, str) or route_id not in DEFAULT_ROUTE_IDS):
+            raise ValueError('只有默认航线（100001-100012 / 101001-101012）可以重置。')
+        with _LOCK:
+            # 与首次保存共用锁，避免并发初始化捕获到编辑后的基线。
+            self._ensure_route_baseline()
+            if route_id is None:
+                reset_default_routes(self.maps[mid], path=self.route_store)
+            else:
+                reset_route(self.maps[mid], route_id, path=self.route_store)
+            return list_routes(self.maps[mid], self.route_store)
+
+    def delete_route(self, mid, route_id):
+        if not isinstance(route_id, str):
+            raise ValueError('route_id 必须是字符串')
+        delete_route(self.maps[mid], route_id, path=self.route_store)
+        return list_routes(self.maps[mid], self.route_store)

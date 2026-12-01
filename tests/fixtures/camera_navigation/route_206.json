@@ -1,0 +1,331 @@
+{
+  "schema_version": 1,
+  "route_id": "206",
+  "source": {
+    "path": "out/live-test-v2-20261026/checkpoints/short_full_patrol/c2d84fe1660e47f89caf913227a7cda6/summary.json",
+    "sha256": "7f9f91fef6444adad8f4f993617a818634f590d1d7331995a44d3103c7624270",
+    "field": "planned_routes[route_id=206]",
+    "route_sha256": "b4a2247c7d6d14a0e462b5066c6f74f5218e367f413847c7376ced72d319f51c"
+  },
+  "units_per_meter": 3.2768,
+  "control_settings": {
+    "mode": "转镜头 + W（实验）",
+    "pixels_per_degree": 15.0,
+    "deadzone_deg": 6.0,
+    "max_pixels": 360,
+    "invert": false
+  },
+  "speed_panel": 907,
+  "speed_mps": 9.07,
+  "initial": {
+    "cached_pose": [
+      135.17621417941064,
+      -1701.1752868859403
+    ],
+    "cached_camera_deg": 340.0,
+    "source": "tp_observation_cache",
+    "verified": false,
+    "truth_status": "unknown in source; simulation initializes assumed truth explicitly per profile, never calls cache ground truth"
+  },
+  "origin": {
+    "planned_point_id": "generated-206-w0",
+    "cursor": 0,
+    "ui_1based": 1,
+    "role": "TP departure; not flown-to waypoint; altitude action retained"
+  },
+  "waypoints": [
+    {
+      "waypoint_id": "generated-206-w0",
+      "x": 159.9,
+      "y": -1671.2,
+      "name": "TP 起点 · 终战之痕·星脉节点",
+      "must_reach": false,
+      "altitude_seconds": 7.0,
+      "ground_arrival": false,
+      "landing_seconds": 0.0,
+      "point_id": "generated-206-w0",
+      "cursor": 0,
+      "ui_1based": 1,
+      "kind": "waypoint",
+      "radius_m": 12.0,
+      "actions": {
+        "altitude_seconds": 7.0,
+        "landing_seconds": 0.0,
+        "ground_arrival": false
+      }
+    },
+    {
+      "waypoint_id": "generated-206-w1",
+      "x": 407.4,
+      "y": -1856.3,
+      "name": "刷新点 500129:12b1wij9jsf",
+      "must_reach": false,
+      "altitude_seconds": 0.0,
+      "ground_arrival": false,
+      "landing_seconds": 0.0,
+      "point_id": "generated-206-w1",
+      "cursor": 1,
+      "ui_1based": 2,
+      "kind": "waypoint",
+      "radius_m": 12.0,
+      "actions": {
+        "altitude_seconds": 0.0,
+        "landing_seconds": 0.0,
+        "ground_arrival": false
+      }
+    },
+    {
+      "waypoint_id": "generated-206-w2",
+      "x": 373.3,
+      "y": -2074.5,
+      "name": "刷新点 500129:2mg722qrk7s",
+      "must_reach": false,
+      "altitude_seconds": 0.0,
+      "ground_arrival": false,
+      "landing_seconds": 0.0,
+      "point_id": "generated-206-w2",
+      "cursor": 2,
+      "ui_1based": 3,
+      "kind": "waypoint",
+      "radius_m": 12.0,
+      "actions": {
+        "altitude_seconds": 0.0,
+        "landing_seconds": 0.0,
+        "ground_arrival": false
+      }
+    },
+    {
+      "waypoint_id": "generated-206-w3",
+      "x": 284.0,
+      "y": -2254.2,
+      "name": "刷新点 500129:2dhq3j0j548",
+      "must_reach": false,
+      "altitude_seconds": 0.0,
+      "ground_arrival": false,
+      "landing_seconds": 0.0,
+      "point_id": "generated-206-w3",
+      "cursor": 3,
+      "ui_1based": 4,
+      "kind": "waypoint",
+      "radius_m": 12.0,
+      "actions": {
+        "altitude_seconds": 0.0,
+        "landing_seconds": 0.0,
+        "ground_arrival": false
+      }
+    },
+    {
+      "waypoint_id": "generated-206-w4",
+      "x": 448.9,
+      "y": -2308.3,
+      "name": "刷新点 500129:3c9l0cncirp",
+      "must_reach": false,
+      "altitude_seconds": 0.0,
+      "ground_arrival": false,
+      "landing_seconds": 0.0,
+      "point_id": "generated-206-w4",
+      "cursor": 4,
+      "ui_1based": 5,
+      "kind": "waypoint",
+      "radius_m": 12.0,
+      "actions": {
+        "altitude_seconds": 0.0,
+        "landing_seconds": 0.0,
+        "ground_arrival": false
+      }
+    },
+    {
+      "waypoint_id": "generated-206-w5",
+      "x": 274.2,
+      "y": -2444.0,
+      "name": "刷新点 500129:11f1phc3v71",
+      "must_reach": false,
+      "altitude_seconds": 0.0,
+      "ground_arrival": false,
+      "landing_seconds": 0.0,
+      "point_id": "generated-206-w5",
+      "cursor": 5,
+      "ui_1based": 6,
+      "kind": "waypoint",
+      "radius_m": 12.0,
+      "actions": {
+        "altitude_seconds": 0.0,
+        "landing_seconds": 0.0,
+        "ground_arrival": false
+      }
+    },
+    {
+      "waypoint_id": "generated-206-w6",
+      "x": 107.9,
+      "y": -2604.8,
+      "name": "刷新点 500129:1lke67vjmie",
+      "must_reach": false,
+      "altitude_seconds": 0.0,
+      "ground_arrival": false,
+      "landing_seconds": 0.0,
+      "point_id": "generated-206-w6",
+      "cursor": 6,
+      "ui_1based": 7,
+      "kind": "waypoint",
+      "radius_m": 12.0,
+      "actions": {
+        "altitude_seconds": 0.0,
+        "landing_seconds": 0.0,
+        "ground_arrival": false
+      }
+    },
+    {
+      "waypoint_id": "generated-206-w7",
+      "x": 57.0,
+      "y": -1934.6,
+      "name": "刷新点 500129:3qq1r5juqa7",
+      "must_reach": false,
+      "altitude_seconds": 0.0,
+      "ground_arrival": false,
+      "landing_seconds": 0.0,
+      "point_id": "generated-206-w7",
+      "cursor": 7,
+      "ui_1based": 8,
+      "kind": "waypoint",
+      "radius_m": 12.0,
+      "actions": {
+        "altitude_seconds": 0.0,
+        "landing_seconds": 0.0,
+        "ground_arrival": false
+      }
+    },
+    {
+      "waypoint_id": "generated-206-w8",
+      "x": -158.3,
+      "y": -1588.9,
+      "name": "刷新点 500814:12im3vb4ynf",
+      "must_reach": false,
+      "altitude_seconds": 0.0,
+      "ground_arrival": false,
+      "landing_seconds": 0.0,
+      "point_id": "generated-206-w8",
+      "cursor": 8,
+      "ui_1based": 9,
+      "kind": "waypoint",
+      "radius_m": 12.0,
+      "actions": {
+        "altitude_seconds": 0.0,
+        "landing_seconds": 0.0,
+        "ground_arrival": false
+      }
+    },
+    {
+      "waypoint_id": "generated-206-w9",
+      "x": 62.8,
+      "y": -1348.9,
+      "name": "刷新点 500129:1as7ofkz878",
+      "must_reach": false,
+      "altitude_seconds": 0.0,
+      "ground_arrival": false,
+      "landing_seconds": 0.0,
+      "point_id": "generated-206-w9",
+      "cursor": 9,
+      "ui_1based": 10,
+      "kind": "waypoint",
+      "radius_m": 12.0,
+      "actions": {
+        "altitude_seconds": 0.0,
+        "landing_seconds": 0.0,
+        "ground_arrival": false
+      }
+    },
+    {
+      "waypoint_id": "generated-206-w10",
+      "x": 352.9,
+      "y": -1456.5,
+      "name": "刷新点 500370:251h7uw1smm",
+      "must_reach": false,
+      "altitude_seconds": 0.0,
+      "ground_arrival": false,
+      "landing_seconds": 0.0,
+      "point_id": "generated-206-w10",
+      "cursor": 10,
+      "ui_1based": 11,
+      "kind": "waypoint",
+      "radius_m": 12.0,
+      "actions": {
+        "altitude_seconds": 0.0,
+        "landing_seconds": 0.0,
+        "ground_arrival": false
+      }
+    },
+    {
+      "waypoint_id": "generated-206-w11",
+      "x": 421.2,
+      "y": -1575.1,
+      "name": "刷新点 500180:4w3mih0asxt",
+      "must_reach": false,
+      "altitude_seconds": 0.0,
+      "ground_arrival": false,
+      "landing_seconds": 0.0,
+      "point_id": "generated-206-w11",
+      "cursor": 11,
+      "ui_1based": 12,
+      "kind": "waypoint",
+      "radius_m": 12.0,
+      "actions": {
+        "altitude_seconds": 0.0,
+        "landing_seconds": 0.0,
+        "ground_arrival": false
+      }
+    },
+    {
+      "waypoint_id": "generated-206-w12",
+      "x": 563.3,
+      "y": -1321.2,
+      "name": "刷新点 500117:x9rznnz6nia",
+      "must_reach": false,
+      "altitude_seconds": 0.0,
+      "ground_arrival": false,
+      "landing_seconds": 0.0,
+      "point_id": "generated-206-w12",
+      "cursor": 12,
+      "ui_1based": 13,
+      "kind": "waypoint",
+      "radius_m": 12.0,
+      "actions": {
+        "altitude_seconds": 0.0,
+        "landing_seconds": 0.0,
+        "ground_arrival": false
+      }
+    },
+    {
+      "waypoint_id": "generated-206-w13",
+      "x": 714.7,
+      "y": -1644.5,
+      "name": "刷新点 500117:2tmtcfykw4v",
+      "must_reach": false,
+      "altitude_seconds": 0.0,
+      "ground_arrival": false,
+      "landing_seconds": 0.0,
+      "point_id": "generated-206-w13",
+      "cursor": 13,
+      "ui_1based": 14,
+      "kind": "waypoint",
+      "radius_m": 12.0,
+      "actions": {
+        "altitude_seconds": 0.0,
+        "landing_seconds": 0.0,
+        "ground_arrival": false
+      }
+    }
+  ],
+  "acceptance": {
+    "reference": "ordered original polyline with predeclared stop corridor; no trajectory-fit widening",
+    "straight_p95_m": 5.0,
+    "straight_max_m": 10.0,
+    "corner_stop_radius_m": 12.0,
+    "corner_corridor_max_m": 12.0,
+    "max_duration_seconds": 360.0,
+    "max_length_ratio": 1.6,
+    "max_overshoot_m": 12.0,
+    "max_crossings_per_leg": 4,
+    "max_unplanned_yaw_reversals_per_leg": 4,
+    "fresh_evidence_seconds": 0.75
+  }
+}

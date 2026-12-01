@@ -1,0 +1,40 @@
+Autopilot-AzurPromilia (APAP)
+Project license: GNU Affero General Public License version 3 only (AGPL-3.0-only).
+See LICENSE for the unmodified license text and LICENSE_SCOPE.md for scope.
+
+Copyright and attribution notices present in individual source files and in
+third-party distributions remain applicable. This notice does not transfer
+ownership, replace third-party license terms, or assert that source provenance
+and redistribution rights have been fully verified.
+
+Third-party software
+--------------------
+The desktop application uses React, TypeScript, Vite, Tailwind CSS, Zustand,
+TanStack Query, Radix UI, Leaflet, Lucide, FastAPI, Starlette, Uvicorn,
+pywebview, pythonnet, OpenCV, NumPy, Pillow, OpenVINO, pynput and other
+components listed in the dependency lock files and license inventories.
+Their applicable licenses and original copyright notices must be preserved.
+Collected upstream license/notice texts are under LICENSES/; see the collection
+manifest for exact versions, file hashes, omissions and collection scope.
+This is not a claim that every listed development dependency is bundled in a
+binary release, nor that outer package licenses cover all embedded components.
+
+Assets, models and user data
+---------------------------
+Game names and trademarks belong to their respective owners. No official
+affiliation, endorsement or game-resource redistribution permission is claimed.
+Maps, habitat catalog information, portraits and map category icons are
+referenced from https://ap-map.csxylic.com/ as specified by the project owner.
+Existing per-file provenance remains authoritative; this source reference is
+not a redistribution license and does not relabel older images or locally
+supplied application artwork. See docs/ASSET_SOURCES.md.
+Maps, portraits, application artwork, screenshots, templates, OCR weights and
+dictionaries, and model artifacts have separate provenance and rights. The
+project AGPL declaration does not grant rights to those assets. Private local
+resources and user data must not be included automatically in a public release.
+
+Release status
+--------------
+The public repository and version-matched Corresponding Source URL are not yet
+configured. Existing release approvals remain unapproved. License collection
+and engineering tests do not constitute legal clearance or release approval.

@@ -1,0 +1,28 @@
+"""平滑升降中断代码；展示层不必导入导航、识别或输入实现。"""
+
+ALTITUDE_INTERRUPTION_REASONS = {
+    'flight_guard': '空中世界画面守卫拒绝或已过期',
+    'guard_negative': '画面或飞行状态不符',
+    'guard_stale': '画面守卫已过期',
+    'aa_renewal_stale': '前进键的守卫或心跳已过期',
+    'frame_stale': '缺少新鲜的控制采集帧',
+    'current_arrow_missing': '当前帧没有合格箭头',
+    'arrow_conflict': '拒读候选方向与上一合格箭头冲突',
+    'arrow_pause_rejected': '单帧等待后仍未取得新的合格箭头',
+    'arrow_pause_deadline': '单帧等待超过固定安全时限',
+    'native_fix_missing': '当前原生小地图定位缺失、已重置或过期',
+    'hold_not_owned': '前进键或升降键的配对、动作令牌或方向代次已失效',
+    'input_guard': '输入门控或前台权限已失效',
+    'heartbeat_deadline': '前进键原心跳已到期',
+    'evidence_deadline': '上一合格控制帧的证据时限已到',
+    'release_or_duration_not_confirmed': '升降时长或配对松键未获确认',
+    'release_late': '辅助键松键回执超出允许时限',
+    'no_post_release_frame': '未在绝对时限内取得松键后的空中采集帧',
+    'safety_envelope_or_stuck': '路径净空、制动余量或卡住检查未通过',
+    'navigation_interrupted': '巡航阶段或导航命令已变化',
+    'dispatch_not_fresh': '派发前导航证据已变化',
+    'no_dispatch': '辅助键未派发',
+    'dispatch_exception': '辅助键派发出现异常',
+    'dispatch_not_confirmed': '辅助键按下未获确认',
+    'route_exit': '路线已退出，动作未完成',
+}

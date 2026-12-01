@@ -1,0 +1,376 @@
+@import 'tailwindcss';
+@import 'leaflet/dist/leaflet.css';
+
+/* 设计令牌：shadcn/ui 约定的语义色 + 本项目的地图色。
+   深色为默认（<html class="dark">），浅色去掉 dark 类即可。 */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* 视觉方向（DESIGN.md §6）：中性灰外框 + 白色圆角内容卡；大面积不着色，
+   品牌绿只用在主按钮、选中态和状态点上。 */
+:root {
+  --radius: 0.75rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.2 0.006 260);
+  --card: oklch(1 0 0);
+  --card-foreground: var(--foreground);
+  --popover: oklch(1 0 0);
+  --popover-foreground: var(--foreground);
+  --muted: oklch(0.965 0.002 260);
+  --muted-foreground: oklch(0.52 0.008 260);
+  --border: oklch(0.915 0.003 260);
+  --input: oklch(0.9 0.004 260);
+  --primary: oklch(0.6 0.15 152);
+  --primary-foreground: oklch(0.99 0.01 150);
+  --secondary: oklch(0.96 0.002 260);
+  --secondary-foreground: var(--foreground);
+  --accent: oklch(0.955 0.003 260);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.6 0.2 25);
+  --warning: oklch(0.7 0.16 60);
+  --ring: oklch(0.6 0.15 152 / 0.45);
+  --sidebar: oklch(0.975 0.002 260);
+  --chrome: oklch(0.975 0.002 260);
+  --map-canvas: oklch(0.95 0.004 230);
+  /* 字标取当前角色图标的蓝／青色系，与业务主色分开。 */
+  --brand: #35539b;
+  --brand-secondary: #20778f;
+}
+
+.dark {
+  --background: oklch(0.185 0.006 260);
+  --foreground: oklch(0.95 0.003 260);
+  --card: oklch(0.215 0.007 260);
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.235 0.008 260);
+  --popover-foreground: var(--foreground);
+  --muted: oklch(0.255 0.007 260);
+  --muted-foreground: oklch(0.7 0.008 260);
+  --border: oklch(1 0 0 / 0.085);
+  --input: oklch(1 0 0 / 0.12);
+  --primary: oklch(0.76 0.16 152);
+  --primary-foreground: oklch(0.2 0.04 150);
+  --secondary: oklch(0.26 0.007 260);
+  --secondary-foreground: var(--foreground);
+  --accent: oklch(1 0 0 / 0.07);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.68 0.19 22);
+  --warning: oklch(0.8 0.15 75);
+  --ring: oklch(0.76 0.16 152 / 0.45);
+  --sidebar: oklch(0.145 0.006 260);
+  --chrome: oklch(0.145 0.006 260);
+  --map-canvas: oklch(0.14 0.008 240);
+  --brand: #a8caff;
+  --brand-secondary: #8edbe9;
+}
+
+@theme inline {
+  --font-sans: 'Inter', 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-warning: var(--warning);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-chrome: var(--chrome);
+  --color-brand: var(--brand);
+  --color-map-canvas: var(--map-canvas);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html,
+  body,
+  #root {
+    @apply h-full;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased select-none;
+    font-feature-settings: 'cv11', 'ss01';
+  }
+  input,
+  textarea {
+    @apply select-text;
+  }
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-foreground/15 hover:bg-foreground/25;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* 上一轮结果保留原生横滚与键盘操作，仅隐藏该结果条的滚动条。 */
+.patrol-result-scroll {
+  scrollbar-width: none;
+}
+.patrol-result-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Leaflet：去掉默认白底和蓝色焦点框，与主题统一 */
+.leaflet-container {
+  background: var(--map-canvas);
+  font: inherit;
+  outline: none;
+}
+.leaflet-control-attribution {
+  display: none;
+}
+/* 细瓦片在粗底之上正常覆盖，不与同一份地形的底色相加。 */
+.leaflet-container .leaflet-base-image-pane img.leaflet-tile {
+  mix-blend-mode: normal;
+}
+
+/* Leaflet提示同样使用应用语义主题，避免深色地图上出现默认白色提示。 */
+.leaflet-tooltip,
+.leaflet-popup-content-wrapper {
+  @apply rounded-md border border-border bg-popover font-sans text-popover-foreground shadow-lg;
+}
+.leaflet-tooltip {
+  @apply px-2.5 py-1.5 text-xs;
+}
+.leaflet-tooltip-top::before {
+  border-top-color: var(--popover);
+}
+.leaflet-tooltip-bottom::before {
+  border-bottom-color: var(--popover);
+}
+.leaflet-tooltip-left::before {
+  border-left-color: var(--popover);
+}
+.leaflet-tooltip-right::before {
+  border-right-color: var(--popover);
+}
+.leaflet-popup-tip {
+  background: var(--popover);
+}
+.leaflet-container a.leaflet-popup-close-button {
+  color: var(--muted-foreground);
+}
+.leaflet-container a.leaflet-popup-close-button:hover {
+  color: var(--foreground);
+}
+
+/* 地图标记尺寸使用屏幕像素；只展示数据层已经过坐标门控的位置。 */
+.map-discovery {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 2px solid;
+  border-radius: 9999px;
+  background: #fed7aa;
+  color: #9a3412;
+  font-size: 11px;
+  font-weight: 700;
+  box-sizing: border-box;
+}
+.map-discovery-marker {
+  width: 32px;
+  height: 32px;
+  border-style: solid !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+.map-discovery-marker > img {
+  width: 22px !important;
+  height: 22px !important;
+  max-width: 22px !important;
+  max-height: 22px !important;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
+}
+.map-egg {
+  background: #fff8df;
+  color: #776120;
+}
+.map-suspected {
+  border-style: dashed;
+}
+.map-name-label {
+  pointer-events: none;
+}
+.map-spawn-name {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0 3px;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: #fff;
+  text-shadow:
+    0 1px 3px #000,
+    1px 0 3px #000;
+  pointer-events: none;
+}
+.map-name-selected {
+  text-decoration: underline;
+  text-decoration-color: var(--primary);
+  text-underline-offset: 2px;
+}
+.map-player {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: #f59e0b;
+  border-radius: 50%;
+  background: #f59e0b33;
+  animation: map-pulse 1.4s ease-in-out infinite;
+}
+.map-player > span {
+  display: block;
+  font-size: 20px;
+}
+@keyframes map-pulse {
+  50% {
+    box-shadow: 0 0 0 10px #f59e0b00;
+    background: #f59e0b66;
+  }
+}
+
+.map-waypoint {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--primary);
+  border-radius: 50%;
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: grab;
+}
+.map-waypoint-selected {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: 0 0 0 4px color-mix(in oklch, var(--primary), transparent 65%);
+}
+
+/* 历史记录未到达航点：醒目警示红，高对比度外圈与半透明警示底色 */
+.map-waypoint-unreached {
+  border: 2px solid var(--destructive);
+  color: var(--destructive);
+  background: color-mix(in oklch, var(--destructive) 18%, var(--card));
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--destructive) 45%, transparent);
+  font-weight: 800;
+}
+
+/* 历史记录跳过航点：警示红橙色 */
+.map-waypoint-skipped {
+  border: 2px dashed var(--destructive);
+  color: var(--destructive);
+  background: color-mix(in oklch, var(--destructive) 25%, var(--card));
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--destructive) 40%, transparent);
+}
+
+/* 历史记录中断目标航点：警示橙色并带有呼吸脉冲光环 */
+.map-waypoint-target {
+  border: 2px solid var(--warning);
+  color: var(--warning);
+  background: color-mix(in oklch, var(--warning) 20%, var(--card));
+  box-shadow: 0 0 0 4px color-mix(in oklch, var(--warning) 50%, transparent);
+  animation: map-target-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes map-target-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 3px color-mix(in oklch, var(--warning) 50%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 8px color-mix(in oklch, var(--warning) 0%, transparent);
+  }
+}
+
+/* 中性蓝只替换语义强调色，不覆盖地图的业务图层色。 */
+:root[data-palette='neutral'] {
+  --primary: oklch(0.58 0.18 255);
+  --primary-foreground: oklch(0.99 0 0);
+  --ring: oklch(0.58 0.18 255 / 0.5);
+}
+.dark[data-palette='neutral'] {
+  --primary: oklch(0.74 0.14 255);
+  --primary-foreground: oklch(0.19 0.03 255);
+  --ring: oklch(0.74 0.14 255 / 0.45);
+}
+html[data-motion='reduced'] *,
+html[data-motion='reduced'] *::before,
+html[data-motion='reduced'] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+/* 目录地点的同心符号与图例共用，不表示实测定位。颜色由地图图层提供。 */
+.map-landmark-symbol {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  box-sizing: border-box;
+  border: 2px solid var(--landmark-outline);
+  border-radius: 50%;
+  background: var(--landmark-rim);
+}
+.map-landmark-white {
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--landmark-separator);
+}
+.map-landmark-core {
+  width: 7px;
+  height: 7px;
+  box-sizing: border-box;
+  border: 1px solid var(--landmark-outline);
+  border-radius: 50%;
+  background: var(--landmark-core);
+}
+.map-landmark {
+  display: grid;
+  place-items: center;
+}
+.map-landmark:focus-visible {
+  outline: 3px solid var(--ring);
+  border-radius: 50%;
+}

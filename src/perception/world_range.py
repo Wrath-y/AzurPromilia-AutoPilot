@@ -1,0 +1,188 @@
+"""可选3D浮标距离证据；游离屏幕位置不参与世界坐标投影。"""
+from dataclasses import dataclass, field
+import math
+import re
+import threading
+import time
+
+
+_DISTANCE = re.compile(r'^([1-9]\d{0,2})\s*[mM]$')
+
+
+@dataclass(frozen=True)
+class WorldRangeReading:
+    category: str
+    icon_center: tuple[float, float]
+    text_box: tuple[float, float, float, float]
+    text: str
+    distance_m: int
+    confidence: float
+
+
+@dataclass(frozen=True)
+class WorldRangeResult:
+    frame_id: str
+    captured_at: float
+    context: tuple[str, str, str]
+    epoch: int
+    readings: tuple[WorldRangeReading, ...]
+    status: str
+    # 记录OCR/冲突过滤前的全部同类图标；旧构造缺失计数时只走方位路径。
+    icon_counts: dict[str, int] = field(default_factory=dict)
+
+
+def read_world_ranges(frame, ocr, *, max_candidates=4, budget_seconds=.4, clock=time,
+                      icon_counts=None):
+    """图标下方局部OCR；可选输出原始图标计数，保持二元返回值兼容。"""
+    from src.image.minimap_special_icon import detect_egg_world, detect_world_marker
+    started = clock.perf_counter()
+    if icon_counts is not None:
+        icon_counts.clear()
+    try:
+        if frame is None or getattr(frame, 'ndim', 0) != 3:
+            return (), 'invalid_frame'
+        height, width = frame.shape[:2]
+        scale = height / 1080.
+        icons = [('egg', tuple(hit[0])) for hit in detect_egg_world(frame, world_visible=True)]
+        icons += [('special', tuple(hit[0])) for hit in detect_world_marker(frame, world_visible=True)]
+        if icon_counts is not None:
+            icon_counts.update({kind: sum(category == kind for category, _ in icons)
+                                for kind in ('egg', 'special')})
+        # 大量近邻/冲突不挑首条当正确目标。
+        icons = [(kind, center) for kind, center in icons if all(
+            other_kind == kind or math.dist(center, other) > 32*scale
+            for other_kind, other in icons)]
+        # 总候选预算只限OCR工作，不因其他类别杂点挤掉唯一蛋；同类仍多目标保留歧义。
+        if len(icons) > max_candidates:
+            unique = [(kind, center) for kind, center in icons
+                      if sum(category == kind for category, _ in icons) == 1]
+            rest = [(kind, center) for kind, center in icons if (kind, center) not in unique]
+            icons = (unique + rest)[:max_candidates]
+            if not unique:
+                return (), 'candidate_budget'
+        candidates = []
+        for kind, center in icons:
+            if clock.perf_counter()-started > budget_seconds:
+                return (), 'processing_budget'
+            cx, cy = center
+            x, y = max(0, int(cx-42*scale)), max(0, int(cy+12*scale))
+            w, h = min(width-x, round(84*scale)), min(height-y, round(48*scale))
+            if w <= 0 or h <= 0:
+                continue
+            labels = []
+            for box in ocr(frame=frame, box=(x, y, w, h), threshold=.85, log=False):
+                text = str(getattr(box, 'name', '')).strip()
+                match = _DISTANCE.fullmatch(text)
+                confidence = float(getattr(box, 'confidence', 0.))
+                values = tuple(float(getattr(box, key, 0.)) for key in ('x','y','width','height'))
+                if (match is None or not math.isfinite(confidence) or not .85 <= confidence <= 1
+                        or not all(math.isfinite(v) for v in values)):
+                    continue
+                bx, by, bw, bh = values
+                if (not 6*scale <= bh <= 40*scale or not 0 < bw <= 100*scale
+                        or not y <= by < by+bh <= y+h or not x <= bx < bx+bw <= x+w
+                        or abs(bx+bw/2-cx) > 32*scale):
+                    continue
+                labels.append(WorldRangeReading(kind, center, values, text, int(match[1]), confidence))
+            if len(labels) == 1:
+                candidates.append(labels[0])
+        # 一个文字框不得被多个图标借用。
+        unique = tuple(row for row in candidates if sum(
+            math.dist((row.text_box[0],row.text_box[1]), (other.text_box[0],other.text_box[1])) <= 4*scale
+            for other in candidates) == 1)
+        if clock.perf_counter()-started > budget_seconds:
+            return (), 'processing_budget'
+        return unique, 'ok' if unique else 'not_found_or_ambiguous'
+    except Exception as exc:
+        return (), 'enhancement_error:' + type(exc).__name__
+
+
+def unique_range_evidence(result, *, label, frame_id, captured_at, context, same_category_count):
+    """先只采用同帧同类唯一对唯一；多浮标不猜配对，不影响无OCR方位关联。"""
+    if (result is None or result.status != 'ok' or result.frame_id != frame_id
+            or result.captured_at != captured_at or result.context != tuple(context)
+            or type(same_category_count) is not int or same_category_count != 1):
+        return None
+    counts = getattr(result, 'icon_counts', None)
+    if (not isinstance(counts, dict) or type(counts.get(label)) is not int
+            or counts[label] != 1):
+        return None
+    rows = [row for row in result.readings if row.category == label]
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    return dict(schema=1, version='same-frame-3d-upper-bound-v1', frame_id=frame_id,
+        captured_at=captured_at, context=list(context), source='same_frame_3d_range',
+        association='unique_category', category=label,
+        horizontal_upper_bound_m=float(row.distance_m+max(3.,row.distance_m*.05)),
+        proof=dict(icon_center=list(row.icon_center), text_box=list(row.text_box), text=row.text,
+                   distance_m=row.distance_m, confidence=row.confidence, distance_semantics='3d_straight_line',
+                   pairing='same_frame_single_category', tolerance='max(3m,5%)'))
+
+
+class WorldRangeProbe:
+    """一在途、无等待队列；用已有帧，只读局部OCR，不触发截图或输入。"""
+    INTERVAL = 2.
+    MAX_AGE = .75
+
+    def __init__(self, ocr, *, clock=time):
+        from src.autopilot.pipeline import LatestWorker
+        self.ocr, self.clock = ocr, clock
+        self.worker = LatestWorker('optional-world-range')
+        self.next_at = -math.inf
+        self.closed = False
+        self.stats = dict(submitted=0, skipped_busy=0, failed=0)
+        self._generation = 0
+
+    def submit(self, frame, source):
+        now = self.clock.perf_counter()
+        if self.closed or now < self.next_at:
+            return False
+        if not self.worker.idle:
+            self.stats['skipped_busy'] += 1
+            return False
+        stamp, identity = source.get('captured_at'), source.get('frame_id')
+        if (not identity or type(stamp) not in (int, float) or not math.isfinite(stamp)
+                or not 0 <= now-stamp <= self.MAX_AGE):
+            return False
+        context = tuple(str(source.get(key,'')) for key in ('run_id','route_id','map_id'))
+        epoch = source.get('icon_epoch')
+        self.next_at = now+self.INTERVAL
+        if self.worker.submit(self._run, frame, identity, stamp, context, epoch, self._generation):
+            self.stats['submitted'] += 1
+            return True
+        return False
+
+    def _run(self, frame, identity, stamp, context, epoch, generation):
+        if self.closed or generation != self._generation or self.clock.perf_counter()-stamp > self.MAX_AGE:
+            return None
+        initialize = getattr(self.ocr, 'initialize', None)
+        if callable(initialize) and not initialize():
+            return WorldRangeResult(identity, stamp, context, epoch, (), 'ocr_unavailable')
+        if self.clock.perf_counter()-stamp > self.MAX_AGE:
+            return None  # 初次模型载入不把旧帧结果伪装成新鲜证据。
+        icon_counts = {}
+        readings, status = read_world_ranges(frame, self.ocr, clock=self.clock, icon_counts=icon_counts)
+        if self.closed or generation != self._generation:
+            return None
+        return WorldRangeResult(identity, stamp, context, epoch, readings, status, icon_counts=icon_counts)
+
+    def take(self):
+        try:
+            result = self.worker.take()
+            if result is not None and not result.status.startswith('ok'):
+                self.stats['failed'] += 1
+            return result
+        except Exception:
+            self.stats['failed'] += 1
+            return None
+
+    def reset(self):
+        self._generation += 1
+        self.next_at = -math.inf
+        self.take()
+
+    def close(self, timeout=.2):
+        self.closed = True
+        self._generation += 1
+        return self.worker.stop(timeout)

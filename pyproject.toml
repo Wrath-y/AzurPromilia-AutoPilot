@@ -1,0 +1,39 @@
+[project]
+name = "azurpromilia-autopilot"
+version = "0.2.0.post75"
+description = "AzurPromilia-AutoPilot（APAP）—— 蓝色星原：旅谣自动巡航与特殊奇波发现工作台"
+requires-python = ">=3.12,<3.13"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE", "NOTICE", "LICENSE_SCOPE.md", "LICENSES/**/*"]
+dependencies = [
+    # ── 自研原生引擎（截图 / 键鼠 / 调度）──
+    "opencv-python==4.12.0.88",
+    "numpy>=2.0.0",
+    "pywin32==311",
+    "pynput",
+    "psutil",
+    "comtypes",
+    # ── OCR（大地图层级识别 / 距离标签）──
+    "onnxocr-ppocrv5==0.0.14",
+    "openvino==2026.0.0",
+    # ── 图像辅助 ──
+    "Pillow",
+    # ── 杂项 ──
+    "json5==0.15.0",
+    "fastapi==0.161.1",
+    "uvicorn==0.54.0",
+    "pywebview==6.2.1",
+    "websockets==17.3",
+    "windows-capture==2.0.1 ; sys_platform == 'win32'",
+]
+
+[tool.uv]
+package = false
+
+[dependency-groups]
+build = [
+    "pyinstaller==6.22.3",
+]
+dev = [
+    "httpx==0.28.1",
+]

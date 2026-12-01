@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "source_name": "task-mwbsns1b7nkte 拷贝.png",
+  "source_sha256": "fa2f356bd579aa5421d96003ef5d912c5cd87755b4c224907d2e40612bbc4a0d",
+  "source_alpha_preserved": true,
+  "redistribution": "not_approved",
+  "scope": "用户指定的本机品牌素材；不代表拥有著作权或已获得公开再分发许可",
+  "files": [
+    {
+      "path": "assets/brand/apap-icon.png",
+      "sha256": "2f46afb6ad436a5088e8871a2b32de7cdb0719b29f5f4294cf54b5581e86b270"
+    },
+    {
+      "path": "assets/brand/apap.ico",
+      "sha256": "0b6c57700cb641cb025d17d11087e845ca7e7790ef2798d1bbb6bd73657811b5"
+    },
+    {
+      "path": "frontend/public/apap-icon.png",
+      "sha256": "2f46afb6ad436a5088e8871a2b32de7cdb0719b29f5f4294cf54b5581e86b270"
+    },
+    {
+      "path": "frontend/public/apap.ico",
+      "sha256": "0b6c57700cb641cb025d17d11087e845ca7e7790ef2798d1bbb6bd73657811b5"
+    }
+  ]
+}

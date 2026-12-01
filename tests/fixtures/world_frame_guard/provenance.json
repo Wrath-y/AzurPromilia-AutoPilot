@@ -1,0 +1,66 @@
+{
+  "scope": "fixed HUD structure regression crops; not complete screen or OCR truth",
+  "original_bbox": [
+    1842,
+    32,
+    23,
+    31
+  ],
+  "cropped_bbox": [
+    2,
+    2,
+    23,
+    31
+  ],
+  "samples": [
+    {
+      "file": "world_bright_sky_new.png",
+      "source": "out/camera-response-20261104/response-293b615a81324ea6a6cbfa17ead6d39b/frame-005.npy",
+      "source_sha256": "cfb0d8953b5cd6be7400c180736404f9372d05bd3da69341bfa5d2690dbfb823",
+      "crop_xyxy": [
+        1840,
+        30,
+        1867,
+        65
+      ],
+      "sha256": "3ce2fce0cdce1a507e1cdb0137ed13aee673e3700f4a0162411d4aca48073e33"
+    },
+    {
+      "file": "world_bright_sky_reference.png",
+      "source": "out/camera-response-20261104/response-3ecbd528f594424d90115d1a28bc6857/frame-007.npy",
+      "source_sha256": "bee4cdc3dcb79d27b52257d491d77aefe21ce9b7bcc5ed6563fbbfc93bb93354",
+      "crop_xyxy": [
+        1840,
+        30,
+        1867,
+        65
+      ],
+      "sha256": "5f92504caa8e6ee150178e9991d926443ebd02e307461e670b6e7f25e24aba98"
+    },
+    {
+      "file": "bigmap_negative.png",
+      "source": "out/heading-evidence-20261104-62uft8yf/frames/baseline/d547_ground_origin.png",
+      "source_sha256": "d2fe83591b3a52bbc17d74a9b300336083bacfc262084a862c45d2c29a7c3e05",
+      "crop_xyxy": [
+        1840,
+        30,
+        1867,
+        65
+      ],
+      "sha256": "ec8e2949769eb5909769dad18b1b7f56d43784c8cb7a12deaa8aaa6572c4730f"
+    },
+    {
+      "file": "teleport_panel_negative.png",
+      "source": "out/heading-evidence-20261104-62uft8yf/frames/baseline/d547_teleport_selected_panel.png",
+      "source_sha256": "ffd56582530a1143a44f08084f6c6d399f65dffb5829aefdaec3f3b27c0a72bb",
+      "crop_xyxy": [
+        1840,
+        30,
+        1867,
+        65
+      ],
+      "sha256": "dd8cf8c399073ffe4cf9ee5ac077f7b8eb8842db944e346bdd356a9ac39e303d"
+    }
+  ],
+  "template_sha256": "82b1449d0d4fdcbe55a65463c6f0abada889b13779cb479c614332bb4dc91e60"
+}

@@ -1,0 +1,62 @@
+__pycache__/
+*.pyc
+.venv/
+logs/
+screenshots/
+tmp_*
+outputs/
+*.png.tmp
+
+# 用户运行数据与生成物（不入库）；随包默认航线基线除外
+checkpoints/
+configs/
+special_kibo_outputs/*
+!special_kibo_outputs/patrol_routes_baseline.json
+cache/
+
+# 浏览器验收产物
+.playwright-cli/
+output/playwright/
+
+# 目录式打包与本地工程验收产物
+out/
+
+# 独立开发副本中的本机资源与快照清单（不公开）
+private-resources/
+development-manifest.json
+DEVELOPMENT_COPY.md
+
+# 环境、凭据及本机开发文件
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+token.txt
+*.pem
+*.key
+*.pfx
+.claude/
+.zcode/
+.ruff_cache/
+temp/
+output/
+
+# 尚未取得公开分发许可的品牌与游戏图像
+assets/brand/apap-icon.png
+assets/brand/apap.ico
+frontend/public/apap-icon.png
+frontend/public/apap.ico
+# 游戏截图测试夹具仅供本机，不默认公开
+/tests/fixtures/**/*.png
+/tests/fixtures/**/*.jpg
+/tests/fixtures/**/*.jpeg
+/tests/fixtures/**/*.webp
+# 游戏画面捕获的程序识别资产（来源记录在侧包清单，not_approved）
+assets/map/arrow_sprite_bgr.png
+assets/map/arrow_sprite_alpha.png
+assets/map/bigmap_arrow_south.png
+assets/map/bigmap_arrow_south_mask.png
+assets/map/egg_icon_rgba.png
+assets/map/special_kibo_core8_source.png

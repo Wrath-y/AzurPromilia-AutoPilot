@@ -1,0 +1,248 @@
+{
+  "scope": "saved live rejection crops; no runtime data modified; no independent angle truth",
+  "samples": [
+    {
+      "file": "left60_v235_margin_250.png",
+      "sha256": "5485a2254c786972129c2bbc4d086524fced40dfcfdee46596f440721af07736",
+      "source_frame": "out\\camera-response-20261104\\response-00a4db31b303457684c9c8cde8872d12\\frame-010.npy",
+      "source_sha256": "3ef7ebaaca7fd810de9695c746d581f6e3b035c229d2e2e1c722369c121267f9",
+      "source_report_sha256": "e345f814ab6437208e105c88dc2b4134e312aeb4c68554ff318bef6a1a1b32e0",
+      "captured_at": 737022.751524,
+      "sequence": 11,
+      "crop_xyxy": [
+        112,
+        91,
+        177,
+        156
+      ],
+      "old_result": {
+        "heading": null,
+        "score": 0.8860936164855957,
+        "direction_margin": 0.0884363055229187,
+        "center": null,
+        "source": "minimap_arrow",
+        "reason": "角色高亮不足、遮挡或方向未能交叉确认",
+        "method": "highlight_unconfirmed",
+        "uncertainty_deg": 12.0,
+        "foreground_pixels": 53,
+        "diagnostics": {
+          "layers": {
+            "v220": {
+              "accepted": true,
+              "heading": 250.0,
+              "score": 0.8860936164855957,
+              "direction_margin": 0.0884363055229187,
+              "foreground_pixels": 53,
+              "center": [
+                32.0,
+                32.0
+              ],
+              "candidate_heading": 250.0,
+              "failed_gate": null,
+              "backend": "packed_binary",
+              "min_score": 0.78,
+              "min_margin": 0.025
+            },
+            "v235": {
+              "accepted": false,
+              "heading": null,
+              "score": 0.84956294298172,
+              "direction_margin": 0.019403398036956787,
+              "foreground_pixels": 48,
+              "center": [
+                32.0,
+                32.0
+              ],
+              "candidate_heading": 250.0,
+              "failed_gate": "direction_margin",
+              "backend": "packed_binary",
+              "min_score": 0.78,
+              "min_margin": 0.025
+            },
+            "full": {
+              "accepted": true,
+              "heading": 245.0,
+              "score": 0.8033303022384644,
+              "direction_margin": 0.03495281934738159,
+              "foreground_pixels": 152,
+              "center": [
+                31.0,
+                33.0
+              ],
+              "candidate_heading": 245.0,
+              "failed_gate": null,
+              "backend": "packed_binary",
+              "min_score": 0.78,
+              "min_margin": 0.025
+            }
+          },
+          "failed_gate": "highlight_unconfirmed",
+          "highlight_difference_deg": null
+        }
+      },
+      "angle_ground_truth": "unknown; prior detector candidates and visual inspection are not independent precise truth"
+    },
+    {
+      "file": "left60_v235_margin_255.png",
+      "sha256": "7205c55987edfc3653e2ccccaf9e2b12724c2fbc947a4a23e5044b3d308753b3",
+      "source_frame": "out\\camera-response-20261104\\response-283435d758844f088551e2b71cd6a7e4\\frame-000.npy",
+      "source_sha256": "564fbb1a53aed03ddd1b5f604aa87eba16bc8d88bd1da1d091aaaf6c5ff5237f",
+      "source_report_sha256": "f56875cee853c12a310ab6446d510b8257464d9b03f54bde7a200e4f2ca7c33e",
+      "captured_at": 737037.9092246,
+      "sequence": 1,
+      "crop_xyxy": [
+        112,
+        91,
+        177,
+        156
+      ],
+      "old_result": {
+        "heading": null,
+        "score": 0.8508426547050476,
+        "direction_margin": 0.046323180198669434,
+        "center": null,
+        "source": "minimap_arrow",
+        "reason": "角色高亮不足、遮挡或方向未能交叉确认",
+        "method": "highlight_unconfirmed",
+        "uncertainty_deg": 12.0,
+        "foreground_pixels": 53,
+        "diagnostics": {
+          "layers": {
+            "v220": {
+              "accepted": true,
+              "heading": 255.0,
+              "score": 0.8482846617698669,
+              "direction_margin": 0.026208877563476562,
+              "foreground_pixels": 53,
+              "center": [
+                31.5,
+                32.5
+              ],
+              "candidate_heading": 255.0,
+              "failed_gate": null,
+              "backend": "packed_binary",
+              "min_score": 0.78,
+              "min_margin": 0.025
+            },
+            "v235": {
+              "accepted": false,
+              "heading": null,
+              "score": 0.8508426547050476,
+              "direction_margin": 0.008974015712738037,
+              "foreground_pixels": 49,
+              "center": [
+                31.5,
+                32.0
+              ],
+              "candidate_heading": 250.0,
+              "failed_gate": "direction_margin",
+              "backend": "packed_binary",
+              "min_score": 0.78,
+              "min_margin": 0.025
+            },
+            "full": {
+              "accepted": true,
+              "heading": 255.0,
+              "score": 0.8330923318862915,
+              "direction_margin": 0.046323180198669434,
+              "foreground_pixels": 114,
+              "center": [
+                31.5,
+                32.5
+              ],
+              "candidate_heading": 255.0,
+              "failed_gate": null,
+              "backend": "packed_binary",
+              "min_score": 0.78,
+              "min_margin": 0.025
+            }
+          },
+          "failed_gate": "highlight_unconfirmed",
+          "highlight_difference_deg": null
+        }
+      },
+      "angle_ground_truth": "unknown; prior detector candidates and visual inspection are not independent precise truth"
+    },
+    {
+      "file": "right30_v235_margin_145.png",
+      "sha256": "85a0dcc5b403275fd465c57b452c285f17a97b11e4d3a0b14889289f117fff9d",
+      "source_frame": "out\\camera-response-20261104\\response-05716f133e90488a9628ce7a1e2b47ee\\frame-005.npy",
+      "source_sha256": "baa2345750846a9d31af292ffd8514a432bdf1634351dbdfc5fddd4c866dd61a",
+      "source_report_sha256": "b1a20e89c3d7bee47db661ce1f28df20b0dfa20830d1b9d6565c55d00f133147",
+      "captured_at": 735910.9726084,
+      "sequence": 6,
+      "crop_xyxy": [
+        112,
+        91,
+        177,
+        156
+      ],
+      "old_result": {
+        "heading": null,
+        "score": 0.8820213079452515,
+        "direction_margin": 0.05844271183013916,
+        "center": null,
+        "source": "minimap_arrow",
+        "reason": "角色高亮不足、遮挡或方向未能交叉确认",
+        "method": "highlight_unconfirmed",
+        "uncertainty_deg": 12.0,
+        "foreground_pixels": 58,
+        "diagnostics": {
+          "layers": {
+            "v220": {
+              "accepted": true,
+              "heading": 150.0,
+              "score": 0.8820213079452515,
+              "direction_margin": 0.03304636478424072,
+              "foreground_pixels": 58,
+              "center": [
+                31.5,
+                31.0
+              ],
+              "candidate_heading": 150.0,
+              "failed_gate": null,
+              "backend": "packed_binary",
+              "min_score": 0.78,
+              "min_margin": 0.025
+            },
+            "v235": {
+              "accepted": false,
+              "heading": null,
+              "score": 0.8692789077758789,
+              "direction_margin": 0.015111267566680908,
+              "foreground_pixels": 52,
+              "center": [
+                31.5,
+                30.5
+              ],
+              "candidate_heading": 145.0,
+              "failed_gate": "direction_margin",
+              "backend": "packed_binary",
+              "min_score": 0.78,
+              "min_margin": 0.025
+            },
+            "full": {
+              "accepted": true,
+              "heading": 145.0,
+              "score": 0.8245644569396973,
+              "direction_margin": 0.05844271183013916,
+              "foreground_pixels": 197,
+              "center": [
+                31.5,
+                31.0
+              ],
+              "candidate_heading": 145.0,
+              "failed_gate": null,
+              "backend": "packed_binary",
+              "min_score": 0.78,
+              "min_margin": 0.025
+            }
+          },
+          "failed_gate": "highlight_unconfirmed",
+          "highlight_difference_deg": null
+        }
+      },
+      "angle_ground_truth": "unknown; prior detector candidates and visual inspection are not independent precise truth"
+    }
+  ]
+}

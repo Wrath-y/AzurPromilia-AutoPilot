@@ -1,0 +1,42 @@
+{
+  "teleport_button": {
+    "zh_CN": {"pattern": "^\\s*传\\s*送\\s*$"},
+    "zh_TW": {"pattern": "^\\s*傳\\s*送\\s*$"},
+    "en_US": {"pattern": "(?i)^\\s*tele\\s*port\\s*$"},
+    "ja_JP": {"pattern": "^\\s*転\\s*送\\s*$"},
+    "ko_KR": {"pattern": "^\\s*순간\\s*이동\\s*$"},
+    "es_ES": {"pattern": "(?i)^\\s*tele\\s*transportar\\s*$"}
+  },
+  "custom_marker_panel": {
+    "zh_CN": {"pattern": "自定义标记|添加标记|删除标记|标记名称"},
+    "zh_TW": {"pattern": "自訂標記|新增標記|刪除標記|標記名稱"},
+    "en_US": {"pattern": "(?i)custom marker|add marker|delete marker|marker name"},
+    "ja_JP": {"pattern": "カスタムマーカー|マーカー追加|マーカー削除"},
+    "ko_KR": {"pattern": "사용자 지정 마커|마커 추가|마커 삭제"},
+    "es_ES": {"pattern": "(?i)marcador personalizado|añadir marcador|eliminar marcador"}
+  },
+  "felis_city_option": {
+    "zh_CN": {"pattern": "弗利斯城|星脉节点|弗利斯"},
+    "zh_TW": {"pattern": "弗利斯城|星脈節點|弗利斯"},
+    "en_US": {"pattern": "(?i)felis|star-vein|star vein"},
+    "ja_JP": {"pattern": "フェリス|星脈"},
+    "ko_KR": {"pattern": "펠리스|성맥"},
+    "es_ES": {"pattern": "(?i)felis|nodo"}
+  },
+  "adventure_map_title": {
+    "zh_CN": {"pattern": "冒险地图"},
+    "zh_TW": {"pattern": "冒險地圖"},
+    "en_US": {"pattern": "(?i)adventure map"},
+    "ja_JP": {"pattern": "冒険マップ"},
+    "ko_KR": {"pattern": "모험 지도"},
+    "es_ES": {"pattern": "(?i)mapa de aventura"}
+  },
+  "world_map_title": {
+    "zh_CN": {"pattern": "世界地图"},
+    "zh_TW": {"pattern": "世界地圖"},
+    "en_US": {"pattern": "(?i)world map"},
+    "ja_JP": {"pattern": "ワールドマップ"},
+    "ko_KR": {"pattern": "월드 맵|세계 지도"},
+    "es_ES": {"pattern": "(?i)mapa mundial"}
+  }
+}

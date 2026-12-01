@@ -1,0 +1,7 @@
+# 文件身份由工程清单固定；Git 不自动改写文本或许可原文字节。
+* -text
+LICENSE -text -whitespace
+LICENSES/** -text -whitespace
+*.png binary
+*.ico binary
+*.webp binary

@@ -1,0 +1,21 @@
+# APAP 当前桌面端运行依赖（与 pyproject.toml 一致）
+# 纯自研原生自动化引擎
+opencv-python==4.12.0.88
+numpy>=2.0.0
+pywin32==311
+pynput
+psutil
+comtypes
+windows-capture==2.0.1; sys_platform == "win32"
+# OCR
+onnxocr-ppocrv5==0.0.14
+openvino==2026.0.0
+# 图像辅助
+Pillow
+# WebView2 桌面工作台与本机服务
+fastapi==0.161.1
+uvicorn==0.54.0
+pywebview==6.2.1
+websockets==17.3
+# 杂项
+json5==0.15.0

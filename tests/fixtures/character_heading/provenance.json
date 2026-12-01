@@ -1,0 +1,34 @@
+[
+  {
+    "name": "201_yellow_130",
+    "source_image_sha256": "0938ffdb93c2ec40ba74fc0de4ad96a8ef5f6547ea7e0a265157911d07fe24f2",
+    "source_crop_xyxy": [
+      112,
+      91,
+      177,
+      156
+    ],
+    "expected_visual_heading": 130.0,
+    "tolerance_deg": 15.0,
+    "label_basis": "保存帧的人工箭头尖端/有标签前景对照；不作为镜头角或独立定位真值"
+  },
+  {
+    "name": "201_yellow_removed",
+    "negative": true,
+    "source": "201_yellow_130",
+    "transformation": "只在测试副本中移除圆心箭头，保留黄底与邻近地标；不改变用户原帧"
+  },
+  {
+    "name": "207_green_110",
+    "source_image_sha256": "68cb0800a78c4475f9ce838b1cbf1fc4e9f0905308fab2b157aa50856232cb63",
+    "source_crop_xyxy": [
+      112,
+      91,
+      177,
+      156
+    ],
+    "expected_visual_heading": 110.0,
+    "tolerance_deg": 15.0,
+    "label_basis": "保存帧的人工箭头尖端/有标签前景对照；不作为镜头角或独立定位真值"
+  }
+]

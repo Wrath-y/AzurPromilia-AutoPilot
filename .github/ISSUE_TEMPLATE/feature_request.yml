@@ -1,0 +1,21 @@
+name: 改进建议
+description: 描述使用问题与希望改善的体验
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 当前遇到什么问题
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 希望怎样改进
+      description: 说明目标、预期收益及可接受限制，不必指定技术
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 现有替代方法或其他补充
