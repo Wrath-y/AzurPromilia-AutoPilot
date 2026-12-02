@@ -395,7 +395,18 @@ class Brain:
 
     def _pursuit(self, st, i, speed):
         a, b = self.leg(i)
-        return pursuit_course(self.g, st.position, a, b, speed)
+        wp = self.route[i] if i < len(self.route) else None
+        nxt = self.route[i + 1].xy if (i + 1 < len(self.route)) else None
+        allow_blend = bool(
+            wp is not None and nxt is not None
+            and not wp.final and not wp.must_reach and not wp.has_action
+            and not self._stationary_action(wp)
+        )
+        precision_mode = bool(wp is not None and wp.radius <= 6.0 * self.g.units)
+        return pursuit_course(
+            self.g, st.position, a, b, speed,
+            next_point=nxt, allow_polyline_blend=allow_blend, precision_mode=precision_mode,
+        )
 
     def _steer(self, t, st, cmd, dt, *, reset):
         import os

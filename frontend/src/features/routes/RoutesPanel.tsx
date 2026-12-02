@@ -216,10 +216,38 @@ export function RoutesPanel() {
     finally { draft.setSaving(false) }
   }
   const uploadToRouteHub = async () => {
-    const ok = await exportFile()
-    if (!ok) return
+    if (busy || !draft.commitNumeric()) return
+    const current = useRouteDraft.getState().route
+    if (!current) return
+    draft.setSaving(true)
+    setMessageTone('info')
+    setMessage('正在校验线路并跳转线路库…')
+    let checkedRoute: Route | null = null
+    let doc: RouteDocument | null = null
+    try {
+      const version = routeDocumentVersion(current)
+      const checked = await importer.mutateAsync({ schema_version: version, map_id: mid, route: current })
+      if (!sameRecordedVertical(current.recorded_vertical, checked.route.recorded_vertical)) {
+        throw new Error('后端未确认升降编辑，暂不能上传。')
+      }
+      checkedRoute = checked.route
+      doc = { schema_version: version, map_id: mid, route: checked.route }
+    } catch (error) {
+      setMessageTone('error')
+      setMessage(`准备上传失败：${error instanceof Error ? error.message : '未知错误'}`)
+      draft.setSaving(false)
+      return
+    }
+    // 必须先解除 saving 锁，否则 setPage 会被 saving 守卫拦截
+    draft.setSaving(false)
     setMoreOpen(false)
-    useUi.getState().setRouteHubIntent('upload')
+    useUi.getState().setRouteHubIntent({
+      action: 'upload',
+      mapId: mid,
+      route: checkedRoute,
+      document: doc,
+      filename: `patrol-route-${current.id}.json`,
+    })
     await useUi.getState().setPage('routehub')
   }
   const remove = async () => {
@@ -264,10 +292,10 @@ export function RoutesPanel() {
             onClick={() => void uploadToRouteHub()}
           >
             <CloudUpload className="size-3.5" />
-            导出并上传到线路库
+            上传到线路库
           </Button>
           <p className="px-2 text-[11px] leading-snug text-muted-foreground">
-            先自动导出当前线路 JSON，随后跳转线路库打开上传弹窗。
+            免导出文件，直接将当前线路带入线路库发布。
           </p>
 
           <div className="border-t pt-2">

@@ -394,6 +394,7 @@ class SpecialKiboScanTask(BaseGameTask):
             "画调试框": True,
             "失败截图调试": True,
             "诊断模式": False,
+            "超级诊断模式": False,
             "_配准置信度阈值": 0.5,
             "_配准重试时限(秒)": 10.0,
             "_图标聚类距离(米)": 30,
@@ -468,6 +469,7 @@ class SpecialKiboScanTask(BaseGameTask):
             "输出标注图": "扫描完成后在全景地图底图上生成带有标记点的高清全景概览图。",
             "失败截图调试": '巡航失败时保存最近截图和失败原因，仅保存在本机。',
             "诊断模式": '开启后保存巡航过程调试图（起飞/升降/重锚/小地图ROI/候选快照），默认关闭以节省磁盘空间。',
+            "超级诊断模式": '开启后通过WGC在TP结束、起飞前后、航点到达、边飞边调起止、原地升降起止及异常瞬间留存关键帧截图，用于Z轴校准与箭头CNN采样。',
             "_配准置信度阈值": '历史兼容参数，当前巡航不使用。',
             "_配准重试时限(秒)": '历史兼容参数，当前巡航不使用。',
             "_图标聚类距离(米)": "连续检测到多个图标时，判断属于同一个目标的距离合并阈值（米）。",
@@ -2722,7 +2724,24 @@ class SpecialKiboScanTask(BaseGameTask):
         return measurement, uncertainty
 
     def _diagnostic_images_enabled(self) -> bool:
-        return bool(self.config.get("诊断模式", False))
+        return bool(self.config.get("诊断模式", False) or self.config.get("超级诊断模式", False))
+
+    def _super_diagnostic_enabled(self) -> bool:
+        return bool(self.config.get("超级诊断模式", False))
+
+    def _super_diag_capture(self, tag: str, **kwargs):
+        """超级诊断模式开启时，在当前 run 目录下的 super_diag/ 留存桌面合成截图（含坐标浮窗）。"""
+        if not self._super_diagnostic_enabled():
+            return None
+        out = getattr(self, "_first_out", None)
+        if out is None:
+            return None
+        rec = getattr(self, "_super_diag_recorder", None)
+        if rec is None or getattr(rec, "root", None) != Path(out) / "super_diag":
+            from src.autopilot.super_diag import SuperDiagRecorder
+            rec = SuperDiagRecorder(out)
+            self._super_diag_recorder = rec
+        return rec.capture(tag, task=self, **kwargs)
 
     def _cleanup_old_patrol_debug_files(self, current_out: Path, *, max_age_days: int = 14, max_runs: int = 30):
         """自动滚动清理旧巡航记录中的过程调试图（超过 max_age_days 天或 max_runs 趟），保留统计报告和发现证据图。"""
@@ -2895,6 +2914,7 @@ class SpecialKiboScanTask(BaseGameTask):
         try:
             before_airborne = self._patrol_flight_state("before_takeoff")
             attempt.update(before_airborne=before_airborne, input_skipped=before_airborne)
+            self._super_diag_capture("takeoff_start", cursor=0, extra={"before_airborne": before_airborne, "ascent": float(ascent or 0.0)})
             if not before_airborne:
                 stage = 'takeoff_input'
                 accepted = self._flight.takeoff(screen_guard=self._patrol_world_guard)
@@ -2918,6 +2938,7 @@ class SpecialKiboScanTask(BaseGameTask):
             stage = 'after_takeoff'
             after_airborne = self._patrol_flight_state("after_takeoff")
             attempt['after_airborne'] = after_airborne
+            self._super_diag_capture("takeoff_done", cursor=0, extra={"after_airborne": after_airborne, "ascent": float(ascent or 0.0)})
             if not after_airborne:
                 raise NavigationError("起飞/爬升后未检测到飞行标识；不开始巡航")
         except Exception as exc:
@@ -7152,6 +7173,13 @@ class SpecialKiboScanTask(BaseGameTask):
                     self._patrol_timeline_tp = False
                 last_fix = (origin, error)
                 self._patrol_last_fix = last_fix
+                self._super_diag_capture(
+                    "tp_done",
+                    cursor=0,
+                    pos=origin.position.as_tuple() if hasattr(origin, "position") else None,
+                    heading=getattr(self, "_patrol_arrival_heading", None),
+                    extra={"tp_name": teleport.get("name", ""), "source": getattr(origin, "source", None)},
+                )
                 if launch is not None:
                     self.validate_patrol_recovery(launch.candidate)
                     self._patrol_check_retry_input()

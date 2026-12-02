@@ -1,4 +1,4 @@
-import type { AppearanceSettings, MapPointDetails, UiPreferences } from '@/lib/types'
+import type { AppearanceSettings, MapPointDetails, Route, RouteDocument, UiPreferences } from '@/lib/types'
 import { isTaskActive } from '@/lib/patrol-state'
 import { useEngine } from './engine'
 import {
@@ -22,6 +22,14 @@ export const MAP_PAGES: Page[] = ['patrol', 'discoveries', 'gathering', 'routes'
 
 export type Theme = AppearanceSettings['theme']
 
+export type RouteHubIntent = {
+  action: 'upload'
+  mapId: string
+  route: Route
+  document: RouteDocument
+  filename: string
+} | null
+
 interface UiState {
   page: Page
   routeMode: 'edit' | 'record'
@@ -30,8 +38,8 @@ interface UiState {
   mapTouched: boolean
   recordingGuide: boolean
   setRecordingGuide: (open: boolean) => void
-  routeHubIntent: 'upload' | null
-  setRouteHubIntent: (intent: 'upload' | null) => void
+  routeHubIntent: RouteHubIntent
+  setRouteHubIntent: (intent: RouteHubIntent) => void
   persistentCoordinates: boolean
   persistentScan: boolean
   lastRoutes: UiPreferences['last_routes']

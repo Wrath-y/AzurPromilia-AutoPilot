@@ -1,4 +1,12 @@
-"""3D 融合地形高度实时闭环：维护绝对高度 Z 估计、航点净空修偏、巡航前瞻防撞爬升与落地重置。"""
+"""3D 融合地形高度实时闭环：维护绝对高度 Z 估计、航点净空修偏、巡航前瞻防撞爬升与落地重置。
+
+2026-12-02 真机 380 帧 Unity 世界枢轴 (x, y, z) 实测标定参数：
+- 原地起飞: ΔY = +4.03 m
+- 原地上升: ΔY = +8.74 * t - 3.00 m  (稳态 8.74 m/s, 死区 0.34 s)
+- 原地下降: ΔY = -8.72 * t + 3.18 m  (稳态 8.72 m/s, 死区 0.36 s)
+- 边飞边升: ΔY = +6.21 * t - 1.72 m  (稳态 6.21 m/s, 死区 0.28 s)
+- 边飞边降: ΔY = -6.06 * t + 1.15 m  (稳态 6.06 m/s, 死区 0.19 s)
+"""
 from __future__ import annotations
 
 import math
@@ -7,14 +15,85 @@ from pathlib import Path
 from src.map.elevation import load_elevation_field, sample_elevation
 from .geometry import unit
 
-CLIMB_MPS = 200.0 / 26.0          # 7.6923 m/s（原地垂直升降）
-SMOOTH_RATIO = 0.71               # 边飞边升降三维合速度归一化系数
-SMOOTH_CLIMB_MPS = CLIMB_MPS * SMOOTH_RATIO  # 5.4615 m/s
+# 2026-12-02 实测标定垂速与起停惯性死区
+STOP_ASCEND_MPS = 8.74
+STOP_ASCEND_DEADBAND_S = 0.34
+STOP_DESCEND_MPS = 8.72
+STOP_DESCEND_DEADBAND_S = 0.36
+SMOOTH_ASCEND_MPS = 6.21
+SMOOTH_ASCEND_DEADBAND_S = 0.28
+SMOOTH_DESCEND_MPS = 6.06
+SMOOTH_DESCEND_DEADBAND_S = 0.19
+
+# 兼容旧引用常量
+CLIMB_MPS = 0.5 * (STOP_ASCEND_MPS + STOP_DESCEND_MPS)
+SMOOTH_RATIO = 0.5 * (SMOOTH_ASCEND_MPS / STOP_ASCEND_MPS + SMOOTH_DESCEND_MPS / STOP_DESCEND_MPS)
+SMOOTH_CLIMB_MPS = 0.5 * (SMOOTH_ASCEND_MPS + SMOOTH_DESCEND_MPS)
+
 WP_TARGET_AGL = 35.0              # 航点目标离地高度（m）
 MID_MIN_AGL = 15.0                # 航段中段最低净空（m）
 CRUISE_GUARD_MIN_AGL = 12.0       # 巡航前瞻触发自动补爬升的净空阈值（m）
 CRUISE_GUARD_RECOVER_AGL = 20.0   # 触发自动补爬升后的目标净空（m）
-TAKEOFF_BASE_AGL = 4.0            # 起飞/落地重新起飞的初始离地基准（m）
+TAKEOFF_BASE_AGL = 4.03           # 起飞/落地重新起飞的实测离地基准（m）
+
+
+def _vertical_params(sign: float, mode: str) -> tuple[float, float]:
+    """返回 (稳态垂速 m/s, 起停死区秒数)。"""
+    is_smooth = (mode == 'smooth')
+    if sign >= 0:
+        return (SMOOTH_ASCEND_MPS, SMOOTH_ASCEND_DEADBAND_S) if is_smooth else (STOP_ASCEND_MPS, STOP_ASCEND_DEADBAND_S)
+    return (SMOOTH_DESCEND_MPS, SMOOTH_DESCEND_DEADBAND_S) if is_smooth else (STOP_DESCEND_MPS, STOP_DESCEND_DEADBAND_S)
+
+
+def vertical_delta_m(signed_seconds: float, mode: str = 'stop') -> float:
+    """给定带符号按键时长（正=升，负=降）计算实际高度变化（米，含起停死区）。"""
+    if not math.isfinite(signed_seconds) or abs(signed_seconds) <= 1e-4:
+        return 0.0
+    sign = 1.0 if signed_seconds > 0 else -1.0
+    rate, dead = _vertical_params(sign, mode)
+    eff = max(0.0, abs(signed_seconds) - dead)
+    return sign * eff * rate
+
+
+def vertical_seconds_for_delta(delta_m: float, mode: str = 'stop') -> float:
+    """给定目标高度变化（米，正=升，负=降）反算所需按键时长（秒，含起停死区）。"""
+    if not math.isfinite(delta_m) or abs(delta_m) < 0.5:
+        return 0.0
+    sign = 1.0 if delta_m > 0 else -1.0
+    rate, dead = _vertical_params(sign, mode)
+    return sign * (abs(delta_m) / rate + dead)
+
+
+def smooth_remaining_to_stop_seconds(remaining_smooth_s: float, direction: str = 'ascend') -> float:
+    """将剩余边飞边调时长按实测物理模型折算为等效原地补按时长（秒）。"""
+    if not math.isfinite(remaining_smooth_s) or remaining_smooth_s <= 0.05:
+        return 0.0
+    sign = 1.0 if direction == 'ascend' else -1.0
+    rate_sm, _ = _vertical_params(sign, 'smooth')
+    rate_st, dead_st = _vertical_params(sign, 'stop')
+    # 边飞边调已处于稳态，剩余高度按稳态垂速算；原地补按需重新起步，补足原地起停死区
+    rem_m = remaining_smooth_s * rate_sm
+    return max(0.0, rem_m / rate_st + dead_st)
+
+
+def effective_waypoint_altitude_seconds(entry: dict) -> float:
+    """统一读取航点的升降秒数（兼容旧 altitude_seconds 与新版 actions 动作流）。"""
+    if not isinstance(entry, dict):
+        return 0.0
+    acts = entry.get('actions') or []
+    if acts:
+        total = 0.0
+        for act in acts:
+            if not isinstance(act, dict):
+                continue
+            kind = act.get('kind')
+            if kind == 'ascend':
+                total += float(act.get('seconds') or 0.0)
+            elif kind == 'descend':
+                total -= float(act.get('seconds') or 0.0)
+        if abs(total) > 1e-4:
+            return total
+    return float(entry.get('altitude_seconds') or 0.0)
 
 
 class TerrainAltitudeLoop:
@@ -80,7 +159,7 @@ class TerrainAltitudeLoop:
             self.reset_at_ground(xy, reason='lazy_init')
         if self.est_z is None:
             return
-        self.est_z = self._clamp_z(self.est_z + signed_held_seconds * CLIMB_MPS, xy)
+        self.est_z = self._clamp_z(self.est_z + vertical_delta_m(signed_held_seconds, 'stop'), xy)
 
     def on_smooth_vertical(self, signed_held_seconds: float, xy: tuple[float, float] | None = None):
         if not self.enabled or not math.isfinite(signed_held_seconds):
@@ -89,7 +168,7 @@ class TerrainAltitudeLoop:
             self.reset_at_ground(xy, reason='lazy_init')
         if self.est_z is None:
             return
-        self.est_z = self._clamp_z(self.est_z + signed_held_seconds * SMOOTH_CLIMB_MPS, xy)
+        self.est_z = self._clamp_z(self.est_z + vertical_delta_m(signed_held_seconds, 'smooth'), xy)
 
     def leg_max_ground(self, a_xy: tuple[float, float], b_xy: tuple[float, float]) -> float | None:
         if not self.enabled:
@@ -130,12 +209,12 @@ class TerrainAltitudeLoop:
                 self._record(dict(event='trim_skip', cursor=index, planned=round(planned_seconds, 2),
                                   est_z=round(self.est_z, 1), target_z=round(target_z, 1)))
             return 0.0
-        rate = SMOOTH_CLIMB_MPS if mode == 'smooth' else CLIMB_MPS
         cap = 14.0 if mode == 'smooth' else 15.0
-        ideal = max(-cap, min(cap, needed_dz / rate))
+        ideal = max(-cap, min(cap, vertical_seconds_for_delta(needed_dz, mode)))
         # 单次修偏限幅 ±5s（除非需要额外抬升保证航段最低净空），避免单帧位置抖动导致过调
         delta = ideal - planned_seconds
-        if abs(delta) > 5.0 and not (ideal > planned_seconds and (self.est_z + planned_seconds * rate) < (leg_g or nxt_g) + MID_MIN_AGL):
+        projected_z = self.est_z + vertical_delta_m(planned_seconds, mode)
+        if abs(delta) > 5.0 and not (ideal > planned_seconds and projected_z < (leg_g or nxt_g) + MID_MIN_AGL):
             trimmed = planned_seconds + math.copysign(5.0, delta)
         else:
             trimmed = ideal
@@ -175,7 +254,7 @@ class TerrainAltitudeLoop:
         if self.est_z >= self.ceiling_z - 2.0:
             return None
         boost_m = min(self.ceiling_z - self.est_z, CRUISE_GUARD_RECOVER_AGL - clearance)
-        boost_s = round(max(0.8, min(4.0, boost_m / SMOOTH_CLIMB_MPS)), 1)
+        boost_s = round(max(0.8, min(4.0, vertical_seconds_for_delta(boost_m, 'smooth'))), 1)
         self._boost_cooldown_until = now + boost_s + 3.0
         self.boosts += 1
         self._record(dict(event='cruise_boost', x=round(xy[0], 1), y=round(xy[1], 1),

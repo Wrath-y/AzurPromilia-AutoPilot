@@ -20,7 +20,12 @@ class GuidanceConfig:
     units: float = 3.2768
     lookahead_k: float = 1.15        # 秒：缩短前视距离，提升连续小弯贴线精度
     lookahead_min_m: float = 6.0
+    ground_lookahead_min_m: float = 2.0  # 地面徒步/采集精密模式下限（米）
     lookahead_max_m: float = 18.0
+    stanley_gain: float = 0.85       # Stanley 横向误差纠偏增益（兼顾地面/坐骑贴线不画龙）
+    stanley_softening_mps: float = 1.5
+    stanley_max_deg: float = 18.0
+    polyline_smooth_turn_deg: float = 55.0
     latency_s: float = 0.45          # 观测 → 镜头 → 角色开始转（含跟随滞后）的总延迟
     plan_rate_cap: float = 120.0     # 规划弧线时角速度的上限（°/s，偏保守）
     plan_rate_floor: float = 25.0
@@ -50,35 +55,96 @@ def cross_track(p, a, b) -> float:
     return math.dist(p, q)
 
 
-def lookahead(cfg: GuidanceConfig, speed: float) -> float:
-    m = cfg.lookahead_k * speed / cfg.units
+def lookahead(cfg: GuidanceConfig, speed: float, *, precision_mode: bool = False) -> float:
+    """速度自适应前瞻距离：地面慢走自动收窄至 ~2m，骑坐骑 ~3.5-8m，高速飞行 ~6-18m。"""
+    speed_mps = max(0.0, speed / max(cfg.units, 1e-6))
+    if precision_mode or speed_mps < 5.5:
+        floor_m = cfg.ground_lookahead_min_m
+        k = 0.72 if precision_mode else 0.90
+        m = k * speed_mps
+        return cfg.units * max(floor_m, min(cfg.lookahead_max_m, m))
+    m = cfg.lookahead_k * speed_mps
     return cfg.units * max(cfg.lookahead_min_m, min(cfg.lookahead_max_m, m))
 
 
-def pursuit_course(cfg: GuidanceConfig, p, a, b, speed: float) -> float:
-    """航段 ab 上的纯追踪航向：横向偏离（左右）增大时动态缩短前视，加快回线但不追回前后已飞过点。"""
+def _circle_segment_forward(p, a, b, radius: float, t_min: float):
+    """求以 p 为圆心、radius 为半径的圆与线段 ab 在 t∈[t_min, 1] 上的最远交点。"""
+    ax, ay = a
+    bx, by = b
+    dx, dy = bx - ax, by - ay
+    seg2 = dx * dx + dy * dy
+    if seg2 < 1e-9:
+        return None
+    fx, fy = ax - p[0], ay - p[1]
+    b_coef = 2.0 * (fx * dx + fy * dy)
+    c_coef = fx * fx + fy * fy - radius * radius
+    disc = b_coef * b_coef - 4.0 * seg2 * c_coef
+    if disc < 0.0:
+        return None
+    root = math.sqrt(disc)
+    best_t = None
+    for cand in ((-b_coef + root) / (2.0 * seg2), (-b_coef - root) / (2.0 * seg2)):
+        if t_min <= cand <= 1.0:
+            if best_t is None or cand > best_t:
+                best_t = cand
+    if best_t is None:
+        return None
+    return (ax + best_t * dx, ay + best_t * dy)
+
+
+def pursuit_course(cfg: GuidanceConfig, p, a, b, speed: float, *,
+                   next_point=None, allow_polyline_blend: bool = False,
+                   precision_mode: bool = False) -> float:
+    """Pure Pursuit（圆弧交点前瞻）+ Stanley 横向误差纠偏混合制导，兼顾地面采集/坐骑/高速飞行。"""
     t, q, length = project(p, a, b)
     if length < 1e-9:
         return bearing(b[0] - p[0], b[1] - p[1]) if math.dist(p, b) > 1e-6 else 0.0
     ux, uy = (b[0] - a[0]) / length, (b[1] - a[1]) / length
     remaining = (1.0 - t) * length
-    L = lookahead(cfg, speed)
-    xte_m = math.dist(p, q) / max(cfg.units, 1e-6)
+    L = lookahead(cfg, speed, precision_mode=precision_mode)
+    xte_u = math.dist(p, q)
+    xte_m = xte_u / max(cfg.units, 1e-6)
+    min_floor = (cfg.ground_lookahead_min_m if (precision_mode or speed / max(cfg.units, 1e-6) < 5.5)
+                 else 5.5) * cfg.units
     if xte_m > 12.0:
-        # 大偏离（如黄岛起飞/自恢复后偏出长直线）：按约 35°~40° 平滑斜切回航线，既不直角硬切也不无视原航线
+        # 大偏离：按约 35°~40° 平滑斜切回航线
         L = max(10.0 * cfg.units, min(36.0 * cfg.units, 1.35 * xte_m * cfg.units))
     elif xte_m > 2.5:
-        # 中小偏离（2.5~12m）：逐步收缩前视距离（最低保底 5.5m），迅速贴回中线
         shrink = max(0.55, 1.0 - 0.035 * (xte_m - 2.5))
-        L = max(5.5 * cfg.units, L * shrink)
-    if remaining <= L:
-        target = b
-    else:
-        target = (q[0] + ux * L, q[1] + uy * L)
+        L = max(min_floor, L * shrink)
+
+    # 1. Pure Pursuit 几何圆交点：优先在当前段找圆交点，平缓弯道临近终点时平滑衔接下一段
+    target = None
+    if allow_polyline_blend and next_point is not None and remaining < L:
+        nx, ny = next_point
+        nlen = math.hypot(nx - b[0], ny - b[1])
+        if nlen > 1e-6:
+            turn = abs(angle_diff(bearing(nx - b[0], ny - b[1]), bearing(ux, uy)))
+            if turn <= cfg.polyline_smooth_turn_deg:
+                target = _circle_segment_forward(p, b, next_point, L, 0.0)
+    if target is None:
+        if remaining <= L:
+            target = b
+        else:
+            target = _circle_segment_forward(p, a, b, L, t) or (q[0] + ux * L, q[1] + uy * L)
+
     dx, dy = target[0] - p[0], target[1] - p[1]
-    if math.hypot(dx, dy) < 2.0 * cfg.units:
-        return bearing(ux, uy)
-    return bearing(dx, dy)
+    if math.hypot(dx, dy) < (0.8 if precision_mode else 2.0) * cfg.units:
+        base_course = bearing(ux, uy)
+    else:
+        base_course = bearing(dx, dy)
+
+    # 2. Stanley 横向误差纠偏（中小偏离时压低稳态误差，让地面/坐骑紧贴中线不画龙）
+    if cfg.stanley_gain > 0.0 and 0.25 < xte_m <= 10.0 and remaining > 1.5 * cfg.units:
+        # 叉积符号：>0 表示 p 在 ab 左侧，需向右（减小世界角）微调；<0 表示在右侧，需向左（增大世界角）微调
+        signed_cross = ux * (p[1] - a[1]) - uy * (p[0] - a[0])
+        signed_xte_m = math.copysign(xte_m, signed_cross)
+        speed_mps = max(0.0, speed / max(cfg.units, 1e-6))
+        delta_deg = -math.degrees(math.atan2(cfg.stanley_gain * signed_xte_m, speed_mps + cfg.stanley_softening_mps))
+        # 只取与基础前瞻角不冲突的微调量，封顶 ±stanley_max_deg
+        delta_deg = max(-cfg.stanley_max_deg, min(cfg.stanley_max_deg, delta_deg * 0.35))
+        return (base_course + delta_deg) % 360.0
+    return base_course
 
 
 @dataclass(frozen=True)

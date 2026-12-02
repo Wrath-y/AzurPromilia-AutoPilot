@@ -220,6 +220,31 @@ class ArrowReader:
                 return replace(outline, source="robust_center_outline", sigma_deg=max(7.0, outline.sigma_deg))
         import os
         if self.cnn_enabled and os.environ.get("SKIBO_HEADING_CNN", "1") != "0":
+            # 优先使用 v76 纯 NumPy 箭头朝向回归 CNN（零 OpenVINO/ONNX 依赖，全地形+真机联合训练）
+            if not hasattr(self, "_tiny_arrow_cnn"):
+                self._tiny_arrow_cnn = False
+                model_p = Path(__file__).resolve().parents[2] / "models" / "arrow_cnn.npz"
+                if model_p.is_file():
+                    try:
+                        from src.perception.arrow_cnn import TinyArrowRegressor
+                        self._tiny_arrow_cnn = TinyArrowRegressor.load(model_p)
+                    except Exception:
+                        self._tiny_arrow_cnn = False
+            if self._tiny_arrow_cnn:
+                try:
+                    p32 = cv2.resize(roi.image, (32, 32), interpolation=cv2.INTER_AREA)
+                    rgb = cv2.cvtColor(p32, cv2.COLOR_BGR2RGB).astype(np.float32) * (1.0 / 255.0)
+                    ang, conf = self._tiny_arrow_cnn.predict_patch(np.transpose(rgb, (2, 0, 1)))
+                    if conf >= 0.70 and math.isfinite(ang):
+                        return ArrowReading(
+                            float(ang), score=float(conf), margin=float(conf),
+                            area=0.0, area_ratio=1.0, centroid=(16.5, 16.0),
+                            raw_heading=float(ang), scale=REFERENCE_SCALES[0],
+                            sigma_deg=max(4.0, (1.0 - float(conf)) * 20.0),
+                            source="tiny_arrow_cnn_v76",
+                        )
+                except Exception:
+                    pass
             if self._cnn_reader is None:
                 try:
                     from .heading_cnn import HeadingCNNReader

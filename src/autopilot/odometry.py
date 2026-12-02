@@ -128,15 +128,42 @@ class MinimapOdometry:
         roi = crop_minimap(frame, HALF)
         if roi is None:
             return None
-        gray = cv2.cvtColor(roi.image, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        bgr = roi.image
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
         # 带通：去掉亮度/光照的低频，保留地形纹理
         gray = cv2.GaussianBlur(gray, (0, 0), 0.8) - cv2.GaussianBlur(gray, (0, 0), 6.0)
         gray = gray[:FFT_SIDE, :FFT_SIDE]
+        # 软抑制高亮白字与高饱和 UI 图标（奇波标/任务标/传送点），避免在频谱里产生伪峰
+        eff_window = self._window
+        if bgr.ndim == 3 and bgr.shape[2] >= 3:
+            sub_bgr = bgr[:FFT_SIDE, :FFT_SIDE, :3]
+            hsv = cv2.cvtColor(sub_bgr, cv2.COLOR_BGR2HSV)
+            bright = cv2.inRange(sub_bgr, (215, 215, 215), (255, 255, 255))
+            vivid = cv2.inRange(hsv, (0, 170, 150), (180, 255, 255))
+            ui = cv2.bitwise_or(bright, vivid)
+            if int(np.count_nonzero(ui)) > 0:
+                kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+                ui = cv2.dilate(ui, kernel)
+                keep_ratio = 1.0 - float(np.count_nonzero(ui & (self._texture_mask.astype(np.uint8) * 255))) / max(1, int(np.count_nonzero(self._texture_mask)))
+                if keep_ratio >= 0.45:
+                    soft = 1.0 - cv2.GaussianBlur((ui > 0).astype(np.float32), (5, 5), 1.0)
+                    eff_window = self._window * soft
         terrain = gray[self._texture_mask]
         # 有效环带通能量与覆盖率；不能由相关峰高反推水域/真实纹理质量。
         rms = float(np.sqrt(np.mean(terrain ** 2)))
         fraction = float(np.mean(np.abs(terrain) >= 2.0))
-        return np.fft.rfft2(gray * self._window), rms, fraction
+        return np.fft.rfft2(gray * eff_window), rms, fraction
+
+    def _adaptive_target_age(self, predicted_velocity) -> float:
+        """按当前速度自适应选择关键帧间隔：慢速徒步拉长提信噪比，高速飞行缩短保重叠率。"""
+        if predicted_velocity is None:
+            return self.target_age
+        speed_px = math.hypot(*predicted_velocity) * self.px_per_unit
+        if not math.isfinite(speed_px) or speed_px <= 1e-3:
+            return min(self.key_age[1], max(self.target_age, 0.85))
+        # 目标帧间位移 ~14px：地面慢走(4px/s)->~0.95s，骑坐骑(15px/s)->~0.75s，高速飞行(45px/s)->~0.31s
+        ideal = 14.0 / speed_px
+        return float(max(self.key_age[0], min(self.key_age[1], ideal)))
 
     def update(self, frame, captured_at: float, *, predicted_velocity=None,
                moving_expected: bool = False, predicted_sigma: float | None = None) -> OdometryReading | None:
@@ -156,10 +183,11 @@ class MinimapOdometry:
         self._frame_id += 1
         key = None
         if t - self._last_output_at >= self.min_interval:
+            desired_age = self._adaptive_target_age(predicted_velocity)
             best = math.inf
             for previous in self._history:
                 age = t - previous['t']
-                score = abs(age - self.target_age)
+                score = abs(age - desired_age)
                 if self.key_age[0] <= age <= self.key_age[1] and score < best:
                     best, key = score, previous
         self._history.append(dict(t=t, spec=spec, rms=rms, fraction=fraction, id=self._frame_id, uses=0))

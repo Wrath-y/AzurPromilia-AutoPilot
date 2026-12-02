@@ -159,6 +159,111 @@ class SiftCorridorLocalizer:
         self._mask = ring_mask(side, (QUERY_HALF + 0.5, float(QUERY_HALF)), QUERY_R_IN, QUERY_R_OUT)
         self._ring_pixels = int(np.count_nonzero(self._mask))
         self._gray_corridor = cv2.cvtColor(self.corridor.image, cv2.COLOR_BGR2GRAY)
+        self._phase_win = self._build_phase_window(side, (QUERY_HALF + 0.5, float(QUERY_HALF)))
+        self.subpixel_phase_refine: bool = True
+
+    @staticmethod
+    def _build_phase_window(side: int, center: tuple[float, float]) -> np.ndarray:
+        ys, xs = np.mgrid[:side, :side].astype(np.float32)
+        d = np.hypot(xs - center[0], ys - center[1])
+        taper = 6.0
+        rise = np.clip((d - 32.0) / taper, 0.0, 1.0)
+        fall = np.clip((QUERY_R_OUT - d) / taper, 0.0, 1.0)
+        w = (0.5 - 0.5 * np.cos(np.pi * rise)) * (0.5 - 0.5 * np.cos(np.pi * fall))
+        return w.astype(np.float32)
+
+    @staticmethod
+    def _hud_icon_suppression_mask(bgr: np.ndarray, base_mask: np.ndarray) -> np.ndarray:
+        """剔除小地图内高亮白字/高饱和任务标/奇波标等动态 UI 叠层，避免干扰地形匹配。"""
+        if bgr.ndim != 3 or bgr.shape[2] < 3:
+            return base_mask
+        hsv = cv2.cvtColor(bgr[:, :, :3], cv2.COLOR_BGR2HSV)
+        # 高亮近白图标/文字 或 高饱和鲜艳图标（红/黄/青/蓝）
+        bright = cv2.inRange(bgr[:, :, :3], (212, 212, 212), (255, 255, 255))
+        vivid = cv2.inRange(hsv, (0, 165, 145), (180, 255, 255))
+        ui = cv2.bitwise_or(bright, vivid)
+        if int(np.count_nonzero(ui)) == 0:
+            return base_mask
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        ui = cv2.dilate(ui, kernel)
+        cleaned = cv2.bitwise_and(base_mask, cv2.bitwise_not(ui))
+        # 保底：至少保留原有效环 45% 像素，防止极端高饱和场景把地形也扣空
+        if int(np.count_nonzero(cleaned)) < int(0.45 * np.count_nonzero(base_mask)):
+            return base_mask
+        return cleaned
+
+    @staticmethod
+    def _dog_bandpass(gray: np.ndarray) -> np.ndarray:
+        g = gray.astype(np.float32, copy=False)
+        return (cv2.GaussianBlur(g, (0, 0), 0.8) - cv2.GaussianBlur(g, (0, 0), 4.5)).astype(np.float32)
+
+    def _dog_corridor_map(self) -> np.ndarray:
+        cached = getattr(self, "_dog_corridor", None)
+        if cached is None:
+            cached = self._dog_bandpass(self._gray_corridor)
+            self._dog_corridor = cached
+        return cached
+
+    def _refine_subpixel_phase(self, roi, roi_gray: np.ndarray, u_est: float, v_est: float) -> tuple[float, float, bool]:
+        """在 SIFT 粗定位结果附近做 ±3.5px 频域相位相关亚像素精配（<1ms，将抖动压到 ~0.2px）。"""
+        if not self.subpixel_phase_refine:
+            return u_est, v_est, False
+        h_q, w_q = roi_gray.shape[:2]
+        if h_q != self._phase_win.shape[0] or w_q != self._phase_win.shape[1]:
+            return u_est, v_est, False
+        cu, cv_y = roi.center
+        iu, iv = int(round(u_est)), int(round(v_est))
+        x0 = iu - int(round(cu))
+        y0 = iv - int(round(cv_y))
+        ch, cw = self._gray_corridor.shape[:2]
+        if x0 < 0 or y0 < 0 or x0 + w_q > cw or y0 + h_q > ch:
+            return u_est, v_est, False
+        try:
+            ref_dog = self._dog_corridor_map()[y0:y0 + h_q, x0:x0 + w_q]
+            qry_dog = self._dog_bandpass(roi_gray)
+            clean_mask = self._hud_icon_suppression_mask(roi.image, self._mask)
+            soft_clean = cv2.GaussianBlur((clean_mask > 0).astype(np.float32), (5, 5), 1.0)
+            w = self._phase_win * soft_clean
+            if float(w.sum()) < 400.0:
+                return u_est, v_est, False
+            f_ref = np.fft.rfft2(ref_dog * w)
+            f_qry = np.fft.rfft2(qry_dog * w)
+            cross = np.conj(f_ref) * f_qry
+            cross /= np.abs(cross) + 1e-6
+            surf = np.fft.fftshift(np.fft.irfft2(cross, s=(h_q, w_q)))
+            cy, cx = h_q // 2, w_q // 2
+            r_lim = 4
+            sub = surf[cy - r_lim:cy + r_lim + 1, cx - r_lim:cx + r_lim + 1]
+            idx = int(np.argmax(sub))
+            dy_i, dx_i = divmod(idx, sub.shape[1])
+            ky, kx = cy - r_lim + dy_i, cx - r_lim + dx_i
+            peak = float(surf[ky, kx])
+            if not math.isfinite(peak) or peak < 0.08:
+                return u_est, v_est, False
+            side = np.ones_like(surf, dtype=bool)
+            side[max(0, ky - 4):ky + 5, max(0, kx - 4):kx + 5] = False
+            lobe = surf[side]
+            psr = (peak - float(lobe.mean())) / (float(lobe.std()) + 1e-9)
+            if psr < 6.5:
+                return u_est, v_est, False
+            # 抛物线亚像素插值
+            def _sub(a, b, c):
+                den = a - 2.0 * b + c
+                return 0.0 if abs(den) < 1e-12 else max(-0.5, min(0.5, 0.5 * (a - c) / den))
+            fx = _sub(float(surf[ky, kx - 1]), peak, float(surf[ky, kx + 1])) if 0 < kx < w_q - 1 else 0.0
+            fy = _sub(float(surf[ky - 1, kx]), peak, float(surf[ky + 1, kx])) if 0 < ky < h_q - 1 else 0.0
+            shift_x = (kx - cx) + fx
+            shift_y = (ky - cy) + fy
+            # 偏移过大说明非局部微调，放弃精配以防拉偏
+            if math.hypot(shift_x, shift_y) > 3.5:
+                return u_est, v_est, False
+            u_ref = float(x0) + float(cu) - shift_x
+            v_ref = float(y0) + float(cv_y) - shift_y
+            if math.hypot(u_ref - u_est, v_ref - v_est) > 3.5:
+                return u_est, v_est, False
+            return u_ref, v_ref, True
+        except Exception:
+            return u_est, v_est, False
 
     # ── 关键点索引 ──
 
@@ -531,7 +636,15 @@ class SiftCorridorLocalizer:
             return Fix(None, math.inf, captured_at, keypoints=len(kq), reason="outside_corridor",
                        elapsed=time.perf_counter() - started)
         pairs = self._matcher.knnMatch(dq.astype(np.float32), desc, k=2)
-        good = [m[0] for m in pairs if len(m) == 2 and m[0].distance < self.ratio * m[1].distance]
+        raw_good = [m[0] for m in pairs if len(m) == 2 and m[0].distance < self.ratio * m[1].distance]
+        # 去重：同一参考点或同一查询像素(<=2px)的多方向 SIFT 描述子只计 1 票，防单个亮标刷票
+        good, seen_q, seen_t = [], [], set()
+        for m in sorted(raw_good, key=lambda item: item.distance):
+            pt = kq[m.queryIdx].pt
+            if m.trainIdx not in seen_t and not any((pt[0] - ox) ** 2 + (pt[1] - oy) ** 2 <= 4.0 for ox, oy in seen_q):
+                good.append(m)
+                seen_q.append(pt)
+                seen_t.add(m.trainIdx)
         if len(good) < self.min_inliers:
             fb = self._local_patch_fallback(roi, roi_gray, query_mask, captured_at, started, prior, search_radius)
             if fb is not None:
@@ -547,7 +660,7 @@ class SiftCorridorLocalizer:
         if prior is not None and search_radius is not None:
             pu, pv = self.corridor.to_pixel(*prior)
             near = np.hypot(votes[:, 0] - pu, votes[:, 1] - pv) <= float(search_radius) * scale + CLUSTER_PX
-            votes = votes[near]
+            q, votes = q[near], votes[near]
             if len(votes) < self.min_inliers:
                 fb = self._local_patch_fallback(roi, roi_gray, query_mask, captured_at, started, prior, search_radius)
                 if fb is not None:
@@ -567,19 +680,34 @@ class SiftCorridorLocalizer:
             dr = np.hypot(rest[:, None, 0] - rest[None, :, 0], rest[:, None, 1] - rest[None, :, 1])
             second = int((dr <= CLUSTER_PX).sum(axis=1).max())
         spread = float(np.sqrt(np.mean(np.sum((votes[inl_mask] - center) ** 2, axis=1)))) if inliers else math.inf
-        world = self.corridor.to_world(float(center[0]), float(center[1]))
-        sigma_px = 1.5 + 2.0 * spread / math.sqrt(max(inliers, 1)) + 6.0 / max(inliers, 1)
         reason = ""
         if inliers < self.min_inliers:
             reason = "few_inliers"
         elif inliers < 2 * second + 2:
             reason = "ambiguous"
+        elif inliers < 10:
+            # 少量内点时检查空间分布：防止全部挤在单角亮标/岩石上产生杠杆误锁
+            sup = q[inl_mask]
+            quads = {(float(px) >= cu, float(py) >= cv) for px, py in sup}
+            span = max(float(sup[:, 0].max() - sup[:, 0].min()), float(sup[:, 1].max() - sup[:, 1].min()))
+            if len(quads) < 2 and span < 18.0:
+                reason = "degenerate_support"
+        u_final, v_final = float(center[0]), float(center[1])
+        sigma_px = 1.5 + 2.0 * spread / math.sqrt(max(inliers, 1)) + 6.0 / max(inliers, 1)
+        backend_name = self.backend
+        if not reason and (spread >= 0.45 or inliers < 12):
+            u_ref, v_ref, refined = self._refine_subpixel_phase(roi, roi_gray, u_final, v_final)
+            if refined:
+                u_final, v_final = u_ref, v_ref
+                sigma_px = max(0.6, sigma_px * 0.55)
+                backend_name = "sift_phase_subpx"
+        world = self.corridor.to_world(u_final, v_final)
         if reason:
             fb = self._local_patch_fallback(roi, roi_gray, query_mask, captured_at, started, prior, search_radius)
             if fb is not None:
                 return fb
         return Fix(world, sigma_px / scale, captured_at, inliers=inliers, second=second, matches=len(good),
-                   keypoints=len(kq), accepted=not reason, backend=self.backend, reason=reason,
+                   keypoints=len(kq), accepted=not reason, backend=backend_name, reason=reason,
                    elapsed=time.perf_counter() - started)
 
     @staticmethod
@@ -596,8 +724,38 @@ class SiftCorridorLocalizer:
             self._grad_corridor = cached
         return cached
 
+    @staticmethod
+    def _verify_quadrant_agreement(ref_dog: np.ndarray, qry_dog: np.ndarray, mask: np.ndarray,
+                                   cu: float, cv_y: float) -> bool:
+        """校验环形 4 个象限在落点处的独立相关性，阻断开阔草地/水面重复纹理误锁。"""
+        h, w = mask.shape[:2]
+        yy, xx = np.mgrid[:h, :w]
+        valid_quads = 0
+        passed_quads = 0
+        for qx in (False, True):
+            for qy in (False, True):
+                qmask = (mask > 0) & ((xx >= cu) if qx else (xx < cu)) & ((yy >= cv_y) if qy else (yy < cv_y))
+                cnt = int(np.count_nonzero(qmask))
+                if cnt < 80:
+                    continue
+                r_vals = ref_dog[qmask]
+                q_vals = qry_dog[qmask]
+                r_c = r_vals - float(r_vals.mean())
+                q_c = q_vals - float(q_vals.mean())
+                r_n = float(np.linalg.norm(r_c))
+                q_n = float(np.linalg.norm(q_c))
+                if r_n < 1e-3 or q_n < 1e-3:
+                    continue
+                valid_quads += 1
+                corr = float(np.dot(r_c, q_c) / (r_n * q_n))
+                if corr >= 0.22:
+                    passed_quads += 1
+        if valid_quads < 2:
+            return False
+        return passed_quads >= (3 if valid_quads >= 4 else valid_quads)
+
     def _local_patch_fallback(self, roi, roi_gray, query_mask, captured_at, started, prior, search_radius):
-        """SIFT 低纹理回退（独立开关控制）：严格掩膜挖空中心箭头+视野扇形 + 0.5x 金字塔粗配→原图精配。"""
+        """SIFT 低纹理回退：自动 UI 图标抑制 + DoG 带通/梯度双通道金字塔 + 象限一致性护栏。"""
         import time
         if not (self.dense_fallback_enabled or os.environ.get("SKIBO_DENSE_FALLBACK") == "1"):
             return None
@@ -610,10 +768,11 @@ class SiftCorridorLocalizer:
                 return None
             h_q, w_q = roi_gray.shape[:2]
             cu, cv_y = roi.center
-            # 严格掩膜：在原查询环基础上额外挖空 r<=34px（覆盖中心箭头 + 整个半透明视野扇形）
+            # 严格掩膜：在原查询环基础上额外挖空 r<=34px（覆盖中心箭头 + 视野扇形），并自动剔除亮白/高饱和 UI 标
             yy, xx = np.mgrid[:h_q, :w_q]
             outer_only = ((xx - cu) ** 2 + (yy - cv_y) ** 2) >= (34.0 * 34.0)
             strict_mask = np.where(outer_only, query_mask, 0).astype(np.uint8)
+            strict_mask = self._hud_icon_suppression_mask(roi.image, strict_mask)
             if int(np.count_nonzero(strict_mask)) < 400:
                 return None
             pad = 24
@@ -628,39 +787,39 @@ class SiftCorridorLocalizer:
             x1c, y1c = min(cw, x1), min(ch, y1)
             if x1c - x0c < w_q + 4 or y1c - y0c < h_q + 4:
                 return None
-            search_gray = self._gray_corridor[y0c:y1c, x0c:x1c].astype(np.float32)
+            search_dog = self._dog_corridor_map()[y0c:y1c, x0c:x1c]
             search_grad = self._grad_corridor_map()[y0c:y1c, x0c:x1c]
-            tmpl_gray = roi_gray.astype(np.float32)
+            tmpl_dog = self._dog_bandpass(roi_gray)
             tmpl_grad = self._scharr_mag(roi_gray)
 
-            # 阶段 1：0.5x 降采样粗配（过滤草地/粒子高频噪点）
+            # 阶段 1：0.5x 降采样粗配（DoG 带通抗昼夜亮度漂移 + Scharr 梯度抗雾效）
             ds_w, ds_h = max(16, w_q // 2), max(16, h_q // 2)
-            ss_w, ss_h = max(ds_w + 2, search_gray.shape[1] // 2), max(ds_h + 2, search_gray.shape[0] // 2)
-            c_s_gray = cv2.resize(search_gray, (ss_w, ss_h), interpolation=cv2.INTER_AREA)
+            ss_w, ss_h = max(ds_w + 2, search_dog.shape[1] // 2), max(ds_h + 2, search_dog.shape[0] // 2)
+            c_s_dog = cv2.resize(search_dog, (ss_w, ss_h), interpolation=cv2.INTER_AREA)
             c_s_grad = cv2.resize(search_grad, (ss_w, ss_h), interpolation=cv2.INTER_AREA)
-            c_t_gray = cv2.resize(tmpl_gray, (ds_w, ds_h), interpolation=cv2.INTER_AREA)
+            c_t_dog = cv2.resize(tmpl_dog, (ds_w, ds_h), interpolation=cv2.INTER_AREA)
             c_t_grad = cv2.resize(tmpl_grad, (ds_w, ds_h), interpolation=cv2.INTER_AREA)
             c_mask = (cv2.resize(strict_mask, (ds_w, ds_h), interpolation=cv2.INTER_NEAREST) > 127).astype(np.uint8) * 255
+            c_rd = cv2.matchTemplate(c_s_dog, c_t_dog, cv2.TM_CCOEFF_NORMED, mask=c_mask)
             c_rg = cv2.matchTemplate(c_s_grad, c_t_grad, cv2.TM_CCOEFF_NORMED, mask=c_mask)
-            c_ri = cv2.matchTemplate(c_s_gray, c_t_gray, cv2.TM_CCOEFF_NORMED, mask=c_mask)
-            c_map = 0.65 * np.nan_to_num(c_rg, nan=-1.0, posinf=-1.0, neginf=-1.0) + \
-                    0.35 * np.nan_to_num(c_ri, nan=-1.0, posinf=-1.0, neginf=-1.0)
+            c_map = 0.55 * np.nan_to_num(c_rd, nan=-1.0, posinf=-1.0, neginf=-1.0) + \
+                    0.45 * np.nan_to_num(c_rg, nan=-1.0, posinf=-1.0, neginf=-1.0)
             _, c_val, _, c_loc = cv2.minMaxLoc(c_map)
-            if not math.isfinite(float(c_val)) or float(c_val) < 0.35:
+            if not math.isfinite(float(c_val)) or float(c_val) < 0.34:
                 return None
 
             # 阶段 2：原分辨率围绕粗配峰 ±5px 精配
             est_x, est_y = int(c_loc[0]) * 2, int(c_loc[1]) * 2
             fx0 = max(0, est_x - 5)
             fy0 = max(0, est_y - 5)
-            fx1 = min(search_gray.shape[1], est_x + w_q + 6)
-            fy1 = min(search_gray.shape[0], est_y + h_q + 6)
+            fx1 = min(search_dog.shape[1], est_x + w_q + 6)
+            fy1 = min(search_dog.shape[0], est_y + h_q + 6)
             if fx1 - fx0 < w_q + 2 or fy1 - fy0 < h_q + 2:
                 return None
+            res_dog = cv2.matchTemplate(search_dog[fy0:fy1, fx0:fx1], tmpl_dog, cv2.TM_CCOEFF_NORMED, mask=strict_mask)
             res_grad = cv2.matchTemplate(search_grad[fy0:fy1, fx0:fx1], tmpl_grad, cv2.TM_CCOEFF_NORMED, mask=strict_mask)
-            res_gray = cv2.matchTemplate(search_gray[fy0:fy1, fx0:fx1], tmpl_gray, cv2.TM_CCOEFF_NORMED, mask=strict_mask)
-            score_map = 0.65 * np.nan_to_num(res_grad, nan=-1.0, posinf=-1.0, neginf=-1.0) + \
-                        0.35 * np.nan_to_num(res_gray, nan=-1.0, posinf=-1.0, neginf=-1.0)
+            score_map = 0.55 * np.nan_to_num(res_dog, nan=-1.0, posinf=-1.0, neginf=-1.0) + \
+                        0.45 * np.nan_to_num(res_grad, nan=-1.0, posinf=-1.0, neginf=-1.0)
             _, best_val, _, best_loc = cv2.minMaxLoc(score_map)
             best_val = float(best_val)
             if not math.isfinite(best_val) or best_val < 0.34:
@@ -673,8 +832,15 @@ class SiftCorridorLocalizer:
             c_sup[max(0, cy_c - 3):min(ch_c, cy_c + 4), max(0, cx_c - 3):min(cw_c, cx_c + 4)] = -1.0
             _, second_val, _, _ = cv2.minMaxLoc(c_sup)
             second_val = float(second_val) if math.isfinite(second_val) else 0.0
-            if float(c_val) - second_val < 0.05:
+            if float(c_val) - second_val < 0.06:
                 return None
+
+            # 阶段 3：4 象限独立一致性校验，杜绝重复纹理或单角误匹配
+            matched_ref_dog = search_dog[fy0 + by:fy0 + by + h_q, fx0 + bx:fx0 + bx + w_q]
+            if matched_ref_dog.shape == tmpl_dog.shape:
+                if not self._verify_quadrant_agreement(matched_ref_dog, tmpl_dog, strict_mask, cu, cv_y):
+                    return None
+
             sh, sw = score_map.shape[:2]
             dx_sub = dy_sub = 0.0
             if 1 <= bx < sw - 1:
@@ -690,12 +856,12 @@ class SiftCorridorLocalizer:
             u = float(x0c + fx0 + bx + dx_sub + cu)
             v = float(y0c + fy0 + by + dy_sub + cv_y)
             world = self.corridor.to_world(u, v)
-            sigma_px = max(2.8, 7.5 - 8.0 * best_val)
+            sigma_px = max(2.2, 6.8 - 7.5 * best_val)
             return Fix(world, sigma_px / scale, captured_at,
                        inliers=max(6, int(round(best_val * 20))),
                        second=max(0, int(round(max(0.0, second_val) * 20))),
                        matches=1, keypoints=0, accepted=True,
-                       backend="dense_ncc_pyramid", reason="patch_fallback",
+                       backend="dense_dog_pyramid", reason="patch_fallback",
                        elapsed=time.perf_counter() - started)
         except Exception:
             return None

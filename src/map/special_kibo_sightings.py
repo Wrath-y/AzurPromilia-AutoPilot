@@ -161,6 +161,40 @@ def _projection_fields(projection, icon, *, scale_assumption, pose_verified):
     }
 
 
+def _fuse_interior_samples(samples):
+    """多帧 45m 内可信观测逆方差加权 Huber 融合，压低单帧定位与图标量化抖动。"""
+    if not samples:
+        return None
+    if len(samples) == 1:
+        s = samples[0]
+        return list(s["position"]), float(s["uncertainty_units"])
+    xs = sorted(s["position"][0] for s in samples)
+    ys = sorted(s["position"][1] for s in samples)
+    mx, my = xs[len(xs) // 2], ys[len(ys) // 2]
+    # 剔除偏离中位数过远的异常单帧（以不确定度 3 倍或最小 32 世界单位为门限）
+    kept = []
+    for s in samples:
+        u = max(1.0, float(s["uncertainty_units"]))
+        d = math.hypot(s["position"][0] - mx, s["position"][1] - my)
+        if d <= max(32.0, 3.0 * u):
+            kept.append(s)
+    if not kept:
+        kept = [min(samples, key=lambda s: float(s["uncertainty_units"]))]
+    w_sum = 0.0
+    fx = fy = 0.0
+    for s in kept:
+        u = max(1.0, float(s["uncertainty_units"]))
+        w = 1.0 / (u * u)
+        w_sum += w
+        fx += w * s["position"][0]
+        fy += w * s["position"][1]
+    fused_pos = [round(fx / w_sum, 2), round(fy / w_sum, 2)]
+    # 保守融合误差：随有效独立帧数按 1/sqrt(n_eff) 收缩，设合理下限防过度自信
+    min_u = min(float(s["uncertainty_units"]) for s in kept)
+    fused_u = max(min_u * 0.55, 1.0 / math.sqrt(w_sum))
+    return fused_pos, round(fused_u, 2)
+
+
 def _update_evidence(record, projection, fields, now, *, anchor_position=None):
     # 图标、位姿、几何与采集时间必须来自同一次同来源观测，不拼接两个来源。
     if now >= record.get("last_seen", -math.inf):
@@ -173,18 +207,32 @@ def _update_evidence(record, projection, fields, now, *, anchor_position=None):
         record["edge_observations"] = record.get("edge_observations", 0) + 1
     record.setdefault("coordinate_anchor", None)
     old_anchor = _trusted_anchor(record)
-    if (projection.coordinate_eligible and (old_anchor is None or
-            projection.uncertainty_units < old_anchor["uncertainty_units"])):
-        # Deep copies are essential: top-level icon/pose/scale belong to the
-        # latest frame, not necessarily to the frame that supplied this anchor.
-        anchor = deepcopy(fields)
-        target_pos = list(anchor_position) if anchor_position is not None else projection.position
-        anchor.update(timestamp=now, position=target_pos,
-            uncertainty_units=projection.uncertainty_units,
-            creature_confirmed=False, source="minimap")
-        record["coordinate_anchor"] = anchor
-        # Backward-compatible name, but ONLY new trusted anchors populate it.
-        record["best_interior_estimate"] = deepcopy(anchor)
+    if projection.coordinate_eligible:
+        target_pos = list(anchor_position) if anchor_position is not None else list(projection.position)
+        samples = record.setdefault("interior_samples", [])
+        samples.append({
+            "t": now,
+            "position": target_pos,
+            "uncertainty_units": float(projection.uncertainty_units),
+        })
+        if len(samples) > 12:
+            samples[:] = samples[-12:]
+        fused_pos, fused_u = _fuse_interior_samples(samples)
+        if old_anchor is None or projection.uncertainty_units < old_anchor["uncertainty_units"]:
+            # Deep copies are essential: top-level icon/pose/scale belong to the
+            # latest frame, not necessarily to the frame that supplied this anchor.
+            anchor = deepcopy(fields)
+            anchor.update(timestamp=now, position=fused_pos,
+                uncertainty_units=fused_u, fused_samples=len(samples),
+                creature_confirmed=False, source="minimap")
+            record["coordinate_anchor"] = anchor
+            record["best_interior_estimate"] = deepcopy(anchor)
+        elif old_anchor is not None and len(samples) >= 2:
+            # 保留最佳捕获元数据，仅用多帧融合平滑更新坐标与不确定度
+            old_anchor["position"] = fused_pos
+            old_anchor["uncertainty_units"] = fused_u
+            old_anchor["fused_samples"] = len(samples)
+            record["best_interior_estimate"] = deepcopy(old_anchor)
 
 
 def _minimap_evidence(center, pixel_offset, *, width, height, radius_m, units,

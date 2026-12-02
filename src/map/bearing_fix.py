@@ -122,36 +122,98 @@ def _line_sigma(along, pose):
     return np.sqrt((np.maximum(along, 1.) * math.radians(BEARING_SIGMA_DEG)) ** 2 + pose ** 2)
 
 
-def triangulate(lines):
-    """加权最小二乘交会（只用方位）。返回 dict：status / position_m / uncertainty_m / chi2。"""
-    if len(lines) < 2:
-        return {"status": "single_bearing"}
-    spread = _spread(lines)
-    if spread < MIN_SPREAD_DEG:
-        return {"status": "insufficient_spread", "spread_deg": round(spread, 1)}
+def _solve_irls(lines):
+    """Huber-IRLS 求解单组方位线（若含可信图内距离则联合融合径向约束）。"""
     direction, normal, origin, pose = _geometry(lines)
-    along = np.full(len(lines), 60.)
-    for _ in range(3):  # 误差随距离变大：用上一轮的距离重算权重
-        w = 1. / _line_sigma(along, pose) ** 2
-        a = np.einsum("i,ij,ik->jk", w, normal, normal)
-        rhs = np.einsum("i,ij,i->j", w, normal, np.einsum("ij,ij->i", normal, origin))
+    ranges = np.array([line["range_m"] if line.get("range_m") is not None else np.nan for line in lines], float)
+    has_range = np.isfinite(ranges)
+    along = np.where(has_range, np.nan_to_num(ranges, nan=60.0), 60.0)
+    huber_k = 2.0
+    huber_w = np.ones(len(lines), float)
+    point = None
+    for it in range(5):
+        sigma_perp = _line_sigma(along, pose)
+        w_perp = huber_w / (sigma_perp ** 2)
+        a = np.einsum("i,ij,ik->jk", w_perp, normal, normal)
+        rhs = np.einsum("i,ij,i->j", w_perp, normal, np.einsum("ij,ij->i", normal, origin))
+        if has_range.any():
+            r_vals = np.nan_to_num(ranges, nan=0.0)
+            sigma_r2 = pose ** 2 + (0.12 * np.maximum(r_vals, 5.0)) ** 2
+            w_rad = np.where(has_range, huber_w / sigma_r2, 0.0)
+            a = a + np.einsum("i,ij,ik->jk", w_rad, direction, direction)
+            rhs = rhs + np.einsum(
+                "i,ij,i->j", w_rad, direction, np.einsum("ij,ij->i", direction, origin) + r_vals
+            )
         if np.linalg.cond(a) > 1e6:
-            return {"status": "insufficient_spread", "spread_deg": round(spread, 1)}
+            return None
         point = np.linalg.solve(a, rhs)
         along = np.einsum("ij,ij->i", point - origin, direction)
+        if it < 4:
+            res_perp = np.abs(np.einsum("ij,ij->i", point - origin, normal))
+            norm_res = res_perp / np.maximum(sigma_perp, 1e-6)
+            huber_w = np.where(norm_res <= huber_k, 1.0, huber_k / np.maximum(norm_res, 1e-6))
+
     residual = np.einsum("ij,ij->i", point - origin, normal)
-    w = 1. / _line_sigma(along, pose) ** 2
-    chi2 = float((w * residual ** 2).sum())
-    covariance = np.linalg.inv(np.einsum("i,ij,ik->jk", w, normal, normal))
+    sigma_perp = _line_sigma(along, pose)
+    w_perp = 1.0 / (sigma_perp ** 2)
+    chi2_lines = w_perp * (residual ** 2)
+    a_cov = np.einsum("i,ij,ik->jk", w_perp, normal, normal)
+    if has_range.any():
+        r_vals = np.nan_to_num(ranges, nan=0.0)
+        sigma_r2 = pose ** 2 + (0.12 * np.maximum(r_vals, 5.0)) ** 2
+        w_rad = np.where(has_range, 1.0 / sigma_r2, 0.0)
+        chi2_lines = chi2_lines + w_rad * ((along - r_vals) ** 2)
+        a_cov = a_cov + np.einsum("i,ij,ik->jk", w_rad, direction, direction)
+    chi2 = float(chi2_lines.sum())
+    covariance = np.linalg.inv(a_cov)
     uncertainty = float(2. * math.sqrt(max(np.linalg.eigvalsh(covariance).max(), 0.)))
+    return point, along, chi2, chi2_lines, uncertainty
+
+
+def triangulate(lines):
+    """Huber-IRLS 鲁棒交会（联合方位线 + 可信图内距离 + 自动剔除离群坏射线）。"""
+    if len(lines) < 2:
+        return {"status": "single_bearing"}
+    has_any_range = any(line.get("range_m") is not None for line in lines)
+    spread = _spread(lines)
+    if spread < MIN_SPREAD_DEG and not has_any_range:
+        return {"status": "insufficient_spread", "spread_deg": round(spread, 1)}
+
+    active = list(lines)
+    dropped = 0
+    solved = _solve_irls(active)
+    if solved is None:
+        return {"status": "insufficient_spread", "spread_deg": round(spread, 1)}
+
+    # 自动剔除最多 2 条严重离群射线（单帧位姿抖动或图标跳变），避免一粒老鼠屎毁掉整组交会
+    while len(active) >= 4 and dropped < 2:
+        point, along, chi2, chi2_lines, uncertainty = solved
+        gate = LINE_CHI2_CAP + 3. * (len(active) - 2)
+        worst_idx = int(np.argmax(chi2_lines))
+        if chi2 <= gate and float(chi2_lines[worst_idx]) <= 9.0:
+            break
+        cand = active[:worst_idx] + active[worst_idx + 1:]
+        cand_has_range = any(line.get("range_m") is not None for line in cand)
+        if _spread(cand) < MIN_SPREAD_DEG and not cand_has_range:
+            break
+        cand_solved = _solve_irls(cand)
+        if cand_solved is None:
+            break
+        active = cand
+        solved = cand_solved
+        dropped += 1
+
+    point, along, chi2, _, uncertainty = solved
+    eff_spread = _spread(active)
     result = {"position_m": [round(float(point[0]), 2), round(float(point[1]), 2)],
               "uncertainty_m": round(uncertainty, 1), "chi2": round(chi2, 2),
-              "spread_deg": round(spread, 1)}
+              "spread_deg": round(eff_spread, 1), "inlier_lines": len(active),
+              "dropped_outliers": dropped}
     if (along <= 0).any():
         status = "behind_observer"
     elif (along > MAX_RANGE_M).any():
         status = "beyond_display_range"
-    elif chi2 > LINE_CHI2_CAP + 3. * (len(lines) - 2):
+    elif chi2 > LINE_CHI2_CAP + 3. * (len(active) - 2):
         status = "inconsistent_bearings"
     elif uncertainty > FIX_MAX_UNCERTAINTY_M:
         status = "insufficient_geometry"

@@ -30,7 +30,11 @@ class _SmoothAltitudeDegraded(Exception):
     """平滑升降触发保护后已原地补完高度，本 tick 优雅退回悬停对准。"""
 
 from .geometry import MINIMAP_CENTER_RATIO, REF_HEIGHT, angle_diff, bearing
-from .terrain_altitude import TerrainAltitudeLoop
+from .terrain_altitude import (
+    TerrainAltitudeLoop,
+    effective_waypoint_altitude_seconds,
+    smooth_remaining_to_stop_seconds,
+)
 from .recorder import AARecorder
 from . import (SCHEME_AA, SCHEME_CONFIG_KEY, BACKGROUND_CONFIG_KEY, TWO_STAGE_CONFIG_KEY,
                RECOVERY_CONFIG_KEY)
@@ -228,15 +232,23 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             getattr(self.task, '_patrol_map_id', None),
             departure,
         )
-        # 若 w0 执行了原地起飞爬升（或 1.5s 避树短拉起），将其计入 3D 高度估计器
+        # 若 w0 执行了原地起飞爬升（含旧 altitude_seconds 或新版 actions 动作流），将其计入 3D 高度估计器
         if self._deferred_takeoff_climb is not None:
             pop_s = float(self._deferred_takeoff_climb.get('pop_stop_seconds', 0.) or 0.)
             if pop_s > 0.:
                 self._terrain_alt.on_stationary_vertical(pop_s, departure)
-        elif 0 in self.task._patrol_altitude_done:
-            w0_sec = float(self.route[0].get('altitude_seconds', 0.) or 0.)
-            if w0_sec:
-                self._terrain_alt.on_stationary_vertical(w0_sec, departure)
+        else:
+            w0 = self.route[0] if self.route else {}
+            w0_acts = w0.get('actions') or []
+            w0_act_done = any(
+                isinstance(a, dict) and a.get('kind') in ('ascend', 'descend')
+                and a.get('id') in getattr(self.task, '_patrol_action_done', ())
+                for a in w0_acts
+            )
+            if 0 in self.task._patrol_altitude_done or w0_act_done:
+                w0_sec = effective_waypoint_altitude_seconds(w0)
+                if w0_sec:
+                    self._terrain_alt.on_stationary_vertical(w0_sec, departure)
         self.auto_report['terrain_altitude_loop'] = self._terrain_alt.summary()
         return position, sigma, departure
 
@@ -391,6 +403,9 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             results[1].append(raw)
             fix = raw
         result = super()._on_fix(fix)
+        if not result and not isinstance(fix, _DiscoveryFixResult):
+            self._sdiag('anomaly_loc_reject', cursor=self.brain.cursor, min_interval_s=1.5,
+                        extra=dict(reason=getattr(fix, 'reason', None), backend=getattr(fix, 'backend', None)))
         if isinstance(fix, _DiscoveryFixResult):
             return result  # 发现旁路不得进入导航影子、融合定位或终点证据。
         if self._ordinary_rejoin_enabled() and result and getattr(fix,'backend',None) == 'sift':
@@ -654,6 +669,14 @@ class AAPatrolRunner(AutopilotPatrolRunner):
                            and st.holding and self._ordinary_rejoin_enabled())
         sift_healthy = (not self.brain._lost(now, st) and st.last_fix_at is not None
                         and 0 <= now - st.last_fix_at <= 2.5)
+        prev_sdiag_cursor = getattr(self, '_last_sdiag_cursor', None)
+        if prev_sdiag_cursor is None:
+            self._last_sdiag_cursor = self.brain.cursor
+        elif self.brain.cursor != prev_sdiag_cursor:
+            self._sdiag('wp_arrived', cursor=prev_sdiag_cursor, st=st, extra=dict(next_cursor=self.brain.cursor))
+            self._last_sdiag_cursor = self.brain.cursor
+        if self.brain.phase == CRUISE and self.brain._raw_heading(now, st) is None:
+            self._sdiag('anomaly_arrow_miss', cursor=self.brain.cursor, st=st, min_interval_s=1.2)
         if ordinary_cruise and self.brain._raw_heading(now,st) is None and not sift_healthy:
             # 仅在箭头失读且 SIFT 定位也失鲜时才停车接回；黄色路面遮挡箭头但 SIFT 正常时直接平滑通过。
             recovery = self._request_stopped_rejoin(now,'current_arrow_missing')
@@ -1305,6 +1328,22 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             raise NavigationError('平滑升降派发未确认；停止且不重复执行')
         record.update(actual_mode='smooth', mode_reason=self._ALTITUDE_MODE_REASONS['guarded_dispatch'])
         self._event(dict(event='aa_smooth_altitude_start', at=now, cursor=index, action_token=token))
+        self._sdiag('smooth_alt_start', cursor=index, st=st,
+                    extra=dict(seconds=float(seconds), is_terrain_boost=bool(action.get('is_terrain_boost'))))
+
+    def _sdiag(self, tag, *, cursor=None, st=None, min_interval_s=0.0, fresh=False, extra=None):
+        fn = getattr(self.task, '_super_diag_capture', None)
+        if not callable(fn):
+            return None
+        try:
+            est_z = getattr(getattr(self, '_terrain_alt', None), 'est_z', None)
+            pos = getattr(st, 'position', None) if st is not None else None
+            heading = getattr(st, 'arrow_heading', None) if st is not None else None
+            route_id = self.auto_report.get('route_id') if isinstance(getattr(self, 'auto_report', None), dict) else None
+            return fn(tag, route_id=route_id, cursor=cursor, est_z=est_z, pos=pos, heading=heading,
+                      min_interval_s=min_interval_s, fresh=fresh, extra=extra)
+        except Exception:
+            return None
 
     def _vertical_failure(self, reason):
         action = getattr(self, '_vertical', None)
@@ -1320,8 +1359,10 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         held = float(receipt.held_seconds) if (receipt is not None and receipt.held_seconds is not None and receipt.held_seconds > 0) else 0.0
         requested = abs(float(action['seconds']))
         remaining_smooth = max(0.0, requested - held)
-        # 实测边飞边升降（W+升降同按）因三维合速度归一化，垂速约为原地单按的 0.71 倍；降级改原地补按时按 0.71 折算时长，避免多降/多升。
-        remaining = remaining_smooth * 0.71
+        # 按 2026-12-02 真机标定模型将剩余边飞边调时长折算为等效原地补按时长（含原地起停死区）。
+        remaining = smooth_remaining_to_stop_seconds(
+            remaining_smooth, 'ascend' if action['seconds'] > 0 else 'descend'
+        )
         index = action['cursor']
         self._abort_vertical(reason)
         self._vertical_interrupted = False
@@ -1362,6 +1403,9 @@ class AAPatrolRunner(AutopilotPatrolRunner):
                     self.est.on_hold(False, t_stop)
             self.clock.sleep(0.25)
             key = self.flight.ascend_key if action['seconds'] > 0 else self.flight.descend_key
+            self._sdiag('fallback_alt_start', cursor=index, fresh=True,
+                        extra=dict(reason=reason, held_smooth_s=round(held, 3), remaining_stop_s=round(remaining, 3),
+                                   direction='ascend' if action['seconds'] > 0 else 'descend'))
             # 分段执行原地补高度（每段 <=1.5s），期间持续刷新守卫时间戳与界面位置，避免长阻塞导致守卫 7.5s 超时或地图箭头冻结。
             left = float(remaining)
             while left > 0.05:
@@ -1377,6 +1421,9 @@ class AAPatrolRunner(AutopilotPatrolRunner):
                 except Exception:
                     pass
             self.clock.sleep(0.15)
+            self._sdiag('fallback_alt_done', cursor=index, fresh=True,
+                        extra=dict(reason=reason, remaining_stop_s=round(remaining, 3),
+                                   direction='ascend' if action['seconds'] > 0 else 'descend'))
         # 补高度结束后再次清理残留中断标记，并以非严格模式消化平滑升降阶段遗留的 W_motion_receipt，
         # 防止下一拍 _drain(strict=True) 误报“输入被中断：升降辅助键飞行守卫已过期或拒绝”触发无意义大地图重锚。
         if hasattr(self.flight, 'reset_cancel'):
@@ -1583,6 +1630,10 @@ class AAPatrolRunner(AutopilotPatrolRunner):
                 point_id=row['point_id'], kind=row['kind'], captured_at=row['captured_at']))
         self._vertical = None
         self._event(dict(event='aa_smooth_altitude_done', at=now, cursor=index, action_token=action['token']))
+        self._sdiag('smooth_alt_done', cursor=index, st=st,
+                    extra=dict(seconds=float(action['seconds']),
+                               held_s=round(float(receipt.held_seconds or 0.0), 3),
+                               is_terrain_boost=bool(action.get('is_terrain_boost'))))
 
     @staticmethod
     def _vertical_watch_reason(action, receipt):
@@ -1625,11 +1676,20 @@ class AAPatrolRunner(AutopilotPatrolRunner):
     def _action(self):
         index = self.brain.cursor
         offset = len(self.report.get('altitude_actions', ()))
+        planned_sec = float(self.route[index].get('altitude_seconds', 0.) or 0.) if index < len(self.route) else 0.0
+        if planned_sec != 0.0:
+            self._sdiag('stop_alt_start', cursor=index, extra=dict(planned_seconds=planned_sec))
         try:
             return super()._action()
         finally:
             fallback = getattr(self, '_vertical_fallback', None)
             stopped_records = self.report.get('altitude_actions', ())[offset:]
+            if stopped_records:
+                last_r = stopped_records[-1]
+                self._sdiag('stop_alt_done', cursor=index,
+                            extra=dict(status=last_r.get('status'),
+                                       altitude_seconds=last_r.get('altitude_seconds'),
+                                       actual_hold_seconds=last_r.get('actual_hold_seconds')))
             for record in stopped_records:
                 record['mode'] = 'stopped'
                 receipt = record.get('hold_receipt') or {}
@@ -1899,6 +1959,8 @@ class AAPatrolRunner(AutopilotPatrolRunner):
                         f"3D 地形闭环前瞻净空 {clearance_m:.1f}m < 12m（前方地表 {ahead_g:.1f}m），自动边飞边补升 {boost_s:.1f}s",
                         notify=True,
                     )
+                    self._sdiag('anomaly_cruise_boost', cursor=self.brain.cursor, st=st,
+                                extra=dict(boost_s=boost_s, clearance_m=round(clearance_m, 1), ahead_g=round(ahead_g, 1)))
                     offer = dict(
                         cursor=self.brain.cursor,
                         proof=st.last_fix_at,
@@ -1955,7 +2017,10 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         if out is None:
             raise NavigationError('推荐导航报告输出目录未就绪')
         route = re.sub(r'[^0-9A-Za-z_-]+', '_', self.auto_report['route_id'])[:40] or 'route'
-        diag_images = bool(getattr(self.task, 'config', {}).get('诊断模式', False))
+        diag_images = bool(
+            getattr(self.task, 'config', {}).get('诊断模式', False)
+            or getattr(self.task, 'config', {}).get('超级诊断模式', False)
+        )
         recorder = (self._recorder_factory() if self._recorder_factory is not None else
                     AARecorder(out / 'autopilot' / f'route_{route}_{len(self.report["autopilot_routes"])}',
                                image_cap=600 if diag_images else 0))
