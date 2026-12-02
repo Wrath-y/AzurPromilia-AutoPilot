@@ -1,9 +1,11 @@
 import { CheckCircle2, ChevronDown, CircleAlert, LoaderCircle } from 'lucide-react'
 import { Collapsible } from 'radix-ui'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Section } from '@/components/shell/Panel'
 import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/segmented'
+import { Tip } from '@/components/ui/tooltip'
+import { watchPatrolResultScroll } from '@/lib/patrol-result-scroll'
 import { useConfigItem, useConfigPending, useConfigSet, useGates, useHealth, useMapPending } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 import {
@@ -24,6 +26,25 @@ import {
 } from '@/lib/patrol-state'
 import type { ConfigItem } from '@/lib/types'
 import { useUi } from '@/stores/ui'
+
+function ScrollingHint({ text, className }: { text: string; className?: string }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const reducedMotion = useUi((s) => s.reducedMotion)
+  useEffect(() => {
+    const el = ref.current
+    if (el) return watchPatrolResultScroll(el, reducedMotion)
+  }, [text, reducedMotion])
+  return (
+    <Tip content={text} side="bottom">
+      <span
+        ref={ref}
+        className={cn('patrol-result-scroll block min-w-0 max-w-full overflow-x-auto whitespace-nowrap', className)}
+      >
+        {text}
+      </span>
+    </Tip>
+  )
+}
 
 /** 起飞前检查：环境门控折叠成一行摘要，全部通过时默认收起，有问题时自动展开。 */
 export function GateSummary() {
@@ -54,9 +75,10 @@ export function GateSummary() {
         )}
         <span className="min-w-0 flex-1" aria-busy={state.status === 'loading'}>
           <span className="block text-[13px] font-medium">{demo && passed ? '演示环境就绪' : state.title}</span>
-          <span className="block truncate text-[11px] text-muted-foreground">
-            {demo ? '仅用于界面预览，不会操控游戏' : state.detail}
-          </span>
+          <ScrollingHint
+            text={demo ? '仅用于界面预览，不会操控游戏' : state.detail}
+            className="text-[11px] text-muted-foreground"
+          />
         </span>
         <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform', expanded && 'rotate-180')} />
       </Collapsible.Trigger>
@@ -67,10 +89,13 @@ export function GateSummary() {
           </p>
         )}
         {rows.map((g) => (
-          <div key={g.name} className="flex items-center gap-2.5 px-2.5 py-1.5 text-[13px]">
-            <span className={cn('size-1.5 rounded-full', g.ok ? 'bg-primary' : 'bg-destructive')} />
-            <span className="flex-1">{g.name}</span>
-            <span className="truncate text-xs text-muted-foreground">{g.text}</span>
+          <div key={g.name} className="flex min-w-0 items-center gap-2.5 px-2.5 py-1.5 text-[13px]">
+            <span className={cn('size-1.5 shrink-0 rounded-full', g.ok ? 'bg-primary' : 'bg-destructive')} />
+            <span className="shrink-0">{g.name}</span>
+            <ScrollingHint
+              text={g.text}
+              className={cn('ml-auto flex-1 text-right text-xs', g.ok ? 'text-muted-foreground' : 'text-destructive')}
+            />
           </div>
         ))}
       </Collapsible.Content>

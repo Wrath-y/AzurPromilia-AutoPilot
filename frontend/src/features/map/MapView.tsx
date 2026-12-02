@@ -858,6 +858,8 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     ] as const) {
       const visibleGroups = (data?.groups ?? []).filter((item) => {
         if (!located(item) && !roughPosition(item)) return false
+        // 特殊奇波按北京时间每日 04:00 刷新，过期记录自动从地图隐藏（仍保留在「发现」历史列表）
+        if (key === 'sightings' && !isFresh(item, refreshCycle)) return false
         const rkey = `${key}:${item.group_id ?? item.ref}`
         const rev = reviewMap[rkey]
         if (rev && (rev.status === 'false_positive' || rev.status === 'captured')) return false

@@ -1851,7 +1851,7 @@ class Api:
             current = res.get('current') or (size if connected else '未知')
             rows.append({'name': '游戏画面 1920×1080', 'ok': resolution,
                          'text': size if resolution else (res.get('reason') or
-                             f'当前游戏画面 {current}；请在游戏设置中将分辨率改为 1920×1080')})
+                             f'当前游戏画面 {current}；请在游戏设置中改为 1920×1080 窗口化或无边框窗口')})
         except Exception as exc:
             rows.append({'name': '门控检查', 'ok': False, 'text': f'{type(exc).__name__}: {exc}'})
         task = getattr(self.runtime, 'task', None)
