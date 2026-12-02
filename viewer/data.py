@@ -1201,6 +1201,7 @@ class ViewerData:
         self.archives = RunArchiveStore(self.root)
         if create_baseline:
             self._ensure_route_baseline()
+            self._seed_missing_quickscan_routes()
 
     def reload_maps(self) -> list:
         """只重扫数据与内存缓存；只读会话也不在这里写盘。"""
@@ -1314,6 +1315,51 @@ class ViewerData:
             atomic_write_json(baseline, payload)
         except (OSError, ValueError, TypeError, KeyError):
             return  # baseline stays absent; reset endpoints report it on use
+
+    def _seed_missing_quickscan_routes(self):
+        """升级自旧版（v75/v76）的用户已有 patrol_routes.json 但不含 qs-* 快扫航线时，无损补入默认快扫航线。"""
+        if not self.route_store.is_file():
+            return
+        try:
+            from skibo.desktop import resource_root
+            cand_paths = [
+                baseline_path(self.route_store),
+                resource_root() / 'special_kibo_outputs' / 'patrol_routes_baseline.json',
+            ]
+            base_maps = None
+            for bp in cand_paths:
+                if bp.is_file():
+                    bd = self._read_json(bp, {})
+                    if isinstance(bd, dict) and isinstance(bd.get('maps'), dict):
+                        if any(
+                            any(str(k).startswith('qs-') for k in (m.get('routes') or {}))
+                            for m in bd['maps'].values() if isinstance(m, dict)
+                        ):
+                            base_maps = bd['maps']
+                            break
+            if not base_maps:
+                return
+            store = json.loads(self.route_store.read_text(encoding='utf-8'))
+            if not isinstance(store, dict) or not isinstance(store.get('maps'), dict):
+                return
+            changed = False
+            for mid, bstate in base_maps.items():
+                if not isinstance(bstate, dict) or not isinstance(bstate.get('routes'), dict):
+                    continue
+                qs_base = {k: v for k, v in bstate['routes'].items() if str(k).startswith('qs-')}
+                if not qs_base:
+                    continue
+                mstate = store['maps'].setdefault(mid, {'routes': {}})
+                if not isinstance(mstate, dict) or not isinstance(mstate.get('routes'), dict):
+                    continue
+                # 仅当该地图当前尚无任何 qs-* 航线时自动补入，不覆盖用户后续编辑或删除
+                if not any(str(k).startswith('qs-') for k in mstate['routes']):
+                    mstate['routes'].update(qs_base)
+                    changed = True
+            if changed:
+                atomic_write_json(self.route_store, store)
+        except Exception:
+            return
 
     def units_per_meter(self, report=None):
         config = self._read_json(self.root / 'configs/SpecialKiboScanTask.json', {})

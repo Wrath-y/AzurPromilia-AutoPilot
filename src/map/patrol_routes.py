@@ -26,6 +26,7 @@ MAP_CODES = {'sprout_valley': 100, 'felis': 101}
 DEFAULT_ROUTE_IDS = frozenset(
     [str(n) for n in range(100001, 100013)] + [str(n) for n in range(101001, 101013)]
     + [str(n) for n in range(201, 213)] + [str(n) for n in range(101, 113)]
+    + [f'qs-felis-{n:03d}' for n in range(1, 10)] + [f'qs-sv-{n:03d}' for n in range(1, 9)]
 )
 _BASELINE_PATH = DEFAULT_PATH.with_name('patrol_routes_baseline.json')
 MAX_ROUTE_DOCUMENT_BYTES = 4 * 1024 * 1024
