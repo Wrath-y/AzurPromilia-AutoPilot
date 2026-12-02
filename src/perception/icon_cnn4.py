@@ -51,7 +51,7 @@ def crop_icon_patch(frame_bgr: np.ndarray, center: tuple[float, float], *, radiu
 
 
 class IconCnn4Classifier:
-    """纯 NumPy 4 分类图标推理器（单次推理 <0.3ms）。"""
+    """纯 NumPy 四分类图标推理器；耗时由实际批量回放测量。"""
 
     def __init__(self, model: TinyIconClassifier, classes: tuple[str, ...] = CLASSES_4):
         self.model = model
@@ -75,11 +75,25 @@ class IconCnn4Classifier:
 
     @classmethod
     def load(cls, path: str | Path) -> "IconCnn4Classifier":
-        data = np.load(Path(path), allow_pickle=False)
-        meta = json.loads(str(data["meta"].item()))
-        params = {k[2:]: data[k].astype(np.float32) for k in data.files if k.startswith("p_")}
-        model = TinyIconClassifier(params, architecture=meta.get("architecture", ARCHITECTURE))
-        return cls(model, tuple(meta.get("classes", CLASSES_4)))
+        path = Path(path)
+        if path.stat().st_size > 8 * 1024 * 1024:
+            raise ValueError("图标模型超过8MiB上限")
+        with np.load(path, allow_pickle=False) as data:
+            meta = json.loads(str(data["meta"].item()))
+            if (meta.get("architecture") != ARCHITECTURE or meta.get("patch_size") != PATCH_SIZE
+                    or tuple(meta.get("classes", ())) != CLASSES_4):
+                raise ValueError("图标模型结构、类别顺序或裁片尺寸不兼容")
+            reference = TinyIconClassifier.initialize(len(CLASSES_4), architecture=ARCHITECTURE)
+            expected = {f"p_{key}" for key in reference.parameters} | {"meta"}
+            if set(data.files) != expected:
+                raise ValueError("图标模型权重键不完整")
+            params = {}
+            for key, value in reference.parameters.items():
+                weights = data[f"p_{key}"].astype(np.float32)
+                if weights.shape != value.shape or not np.isfinite(weights).all():
+                    raise ValueError(f"图标模型权重{key}尺寸或数值无效")
+                params[key] = weights
+        return cls(TinyIconClassifier(params, architecture=ARCHITECTURE), CLASSES_4)
 
     def predict_batch(self, batch_chw: np.ndarray) -> list[IconPrediction]:
         logits = self.model.forward(batch_chw.astype(np.float32), training=False)

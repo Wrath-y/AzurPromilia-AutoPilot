@@ -173,6 +173,8 @@ function OptimizationModuleCard({
   )
 }
 
+const ACTIVE_EXPERIMENTAL_MODULE_IDS = new Set(['icon_tracking', 'site_binding'])
+
 export function OptimizationModules({
   catalog,
   items,
@@ -182,29 +184,23 @@ export function OptimizationModules({
   items: ConfigItem[]
   locked: boolean
 }) {
-  if (!catalog?.modules.length) return null
+  const visibleModules = (catalog?.modules ?? []).filter(
+    (module) => module.mode === 'live' && ACTIVE_EXPERIMENTAL_MODULE_IDS.has(module.id),
+  )
+  if (!visibleModules.length) return null
   const aaSelected = items.find((item) => item.key === PATROL_SCHEME_KEY)?.value === PATROL_SCHEME_AA
   const perception = items.find((item) => item.key === PERCEPTION_MODE_KEY)
   return (
     <section aria-labelledby="optimization-modules-title" className="mt-5 space-y-3">
       <div>
-        <h3 id="optimization-modules-title" className="text-sm font-semibold">AA 优化模块</h3>
+        <h3 id="optimization-modules-title" className="text-sm font-semibold">识别与定位实验模块</h3>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-          以下模块仅 AA 生效；{aaSelected ? '当前已选 AA。' : '当前未选 AA，仅保存选择不生效。'}
-          影子模块只记录对照数据，不改变巡航行为。
+          仅保留当前有效的实验项（已隐藏老旧/负收益影子模块）；{aaSelected ? '当前已选推荐导航。' : '当前未选推荐导航，仅保存选择。'}
+          停止巡航后修改，下次运行生效。
         </p>
-        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-          共 {catalog.modules.filter((module) => module.mode === 'live').length} 项生效模块、{catalog.modules.filter((module) => module.mode === 'shadow').length} 项影子模块。停止巡航后修改，下次运行生效。
-        </p>
-        <p className="mt-2 text-xs font-medium">收益评分 -2..+2，已测分数附测量范围</p>
-        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-          分数是手工估计，不是自动评分；未测的显示"未测"。
-          {catalog.score_scale.description}
-        </p>
-        <p className="mt-1 break-all font-mono text-xs text-muted-foreground">目录 {catalog.version}</p>
       </div>
       <div className="space-y-3">
-        {catalog.modules.map((module) => (
+        {visibleModules.map((module) => (
           <OptimizationModuleCard
             key={module.id}
             module={module}

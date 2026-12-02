@@ -308,9 +308,28 @@ class DiscoveryJournal:
             state.range_results[result.captured_at] = result
             while len(state.range_results) > 4:
                 state.range_results.popitem(last=False)
+            probe_snapshot = dict(
+                frame_id=result.frame_id,
+                captured_at=result.captured_at,
+                status=result.status,
+                icon_counts=dict(getattr(result, 'icon_counts', None) or {}),
+                readings=[dict(
+                    category=r.category,
+                    icon_center=[round(float(r.icon_center[0]), 1), round(float(r.icon_center[1]), 1)],
+                    text_box=[round(float(v), 1) for v in r.text_box],
+                    text=r.text,
+                    distance_m=int(r.distance_m),
+                    confidence=round(float(r.confidence), 4),
+                ) for r in (result.readings or ())],
+            )
+            prev_recent = list((self.report.get('world_range_enhancement') or {}).get('recent') or [])
+            if probe_snapshot['readings'] or any(probe_snapshot['icon_counts'].values()):
+                prev_recent.append(probe_snapshot)
+                del prev_recent[:-64]
             self.report['world_range_enhancement'] = dict(status=result.status,
                 readings=len(result.readings), frame_id=result.frame_id, captured_at=result.captured_at,
-                optional=True, distance_semantics='3d_sphere_z_corrected_horizontal')
+                optional=True, distance_semantics='3d_sphere_z_corrected_horizontal',
+                icon_counts=probe_snapshot['icon_counts'], recent=prev_recent)
             # OCR迟到可重放当前同帧记录；绝不把旧距离贴到更新后的目标上。
             records = [('egg', row) for row in self.eggs]
             records += [('special', row) for row in getattr(self.sightings, 'records', ())]
@@ -319,6 +338,10 @@ class DiscoveryJournal:
             for label, row in records:
                 if row.get('frame_id') != result.frame_id or row.get('capture_timestamp') != result.captured_at:
                     continue
+                # 纯文本记录同帧 3D 浮标详细观测（屏幕坐标、OCR 原文、距离、置信度、图标计数），便于与同帧小地图 JPG 对照
+                row['world_3d_range_probe'] = probe_snapshot
+                if label == 'egg':
+                    self._egg_dirty = True
                 pose = state.fixes.get(result.captured_at)
                 if pose is not None:
                     self._bind_record(label=label, record=row, source=source, frame_size=row['frame_size'],
@@ -332,7 +355,10 @@ class DiscoveryJournal:
                     ev = unique_range_evidence(result, label=label, frame_id=result.frame_id,
                                                captured_at=result.captured_at, context=result.context,
                                                same_category_count=same_cnt)
-                    d3 = ev.get('distance_m') if isinstance(ev, dict) else None
+                    proof = ev.get('proof') if isinstance(ev, dict) else None
+                    d3 = (proof.get('distance_m') if isinstance(proof, dict) else None)
+                    if d3 is None and isinstance(ev, dict):
+                        d3 = ev.get('distance_m')
                     pxy = pose.get('position') if isinstance(pose, dict) else getattr(pose, 'position', None)
                     off = (row.get('icon') or {}).get('offset_px') or row.get('pixel_offset')
                     if d3 is not None and pxy is not None and off is not None and len(off) == 2:
@@ -541,10 +567,22 @@ class DiscoveryJournal:
         self._boss_suspect_hits = {}
         scale = frame.shape[0] / 1080.
         map_center, pixel_radius = minimap_icon_geometry(frame.shape[1], frame.shape[0])
-        for icon in [*detect_special_minimap(frame, world_visible=True, rejected=rejected),
-                     *self.detector.detect(frame, world_visible=True)]:
+        cnn_selected = (getattr(self.detector, 'cnn_enabled', False) is True
+                        or getattr(self.detector, 'cnn_selected', False) is True)
+        if cnn_selected:
+            special_icons = self.detector.detect(frame, world_visible=True)
+            rejected.extend(getattr(self.detector, 'cnn_rejected', ()))
+        else:
+            special_icons = [*detect_special_minimap(frame, world_visible=True, rejected=rejected),
+                             *self.detector.detect(frame, world_visible=True)]
+        detector_status = getattr(self.detector, 'cnn_status', None)
+        if isinstance(detector_status, dict):
+            self.report['special_icon_detector'] = dict(detector_status,
+                last_frame=dict(getattr(self.detector, 'cnn_diagnostics', {})),
+                frame_id=frame_id, captured_at=frame_stamp)
+        for icon in special_icons:
             reason = minimap_icon_rejection(icon.center, frame.shape)
-            if reason is None and can_exclude_special_minimap(frame, icon.center, world_visible=True):
+            if reason is None and not cnn_selected and can_exclude_special_minimap(frame, icon.center, world_visible=True):
                 reason = 'excluded'
             if reason is None and self.boss_sites:
                 offset = (icon.center[0] - map_center[0], icon.center[1] - map_center[1])
@@ -569,6 +607,9 @@ class DiscoveryJournal:
                 continue
             candidates.append(icon)
         eggs = detect_egg_minimap(frame, world_visible=True)
+        if cnn_selected:
+            candidates, eggs, cnn_eggs = self._arbitrate_special_cnn(
+                candidates, eggs, cnn_eggs, rejected, scale=scale)
         strict_eggs = eggs
         strict_special_count = len(candidates)
         strict_egg_count = len(eggs)
@@ -665,6 +706,68 @@ class DiscoveryJournal:
         state.last_stamp = captured_at
         return True
 
+    def _arbitrate_special_cnn(self, candidates, eggs, cnn_eggs, rejected, *, scale):
+        """局部裁片重叠且双向唯一才比较来源；未知光斑不能给任何类别刷新票。"""
+        neutral = getattr(self.detector, 'cnn_diagnostics', {}).get('neutral_candidates', ())
+        gate = 18*scale  # 沿用共享跟踪的异类唯一性范围，补偿裁片中心在呼吸期的偏移。
+
+        def unique_pairs(left, right):
+            links = [[j for j, other in enumerate(right) if math.dist(center, other) <= gate]
+                     for center in left]
+            return [(i, match[0]) for i, match in enumerate(links)
+                    if len(match) == 1 and sum(match[0] in other for other in links) == 1]
+
+        neutral_centers = [tuple(row['center']) for row in neutral]
+        raw_centers = [self._shared_center(egg) for egg in eggs]
+        model_centers = [self._shared_center(egg) for egg in cnn_eggs]
+        deferred_raw = {i for i, _ in unique_pairs(raw_centers, neutral_centers)}
+        deferred_model = {i for i, _ in unique_pairs(model_centers, neutral_centers)}
+        for i in deferred_raw:
+            rejected.append((raw_centers[i], 'neutral', 'ambiguous_glare'))
+        for i in deferred_model:
+            rejected.append((model_centers[i], 'neutral', 'ambiguous_glare'))
+        eggs = [egg for i, egg in enumerate(eggs) if i not in deferred_raw]
+        cnn_eggs = [egg for i, egg in enumerate(cnn_eggs) if i not in deferred_model]
+        centers = [icon.center for icon in candidates]
+        model_pairs = unique_pairs(centers, [self._shared_center(egg) for egg in cnn_eggs])
+        conflicts = {i for i, _ in model_pairs}
+        model_conflicts = {j for _, j in model_pairs}
+        raw_pairs = unique_pairs(centers, [self._shared_center(egg) for egg in eggs])
+        removed_raw = {j for _, j in raw_pairs}
+        superseded = [self._shared_center(eggs[j]) for i, j in raw_pairs if i not in conflicts]
+        for i in conflicts:
+            rejected.append((centers[i], 'cnn', 'cnn_model_class_conflict'))
+        kept = [icon for i, icon in enumerate(candidates) if i not in conflicts]
+        eggs = [egg for i, egg in enumerate(eggs) if i not in removed_raw]
+        cnn_eggs = [egg for i, egg in enumerate(cnn_eggs) if i not in model_conflicts]
+        self.report.setdefault('special_icon_detector', {})['class_arbitration'] = dict(
+            overlap_gate_px=gate, legacy_egg_superseded=[list(xy) for xy in superseded],
+            legacy_egg_glare_deferred=[list(raw_centers[i]) for i in sorted(deferred_raw)],
+            model_egg_glare_deferred=[list(model_centers[i]) for i in sorted(deferred_model)],
+            model_conflicts=[list(centers[i]) for i in sorted(conflicts)],
+            policy='bidirectional_unique_patch_overlap; neutral_never_refreshes_class; distinct_targets_unchanged')
+        return kept, eggs, cnn_eggs
+
+    def _cnn_track_veto(self, label, center, rejected, *, scale=1.):
+        """明确反类别只撤销同中心轨迹；背景/低置信失读不清空旧 witness。"""
+        if not (getattr(self.detector, 'cnn_enabled', False) is True
+                or getattr(self.detector, 'cnn_selected', False) is True):
+            return False
+        neutral = getattr(self.detector, 'cnn_diagnostics', {}).get('neutral_candidates', ())
+        for xy, _, reason in rejected:
+            gate = (18 if reason == 'cnn_model_class_conflict' else 6)*scale
+            if math.dist(center, xy) > gate:
+                continue
+            if reason.startswith('cnn_'):
+                nearby = [row for row in neutral if math.dist(center, row['center']) <= 18*scale
+                          and math.dist(xy, row['center']) <= 18*scale]
+                if len(nearby) == 1:
+                    continue  # 同一未知光斑的偏心类别结果不能推翻已确认 witness。
+            if (reason == 'cnn_model_class_conflict' or label == 'special'
+                    and reason in ('cnn_egg', 'cnn_other_icon', 'known_boss')):
+                return True
+        return False
+
     def _shared_track(self, candidates, eggs, rejected, frame, *, frame_id, captured_at,
                       pose, pose_error, verified, stamp):
         from src.perception import icon_tracking
@@ -677,8 +780,36 @@ class DiscoveryJournal:
                 state.tracker = MultiIconTracker()
             else:
                 state.tracker = icon_tracking.SharedIconTracker()
+        # 跟踪器没有反证参数；在入口及当前测量出口撤销同中心明确类别冲突。
+        # 不 reset 全部轨迹，不清除相邻蛋，也不刷新来源或 witness 时效。
+        vetoed = []
+        for track in list(getattr(state.tracker, '_tracks', ())):
+            if self._cnn_track_veto(track.label, track.center, rejected):
+                state.tracker._tracks.remove(track)
+                state.bearings.pop(track.track_id, None)
+                vetoed.append(track.track_id)
+        neutral = ()
+        if (getattr(self.detector, 'cnn_enabled', False) is True
+                or getattr(self.detector, 'cnn_selected', False) is True):
+            neutral = [dict(row, frame_id=frame_id, captured_at=captured_at) for row in
+                       getattr(self.detector, 'cnn_diagnostics', {}).get('neutral_candidates', ())]
         result = state.tracker.update(frame, frame_id=frame_id, captured_at=captured_at,
-            context=state.context, specials=candidates, eggs=eggs)
+            context=state.context, specials=candidates, eggs=eggs, **({'neutral': neutral} if neutral else {}))
+        for label, values in (('special', result.specials), ('egg', result.eggs)):
+            entries = result.evidence.get(label, [])
+            blocked = {i for i, item in enumerate(values)
+                       if self._cnn_track_veto(label, self._shared_center(item), rejected)}
+            for i in blocked:
+                if i < len(entries):
+                    vetoed.append(entries[i].get('track_id'))
+            values[:] = [item for i, item in enumerate(values) if i not in blocked]
+            entries[:] = [entry for i, entry in enumerate(entries) if i not in blocked]
+        if vetoed:
+            state.tracker._tracks[:] = [track for track in state.tracker._tracks if track.track_id not in vetoed]
+            for track_id in vetoed:
+                state.bearings.pop(track_id, None)
+            result.diagnostics['special_cnn_vetoed_tracks'] = vetoed
+            result.diagnostics['active_tracks'] = len(state.tracker._tracks)
         report = self.report['shared_icon_tracking']
         report['version'] = getattr(state.tracker, 'VERSION', icon_tracking.VERSION)
         report['diagnostics'] = result.diagnostics
@@ -735,8 +866,14 @@ class DiscoveryJournal:
             if icon is not None:
                 recorder._record(track, icon, pose, stamp, pose_error, verified)
         tracks = []
+        kept_specials = []
         for index, icon in enumerate(result.specials):
             entry = evidence[index] if index < len(evidence) else {}
+            if (entry.get('flicker_evidence') or {}).get('static_no_flicker'):
+                self.report.setdefault('shared_icon_tracking', {})['static_no_flicker_suppressed'] = (
+                    int(self.report.get('shared_icon_tracking', {}).get('static_no_flicker_suppressed', 0)) + 1
+                )
+                continue
             key = entry.get('track_id')
             track = state.bearings.get(key) if key is not None else None
             if track is None:
@@ -747,10 +884,126 @@ class DiscoveryJournal:
             track.confirmed = True
             recorder._record(track, icon, pose, stamp, pose_error, verified)
             tracks.append(track)
+            kept_specials.append(icon)
+        egg_evidence = result.evidence.get('egg', [])
+        kept_eggs = []
+        for index, egg_item in enumerate(result.eggs):
+            e_entry = egg_evidence[index] if index < len(egg_evidence) else {}
+            if (e_entry.get('flicker_evidence') or {}).get('static_no_flicker'):
+                self.report.setdefault('shared_icon_tracking', {})['static_no_flicker_egg_suppressed'] = (
+                    int(self.report.get('shared_icon_tracking', {}).get('static_no_flicker_egg_suppressed', 0)) + 1
+                )
+                continue
+            kept_eggs.append(egg_item)
+        # 低置信度特殊奇波候选（CNN 处于疑似区间）：同位置出现 >=2 次（0.3s~4.0s）或伴随中性光斑闪烁时，记为疑似特殊奇波（地图半透明+右上角小问号，避免漏检）
+        unmatched_glares = [
+            row for row in (result.diagnostics.get('neutral_pending') or ())
+            if isinstance(row, dict) and row.get('status') != 'existing_identity_supported'
+            and isinstance(row.get('center'), (list, tuple)) and len(row['center']) == 2
+        ]
+        glare_centers = [(float(g['center'][0]), float(g['center'][1])) for g in unmatched_glares]
+        near_confirmed = [self._shared_center(x) for x in kept_specials] + [self._shared_center(x) for x in kept_eggs]
+        suspected_cnn = (getattr(self.detector, 'cnn_diagnostics', None) or {}).get('suspected_specials') or ()
+        emitted_suspected_centers = []
+        if suspected_cnn and self.sightings is not None:
+            sbuf = getattr(self, '_suspected_special_buf', None)
+            if sbuf is None:
+                sbuf = self._suspected_special_buf = []
+            sbuf[:] = [b for b in sbuf if stamp - b['last_t'] <= 4.0]
+            for cand in suspected_cnn:
+                if not isinstance(cand, dict) or not isinstance(cand.get('center'), (list, tuple)) or len(cand['center']) != 2:
+                    continue
+                sc = (float(cand['center'][0]), float(cand['center'][1]))
+                if any(math.dist(sc, oc) <= 24.0 for oc in near_confirmed):
+                    continue
+                near_glare = any(math.dist(sc, gc) <= 24.0 for gc in glare_centers)
+                hit = next((b for b in sbuf if math.dist(sc, b['center']) <= 22.0), None)
+                if hit is None:
+                    hit = dict(center=sc, first_t=stamp, last_t=stamp, count=1,
+                               max_conf=float(cand.get('confidence', 0.0)),
+                               glare_seen=near_glare, emitted=False)
+                    sbuf.append(hit)
+                else:
+                    hit['center'] = sc
+                    hit['last_t'] = stamp
+                    hit['count'] += 1
+                    hit['max_conf'] = max(hit['max_conf'], float(cand.get('confidence', 0.0)))
+                    hit['glare_seen'] = hit['glare_seen'] or near_glare
+                if not hit['emitted'] and (
+                    (hit['count'] >= 2 and (stamp - hit['first_t']) >= 0.3)
+                    or (hit['glare_seen'] and hit['max_conf'] >= 0.50)
+                ):
+                    hit['emitted'] = True
+                    emitted_suspected_centers.append(sc)
+                    try:
+                        from src.image.actual_special_kibo import IconObservation
+                        from src.image.minimap_special_icon import minimap_icon_edge_clamped, minimap_icon_geometry
+                        mc, _ = minimap_icon_geometry(frame.shape[1], frame.shape[0])
+                        ox, oy = sc[0] - mc[0], sc[1] - mc[1]
+                        bearing = math.degrees(math.atan2(ox, -oy)) % 360.0
+                        obs = IconObservation(
+                            center=sc,
+                            bbox=(int(round(sc[0] - 16)), int(round(sc[1] - 16)), 32, 32),
+                            confidence=float(hit['max_conf']),
+                            edge_clamped=bool(minimap_icon_edge_clamped(sc, frame.shape)),
+                            pixel_offset=(ox, oy),
+                            bearing_deg=bearing,
+                        )
+                        recs = self.sightings.record(frame, [obs], pose=pose, timestamp=stamp,
+                                                     pose_error=pose_error, pose_verified=verified)
+                        for rec in (recs or ()):
+                            if isinstance(rec, dict):
+                                rec['classification'] = 'special_kibo_suspected'
+                                rec['suspected'] = True
+                                rec['suspected_reason'] = 'cnn_borderline'
+                    except Exception:
+                        pass
+        # 闪烁但未被 CNN 归类为蛋/特殊的中性光斑：同位置出现 >=2 次（0.3s~3.5s）且附近无已确认/疑似目标时，记为 unknown_flashing（地图显示圈+问号）
+        if unmatched_glares and self.sightings is not None:
+            buf = getattr(self, '_unknown_flash_buf', None)
+            if buf is None:
+                buf = self._unknown_flash_buf = []
+            buf[:] = [b for b in buf if stamp - b['last_t'] <= 3.5]
+            near_any = near_confirmed + emitted_suspected_centers
+            for g in unmatched_glares:
+                gc = (float(g['center'][0]), float(g['center'][1]))
+                if any(math.dist(gc, oc) <= 24.0 for oc in near_any):
+                    continue
+                hit = next((b for b in buf if math.dist(gc, b['center']) <= 22.0), None)
+                if hit is None:
+                    buf.append(dict(center=gc, first_t=stamp, last_t=stamp, count=1, emitted=False))
+                else:
+                    hit['center'] = gc
+                    hit['last_t'] = stamp
+                    hit['count'] += 1
+                    if not hit['emitted'] and hit['count'] >= 2 and (stamp - hit['first_t']) >= 0.3:
+                        hit['emitted'] = True
+                        try:
+                            from src.image.actual_special_kibo import IconObservation
+                            from src.image.minimap_special_icon import minimap_icon_edge_clamped, minimap_icon_geometry
+                            mc, _ = minimap_icon_geometry(frame.shape[1], frame.shape[0])
+                            ox, oy = gc[0] - mc[0], gc[1] - mc[1]
+                            bearing = math.degrees(math.atan2(ox, -oy)) % 360.0
+                            obs = IconObservation(
+                                center=gc,
+                                bbox=(int(round(gc[0] - 16)), int(round(gc[1] - 16)), 32, 32),
+                                confidence=0.0,
+                                edge_clamped=bool(minimap_icon_edge_clamped(gc, frame.shape)),
+                                pixel_offset=(ox, oy),
+                                bearing_deg=bearing,
+                            )
+                            recs = self.sightings.record(frame, [obs], pose=pose, timestamp=stamp,
+                                                         pose_error=pose_error, pose_verified=verified)
+                            for rec in (recs or ()):
+                                if isinstance(rec, dict):
+                                    rec['classification'] = 'unknown_flashing'
+                                    rec['suspected'] = True
+                        except Exception:
+                            pass
         # 共享模块自己保有限轨迹；适配历史也不能无限累计。
         while len(state.bearings) > 64:
             del state.bearings[next(iter(state.bearings))]
-        return list(result.specials), list(result.eggs), tracks
+        return kept_specials, kept_eggs, tracks
 
     @staticmethod
     def _shared_center(item):
@@ -768,6 +1021,10 @@ class DiscoveryJournal:
                                                units_per_meter=self.units)
             self._tracker_height = height
             self._track_snapshots = {}
+        self._tracker.tracks[:] = [track for track in self._tracker.tracks
+            if not self._cnn_track_veto('special',
+                (self._tracker.map_center[0]+track.last_offset[0],
+                 self._tracker.map_center[1]+track.last_offset[1]), rejected, scale=height/1080.)]
         update = self._tracker.update(candidates, frame_height=height, pose=pose, timestamp=stamp,
             world_confirmed=confirmed, pose_error=pose_error, pose_verified=verified)
         stats = self.report.setdefault('candidate_tracks', {
@@ -938,8 +1195,16 @@ class DiscoveryJournal:
             pose=pose, pose_error=pose_error, pose_verified=pose_verified,
             timestamp=now, world=world, observed=observed, capture_timestamp=capture_timestamp,
             run_id=run_id, route_id=route_id, map_id=getattr(self, 'map_id', None))
-        for record in new_records:
-            self._egg_pending_evidence.append((record['image'], frame.copy()))
+        if new_records:
+            from src.image.minimap_special_icon import minimap_icon_geometry
+            h, w = frame.shape[:2]
+            scale = h / 1080.0
+            (cx, cy), _ = minimap_icon_geometry(w, h)
+            radius = 110 * scale
+            roi = frame[max(0, int(cy - radius)):int(cy + radius), max(0, int(cx - radius)):int(cx + radius)]
+            crop = roi if (roi is not None and roi.size > 0) else frame
+            for record in new_records:
+                self._egg_pending_evidence.append((record['image'], crop.copy()))
 
         for record in observed:
             if not world and getattr(self, 'site_binding_enabled', False):

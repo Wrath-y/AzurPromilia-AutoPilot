@@ -76,17 +76,26 @@ def _map_matches(row, report, names, run_id):
 
 
 def _image_path(root, run_id, kind, row):
-    reference = row.get('evidence' if kind == 'trial' else 'image')
-    if not isinstance(reference, str):
-        raise ValueError('此来源未保存图片')
-    if kind == 'trial':
-        if not re.fullmatch(r'difference-[0-9]{3}\.png', reference):
-            raise ValueError('试验图片引用无效')
-        relative = Path('perception_trial') / reference
+    if kind == 'special':
+        images = row.get('images') if isinstance(row.get('images'), dict) else {}
+        reference = images.get('minimap') or images.get('world')
+        if not isinstance(reference, str):
+            raise ValueError('此来源未保存图片')
+        if not re.fullmatch(r'[\w.-]+\.(?:png|jpg|jpeg)', reference, re.IGNORECASE):
+            raise ValueError('特殊奇波证据图片引用无效')
+        relative = Path('special_icons') / reference
     else:
-        if not re.fullmatch(r'egg_evidence/[\w.-]+\.(?:png|jpg|jpeg)', reference, re.IGNORECASE):
-            raise ValueError('蛋证据图片引用无效')
-        relative = Path(reference)
+        reference = row.get('evidence' if kind == 'trial' else 'image')
+        if not isinstance(reference, str):
+            raise ValueError('此来源未保存图片')
+        if kind == 'trial':
+            if not re.fullmatch(r'difference-[0-9]{3}\.png', reference):
+                raise ValueError('试验图片引用无效')
+            relative = Path('perception_trial') / reference
+        else:
+            if not re.fullmatch(r'egg_evidence/[\w.-]+\.(?:png|jpg|jpeg)', reference, re.IGNORECASE):
+                raise ValueError('蛋证据图片引用无效')
+            relative = Path(reference)
     path = _safe(root, _base(root) / run_id / relative)
     info = path.stat()
     if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_IMAGE_BYTES:
@@ -157,8 +166,12 @@ def _model_metadata(trial):
 
 def _image_id(mid, run_id, kind, index, row):
     # 不接受客户端路径；图片身份绑定精确run、成员/事件和原始图片帧。
-    keys = ('frame_id', 'captured_at', 'observation_time', 'route_id', 'epoch', 'evidence') if kind == 'trial' else (
-        'id', 'first_seen', 'image_timestamp', 'image')
+    if kind == 'trial':
+        keys = ('frame_id', 'captured_at', 'observation_time', 'route_id', 'epoch', 'evidence')
+    elif kind == 'special':
+        keys = ('id', 'first_seen', 'image_timestamp', 'images')
+    else:
+        keys = ('id', 'first_seen', 'image_timestamp', 'image')
     binding = [mid, run_id, kind, index, row.get('run_id'), row.get('map_id'), *[row.get(k) for k in keys]]
     digest = hashlib.sha256(json.dumps(binding, ensure_ascii=True, sort_keys=True).encode()).hexdigest()[:24]
     return f'{index}-{digest}'
@@ -173,8 +186,9 @@ def image_descriptor(root, mid, run_id, kind, index, row):
     except FileNotFoundError:
         return {'status': 'missing', 'id': None}
     except (OSError, ValueError, TypeError):
-        return {'status': 'missing' if not row.get('evidence' if kind == 'trial' else 'image') else 'unavailable',
-                'id': None}
+        has_ref = (bool((row.get('images') or {}).get('minimap') or (row.get('images') or {}).get('world'))
+                   if kind == 'special' else bool(row.get('evidence' if kind == 'trial' else 'image')))
+        return {'status': 'missing' if not has_ref else 'unavailable', 'id': None}
 
 
 def _candidate_rows(events, report, names, run_id):
@@ -300,7 +314,7 @@ def trial_discoveries(root, cache, mid, names):
 
 def evidence_image(root, cache, mid, names, run_id, kind, source_id):
     """每次重验服务器引用；返回有界字节，避免FileResponse稍后再打开另一个文件。"""
-    if not _identifier(run_id) or kind not in ('trial', 'egg'):
+    if not _identifier(run_id) or kind not in ('trial', 'egg', 'special'):
         raise ValueError('证据来源无效')
     match = re.fullmatch(r'(0|[1-9][0-9]{0,6})-[0-9a-f]{24}', source_id)
     if match is None:
@@ -310,8 +324,12 @@ def evidence_image(root, cache, mid, names, run_id, kind, source_id):
     report = _read(root, cache, run / 'summary.json')
     if not _run_matches(report, run_id):
         raise ValueError('会话来源不匹配')
-    document = _read(root, cache, run / ('perception_trial/summary.json' if kind == 'trial' else 'eggs.json'))
-    rows = document.get('events' if kind == 'trial' else 'eggs')
+    doc_rel = ('perception_trial/summary.json' if kind == 'trial'
+               else 'special_icons/sightings.json' if kind == 'special'
+               else 'eggs.json')
+    row_key = 'events' if kind == 'trial' else 'sightings' if kind == 'special' else 'eggs'
+    document = _read(root, cache, run / doc_rel)
+    rows = document.get(row_key)
     if not isinstance(rows, list) or index >= len(rows):
         raise ValueError('证据记录不存在')
     row = _mapping(rows[index])

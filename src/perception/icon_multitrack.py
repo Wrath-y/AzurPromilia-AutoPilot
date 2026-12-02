@@ -10,7 +10,7 @@ import numpy as np
 from .icon_tracking import SharedIconTracker, TrackingResult, TrackedSpecialObservation
 from src.image.minimap_special_icon import minimap_icon_rejection
 
-VERSION = 'shared-icon-multi-v1'
+VERSION = 'shared-icon-multi-v2-neutral'
 
 
 @dataclass(frozen=True)
@@ -64,7 +64,7 @@ class MultiIconTracker(SharedIconTracker):
         points = points[valid]
         return points if len(points) >= self.MIN_CORNERS else None
 
-    def update(self, frame, *, frame_id, captured_at, context, specials, eggs):
+    def update(self, frame, *, frame_id, captured_at, context, specials, eggs, neutral=()):
         self._current_centers = []
         for label, values in (('special', specials), ('egg', eggs)):
             for item in values[:64]:
@@ -74,8 +74,16 @@ class MultiIconTracker(SharedIconTracker):
                         self._current_centers.append(center)
                 except (TypeError, ValueError, IndexError, AttributeError):
                     continue
+        for row in list(neutral)[:24]:
+            try:
+                center = tuple(map(float, row['center']))
+                if (len(center) == 2 and self._plausible(center) and row.get('frame_id') == frame_id
+                        and row.get('captured_at') == captured_at):
+                    self._current_centers.append(center)
+            except (TypeError, ValueError, KeyError, OverflowError):
+                continue
         result = super().update(frame, frame_id=frame_id, captured_at=captured_at,
-                                context=context, specials=specials, eggs=eggs)
+                                context=context, specials=specials, eggs=eggs, neutral=neutral)
         result.diagnostics['version'] = VERSION
         result.diagnostics['same_class_separation_px'] = self.NEIGHBOR_GATE
         result.diagnostics['association_gate_px'] = self.ASSOCIATION_GATE

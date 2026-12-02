@@ -180,7 +180,7 @@ export const api = {
   trialDiscoveries: (mid: string) =>
     request<{ data: TrialDiscoveries }>(`/api/maps/${encodeURIComponent(mid)}/trial-discoveries`, { cache: 'no-store' })
       .then((result) => result.data),
-  discoveryImage: async (mid: string, runId: string, kind: 'trial' | 'egg', sourceId: string, signal?: AbortSignal) => {
+  discoveryImage: async (mid: string, runId: string, kind: 'trial' | 'egg' | 'special', sourceId: string, signal?: AbortSignal) => {
     const path = `/api/maps/${encodeURIComponent(mid)}/discovery-images/${encodeURIComponent(runId)}/${kind}/${encodeURIComponent(sourceId)}`
     const response = await fetch(path, { headers: { 'X-Kibo-Token': token }, cache: 'no-store', signal })
     if (!response.ok) throw new ApiError(response.status, '此来源图片缺失、已变化或不可读取')

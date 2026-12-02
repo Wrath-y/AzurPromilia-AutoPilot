@@ -179,5 +179,6 @@ def task_setup_smoke(root):
     return {'ok': bool(maps) and not channels and task.icon is None, 'no_game_io': not channels,
             'scope': 'task_construction_templates_and_navigation_map_decode', 'task': task.name,
             'navigation_maps': maps,
-            'special_icon_shape': list(icon.template.shape), 'arrow_templates': len(arrow),
+            'special_icon_shape': list(icon.template.shape) if icon.template is not None else None,
+            'special_icon_detector': icon.status, 'arrow_templates': len(arrow),
             'note': '未运行run、未创建TaskRunner、未初始化游戏通道'}

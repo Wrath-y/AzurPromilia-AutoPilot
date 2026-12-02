@@ -212,6 +212,25 @@ def _route_call(fn, *args):
         detail = f'航线操作失败：{exc}'
         if exc.issues and exc.issues[0]['message'] not in detail:
             detail += f"（{exc.issues[0]['message']}）"
+        try:
+            import logging
+            mid_arg = args[0] if args else None
+            raw_arg = args[1] if len(args) > 1 else None
+            r_obj = raw_arg.get('route') if isinstance(raw_arg, dict) and isinstance(raw_arg.get('route'), dict) else raw_arg
+            wps = (r_obj.get('waypoints') or [])[:3] if isinstance(r_obj, dict) else []
+            wps_brief = [(w.get('x'), w.get('y')) for w in wps if isinstance(w, dict)]
+            logging.getLogger('skibo.server').warning(
+                'RouteError in %s(mid=%r, doc_map=%r, rid=%r, wps0_2=%r): %s | issues=%r',
+                getattr(fn, '__name__', repr(fn)),
+                mid_arg,
+                raw_arg.get('map_id') if isinstance(raw_arg, dict) else None,
+                r_obj.get('id') if isinstance(r_obj, dict) else None,
+                wps_brief,
+                detail,
+                exc.issues,
+            )
+        except Exception:
+            pass
         return JSONResponse({'detail': detail, 'issues': exc.issues}, status_code=400)
     except (ValueError, TypeError) as exc:
         raise HTTPException(400, f'航线操作失败：{exc}') from exc
@@ -240,7 +259,7 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
             api.close_map_display()
             hub.stop()
 
-    app = FastAPI(title='AzurPromilia-AutoPilot API', version='v0.2.2-77', lifespan=lifespan)
+    app = FastAPI(title='AzurPromilia-AutoPilot API', version='v0.2.3-78', lifespan=lifespan)
     app.state.api = api
     app.state.hub = hub
     from skibo.github_update import CURRENT_VERSION, UpdateDownloader, check_github_updates

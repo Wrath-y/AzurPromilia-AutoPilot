@@ -4,7 +4,7 @@
 
 _飞遍星原，记录每一次特别的发现。_
 
-[![Version](https://img.shields.io/badge/Release-v0.2.2--77-6366F1)](https://github.com/xeKapw/AzurPromilia-AutoPilot/releases/latest)
+[![Version](https://img.shields.io/badge/Release-v0.2.3--78-6366F1)](https://github.com/xeKapw/AzurPromilia-AutoPilot/releases/latest)
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![License](https://img.shields.io/badge/License-AGPL--3.0--only-blue)
@@ -22,8 +22,8 @@ _飞遍星原，记录每一次特别的发现。_
 - **纯图像识别原理**：本软件完全基于屏幕截图、图像识别（CV / OCR）与前台键鼠模拟实现，**不读取或修改游戏内存、不注入游戏进程、不篡改游戏文件**。
 - **78m 快速扫描巡航（默认开启）**：纯水平巡航期间按安全间隔自动轮切角色（1/2/3）重置 15 秒扫描刷新，搭配专属 78m 精简航线，总航程缩短 32%–39%；支持 3D 地形覆盖可视化与实测刷新覆盖带。
 - **自动巡航与跟飞**：支持按预设或录制航线自动传送、起飞、边飞边调升降与巡航，实时展示当前位置、航迹与扫描覆盖范围；实验区另提供纯水平安全直线 Shift 冲刺加速（默认关闭）。
-- **特殊奇波 & 奇波蛋识别**：巡航过程中持续检测小地图与 3D 浮标目标，自动保存发现证据图、关联固定刷新点并记录巡航统计报告。
-- **地图与航线工作台**：支持新芽山谷与弗利斯城邦两张大地图，提供点位检索、图层筛选、2D/3D 地形航线规划、批量勾选/排序/隐藏与导入导出。
+- **特殊奇波 & 奇波蛋识别**：巡航过程中结合小地图闪烁特征、轻量 CNN 分类与 3D 浮标距离持续识别目标，有效过滤静态背景误报，自动保存证据图、关联固定刷新点并记录未识别闪烁疑点与巡航统计报告。
+- **地图、航线工作台与社区航线库**：支持新芽山谷与弗利斯城邦两张大地图，提供点位检索、图层筛选、2D/3D 地形航线规划、批量勾选/排序/隐藏、内容指纹核对与社区航线导入导出。
 - **多源地图下载与自动更新**：软件内支持从 **BWIKI（默认）**、**promilia.wiki**、**GitHub Release** 三种源一键下载并校验大地图底图，亦可在「关于与诊断」页直接检查更新并一键覆盖安装重启（自动保留已有大地图与个人配置）。
 
 ---
@@ -32,13 +32,13 @@ _飞遍星原，记录每一次特别的发现。_
 
 > **运行要求**：Windows 10 / 11、游戏分辨率 **`1920×1080`**、游戏内 **小地图锁定模式** 为 **锁定方向**，并安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)（Win11 通常自带）。
 
-1. 前往 [**Releases**](https://github.com/xeKapw/AzurPromilia-AutoPilot/releases/latest) 下载最新的压缩包（如 `AzurPromilia-AutoPilot-v0.2.2-77.zip`），解压到不含特殊字符的独立目录。
+1. 前往 [**Releases**](https://github.com/xeKapw/AzurPromilia-AutoPilot/releases/latest) 下载最新的压缩包（如 `AzurPromilia-AutoPilot-v0.2.3-78.zip`），解压到不含特殊字符的独立目录。
 2. 双击 **`APAP-实机.exe`**（需要管理员权限以便向游戏窗口发送控制输入）启动软件。
 3. **准备大地图底图（二选一）**：
    - **方式 A（软件内一键下载）**：在软件左侧进入 **「设置 → 运行资源」**，选择下载源（默认 **BWIKI**，也可切换 **promilia.wiki** 或 **GitHub Release**），勾选新芽山谷 / 弗利斯地图一键下载。
    - **方式 B（GitHub 手动下载）**：前往 [**公测大地图资源包 (OBT)**](https://github.com/xeKapw/AzurPromilia-AutoPilot/releases/tag/obt) 下载 `sprout_valley.png` 与 `felis.png`，放入解压目录下的 **`assets\map\`** 文件夹，重启软件即可：
      ```text
-     AzurPromilia-AutoPilot-v0.2.2-77\
+     AzurPromilia-AutoPilot-v0.2.3-78\
      └── assets\
          └── map\
              ├── sprout_valley.png

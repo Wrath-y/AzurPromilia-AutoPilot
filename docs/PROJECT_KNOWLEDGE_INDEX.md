@@ -18,7 +18,7 @@
 | 连续图标识别 | `src/perception/icon_tracking.py`、`src/perception/icon_multitrack.py`、`src/image/actual_special_kibo.py` | 蛋与特殊共享来源链，轨迹身份隔离；无特殊连续样本不能宣称泛化通过。 |
 | 目录关联与发现 | `src/map/site_binding.py`、`src/map/discovery_journal.py`、`src/map/special_kibo_sightings.py`、`viewer/data.py` | `shared_egg_temporal_confirmed`和`egg_category_confirmed`统一资格；located/unlocated/pending不混，目录关联不是目标实测。 |
 | 栖息地与首领 | `src/map/habitat_catalog.py`、`src/map/fixed_sites.py`、`src/map/boss_sites.py` | 同站最多3个体、每巢1蛋；邻近不同巢不合并。网站头像不是实机识别模板。 |
-| 模型与实验 | `src/inference/`、`src/experiment_registry.py`、`tools/install_perception_model.py` | 1427参数CNN为development，无特殊正类；OCR是第三方模型。缺权重/证据不宣称可用。 |
+| 模型与实验 | `src/inference/`、`src/experiment_registry.py`、`src/perception/icon_cnn4.py`、`src/perception/special_icon_cnn.py`、`tools/install_perception_model.py` | 原1427参数蛋CNN保留；新增1536参数四分类模型仅输出特殊奇波，程序权重为 `assets/map/special_kibo_cnn.npz`。实际加载/缺失/错误记录在 `special_icon_detector`；`APAP_SPECIAL_ICON_DETECTOR=legacy` 回退。中性闪光只续已有身份，不更新类别证据。素材与模型来源见独立 `APAP-Training-Assets`。 |
 | UI与配置 | `frontend/src/lib/queries.ts`、`types.ts`、`features/settings/`、`components/shell/` | 请求集中、地图常驻、实验会话隐藏；参见[前端设计](frontend/DESIGN.md)。 |
 | 测试与许可 | `tools/check_offline.py`、`tests/`、`tools/verify_project_licenses.py` | 逐文件新进程、768MiB、单线程；离线通过不等于实机或权利放行。 |
 

@@ -341,15 +341,17 @@ class Brain:
             self._switched = True
             self.events.append(dict(event="arc_switch", at=t, cursor=self.cursor, remaining=round(remaining, 1),
                                     plan=plan.to_dict()))
-        if (plan.mode != "stop" and self._closest < 2.0 * wp.radius and dist > wp.radius
+        if (self._closest < 2.0 * wp.radius and dist > wp.radius
                 and dist > self._closest + self.cfg.miss_overshoot_m * self.g.units):
-            # 普通直通无动作航点：直段允许 1.25*radius 顺滑通过，弯道（转角>25°）收紧到 0.95*radius 防连续小弯切偏。
-            flyby_cap = (0.95 if plan.turn_deg > 25.0 else 1.25) * wp.radius
+            # 普通无动作非必达航点：曾经进入 1.5 倍半径内且已飞过远离，直接顺滑放行（大转角则停下直接对准下一点），绝不掉头回摸。
             if (not wp.must_reach and not wp.final and not wp.has_action
-                    and not self._stationary_action(wp) and self._closest <= flyby_cap):
+                    and not self._stationary_action(wp) and self._closest <= 1.5 * wp.radius):
                 self._pass(t, "flyby_pass", "estimated", st.last_fix_at or t)
                 self._advance(t)
-                if self.cursor < len(self.route):
+                if plan.mode == "stop" or self.cursor >= len(self.route):
+                    self._begin_stop(t, after=ALIGN if self.cursor < len(self.route) else DONE,
+                                     reason="corner_stop_after_arrival")
+                elif self.cursor < len(self.route):
                     self._steer(t, st, cmd, dt, reset=True)
                 return
             # 带高度动作的非必达航点擦边通过（<= 1.5 倍半径，如 18m）时直接就地停下执行高度调整，避免折返回碰点。
@@ -358,10 +360,11 @@ class Brain:
                 self._pass(t, "flyby_action_pass", "estimated", st.last_fix_at or t)
                 self._begin_stop(t, after="action", reason="action")
                 return
-            self._stall(t, "miss")
-            if self.phase == CRUISE:
-                self._begin_stop(t, after="arrive", reason="miss")
-            return
+            if plan.mode != "stop":
+                self._stall(t, "miss")
+                if self.phase == CRUISE:
+                    self._begin_stop(t, after="arrive", reason="miss")
+                return
         if dist < self._progress[1] - self.cfg.stall_progress_m * self.g.units:
             self._progress = (self._held_total, dist)
         elif self._held_total - self._progress[0] >= self.cfg.stall_window_s:
@@ -476,7 +479,15 @@ class Brain:
                 self._pass(t, "minimap_endpoint_confirmed", "sift", proof[1])
                 self._after_pass(t)
             elif proof is not None and proof[0] == "outside":
-                self._reapproach(t, st, "endpoint_outside")
+                # 飞过普通非必达无动作终点（曾经进入 1.5 倍半径内）后刹停在圈外：
+                # 必须确认当前小地图实测位置仍在终点附近（<= 2.5 倍半径），防止撞山原地死推到终点后跳回仍误判完成。
+                if (not wp.must_reach and not wp.has_action
+                        and self._closest <= 1.5 * wp.radius
+                        and dist <= 2.5 * wp.radius):
+                    self._pass(t, "minimap_endpoint_flyby_confirmed", "sift", proof[1])
+                    self._after_pass(t)
+                else:
+                    self._reapproach(t, st, "endpoint_outside")
             return
         if self._stopped_at is None and not st.holding and st.speed <= self.cfg.stop_speed_m * self.g.units:
             self._stopped_at = t
@@ -626,7 +637,7 @@ class Brain:
         if max(math.dist(p["position"], q["position"]) for p in recent for q in recent) > \
                 self.cfg.endpoint_spread_m * self.g.units:
             return None
-        endpoint_radius = wp.radius * 1.15 if (wp.final and not wp.must_reach and not wp.has_action) else wp.radius
+        endpoint_radius = wp.radius * 1.8 if (wp.final and not wp.must_reach and not wp.has_action) else wp.radius
         inside = [math.dist(f["position"], wp.xy) <= endpoint_radius for f in recent]
         if all(inside):
             return ("ok", recent[-1]["captured_at"])

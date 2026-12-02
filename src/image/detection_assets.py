@@ -26,7 +26,12 @@ def write_image(path, image, params=None):
     try:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        ok, buffer = cv2.imencode(path.suffix.lower() or '.png', image, params)
+        suffix = path.suffix.lower() or '.png'
+        if params is None and suffix in ('.jpg', '.jpeg'):
+            params = [int(cv2.IMWRITE_JPEG_QUALITY), 92]
+            if hasattr(cv2, 'IMWRITE_JPEG_SAMPLING_FACTOR') and hasattr(cv2, 'IMWRITE_JPEG_SAMPLING_FACTOR_444'):
+                params += [int(cv2.IMWRITE_JPEG_SAMPLING_FACTOR), int(cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444)]
+        ok, buffer = cv2.imencode(suffix, image, params)
         if not ok:
             return False
         buffer.tofile(str(path))

@@ -334,6 +334,8 @@ function Terrain3DView({
     const sliceColBuf = gl.createBuffer()!
     const tubePosBuf = gl.createBuffer()!
     const tubeColBuf = gl.createBuffer()!
+    const corrLinePosBuf = gl.createBuffer()!
+    const corrLineColBuf = gl.createBuffer()!
     const mkPosBuf = gl.createBuffer()!
     const mkColBuf = gl.createBuffer()!
     const mkSizeBuf = gl.createBuffer()!
@@ -365,6 +367,7 @@ function Terrain3DView({
     let wpVertCount = 0
     let sliceVertCount = 0
     let tubeVertCount = 0
+    let corrLineVertCount = 0
     let mkVertCount = 0
 
     const rebuildGeometry = (exag: number, pts: RouteProfilePoint[], mks: Point3DMarker[], rScanM: number) => {
@@ -417,6 +420,8 @@ function Terrain3DView({
         const sCol: number[] = []
         const tPos: number[] = []
         const tCol: number[] = []
+        const cLinePos: number[] = []
+        const cLineCol: number[] = []
 
         for (let i = 0; i < pts.length - 1; i++) {
           const a = pts[i]
@@ -544,6 +549,26 @@ function Terrain3DView({
               pushSphere(p.x, p.y, Math.max(p.flightAlt, p.groundAlt + 1.2), rScanM)
             }
           }
+          // Crisp spherical corridor edge contour rings + 4 longitudinal boundary ribs so edges are clearly legible
+          const ringStep = Math.max(1, Math.floor(tubeRings.length / 26))
+          for (let i = 0; i < tubeRings.length; i++) {
+            const ring = tubeRings[i]
+            if (i === 0 || i === tubeRings.length - 1 || i % ringStep === 0) {
+              for (let k = 0; k < SEG; k++) {
+                const a = ring[k], b = ring[(k + 1) % SEG]
+                cLinePos.push(...a, ...b)
+                cLineCol.push(0.45, 0.88, 1.0, 0.45, 0.88, 1.0)
+              }
+            }
+            if (i < tubeRings.length - 1) {
+              const nextRing = tubeRings[i + 1]
+              for (const ribIdx of [0, Math.floor(SEG / 4), Math.floor(SEG / 2), Math.floor((3 * SEG) / 4)]) {
+                const a = ring[ribIdx % SEG], b = nextRing[ribIdx % SEG]
+                cLinePos.push(...a, ...b)
+                cLineCol.push(0.32, 0.82, 0.99, 0.32, 0.82, 0.99)
+              }
+            }
+          }
 
           // Connect ground slice top surface + thin outer side walls (same sky-cyan, single uniform color)
           for (let i = 0; i < sliceTopRows.length - 1; i++) {
@@ -591,6 +616,7 @@ function Terrain3DView({
         wpVertCount = wPos.length / 3
         sliceVertCount = sPos.length / 3
         tubeVertCount = tPos.length / 3
+        corrLineVertCount = cLinePos.length / 3
         gl.bindBuffer(gl.ARRAY_BUFFER, linePosBuf)
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lPos), gl.DYNAMIC_DRAW)
         gl.bindBuffer(gl.ARRAY_BUFFER, lineColBuf)
@@ -607,6 +633,10 @@ function Terrain3DView({
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(tPos), gl.DYNAMIC_DRAW)
         gl.bindBuffer(gl.ARRAY_BUFFER, tubeColBuf)
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(tCol), gl.DYNAMIC_DRAW)
+        gl.bindBuffer(gl.ARRAY_BUFFER, corrLinePosBuf)
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(cLinePos), gl.DYNAMIC_DRAW)
+        gl.bindBuffer(gl.ARRAY_BUFFER, corrLineColBuf)
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(cLineCol), gl.DYNAMIC_DRAW)
       }
 
       if (mks !== builtMarkers || exagChanged) {
@@ -754,6 +784,15 @@ function Terrain3DView({
         gl.disable(gl.STENCIL_TEST)
         gl.depthMask(true)
         gl.disable(gl.BLEND)
+      }
+
+      // Draw crisp spherical corridor contour rings & edge ribs
+      if (curCorr && corrLineVertCount > 0) {
+        gl.useProgram(lineProg)
+        gl.uniformMatrix4fv(gl.getUniformLocation(lineProg, 'uMvp'), false, mvp)
+        bindAttr(lineProg, 'aPos', corrLinePosBuf, 3)
+        bindAttr(lineProg, 'aCol', corrLineColBuf, 3)
+        gl.drawArrays(gl.LINES, 0, corrLineVertCount)
       }
 
       // Draw route polyline & waypoints AFTER translucent corridor so they are always crisp & never buried
@@ -1061,8 +1100,22 @@ export function Terrain3DPage() {
   const officialPointsQuery = useOfficialPoints(mapId, true)
   const quickScanItem = useConfigItem('快速扫描刷新')
   const quickScanOn = quickScanItem?.value === true
+  const patrolRoutesItem = useConfigItem('巡航航线')
+  const patrolSelectedIds = useMemo<string[]>(() => {
+    const raw = patrolRoutesItem?.value
+    if (Array.isArray(raw)) return raw.filter((v): v is string => typeof v === 'string' && v.length > 0)
+    if (typeof raw === 'string' && raw.trim()) return [raw.trim()]
+    return []
+  }, [patrolRoutesItem?.value])
 
-  const routes: Route[] = useMemo(() => routesQuery.data?.route_store?.routes ?? [], [routesQuery.data])
+  const routes: Route[] = useMemo(() => {
+    const all = routesQuery.data?.route_store?.routes ?? []
+    if (quickScanOn) {
+      const filtered = all.filter((r) => !/^10[01]0\d\d$/.test(r.id))
+      if (filtered.length > 0) return filtered
+    }
+    return all
+  }, [routesQuery.data, quickScanOn])
   const activeRouteId = routesQuery.data?.route_store?.active_route_id ?? null
   const [selectedRouteId, setSelectedRouteId] = useState<string>('')
   const [scope, setScope] = useState<ScopeMode>('route')
@@ -1070,8 +1123,8 @@ export function Terrain3DPage() {
   const [climbM, setClimbM] = useState(35)
   const [mode, setMode] = useState<ViewMode>('3d')
   const [exaggeration, setExaggeration] = useState(1.0)
-  const [tintBlend, setTintBlend] = useState(0.32)
-  const [scanRadiusM, setScanRadiusM] = useState<number>(quickScanOn ? 100 : 45)
+  const [tintBlend, setTintBlend] = useState(0)
+  const [scanRadiusM, setScanRadiusM] = useState<number>(quickScanOn ? 100 : 50)
   const [showCorridor, setShowCorridor] = useState(true)
   const [showGroundSlice, setShowGroundSlice] = useState(true)
   const [showSpawns, setShowSpawns] = useState(true)
@@ -1081,7 +1134,7 @@ export function Terrain3DPage() {
   const [textureImg, setTextureImg] = useState<HTMLImageElement | null>(null)
 
   useEffect(() => {
-    setScanRadiusM(quickScanOn ? 100 : 45)
+    setScanRadiusM(quickScanOn ? 100 : 50)
   }, [quickScanOn])
 
   const onPerf = useCallback((fps: number, ms: number) => setPerf({ fps, ms }), [])
@@ -1093,9 +1146,11 @@ export function Terrain3DPage() {
     }
     if (selectedRouteId === '__none__') return
     if (!selectedRouteId || !routes.some((r) => r.id === selectedRouteId)) {
-      setSelectedRouteId(activeRouteId && routes.some((r) => r.id === activeRouteId) ? activeRouteId : routes[0].id)
+      const patrolPick = patrolSelectedIds.find((rid) => routes.some((r) => r.id === rid))
+      const fallback = patrolPick ?? (activeRouteId && routes.some((r) => r.id === activeRouteId) ? activeRouteId : routes[0].id)
+      setSelectedRouteId(fallback)
     }
-  }, [mapId, routes, activeRouteId, selectedRouteId])
+  }, [mapId, routes, patrolSelectedIds, activeRouteId, selectedRouteId])
 
   const selectedRoute: Route | null = useMemo(
     () => (selectedRouteId && selectedRouteId !== '__none__' ? routes.find((r) => r.id === selectedRouteId) ?? null : null),
@@ -1338,9 +1393,11 @@ export function Terrain3DPage() {
             value={mapId}
             onChange={(e) => void setMapId(e.target.value)}
           >
-            {(mapsQuery.data ?? []).map((m) => (
-              <option key={m.id} value={m.id}>{m.name}</option>
-            ))}
+            {[...(mapsQuery.data ?? [])]
+              .sort((a, b) => (a.id === 'sprout_valley' ? -1 : b.id === 'sprout_valley' ? 1 : 0))
+              .map((m) => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
           </select>
           <select
             className="h-8 max-w-[220px] rounded-md border bg-background px-2 text-xs"
@@ -1448,7 +1505,7 @@ export function Terrain3DPage() {
           >
             <option value={100}>100m 实测球</option>
             <option value={78}>78m 规划宽</option>
-            <option value={45}>45m 标准</option>
+            <option value={50}>50m 标准</option>
           </select>
         </div>
         <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setResetTick((t) => t + 1)}>

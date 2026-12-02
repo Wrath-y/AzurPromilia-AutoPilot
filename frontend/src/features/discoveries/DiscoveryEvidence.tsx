@@ -363,10 +363,15 @@ export function DiscoveryEvidence({
             </Subsection>
           )}
           </details>
-          {target.kind === 'eggs' && (
-            <Subsection title="成员首帧图片">
-              <EvidenceImage mid={record.map_id} runId={record.run_id} kind="egg"
-                image={record.evidence_image} caption="此成员保存的首帧截图 · 不叠加最新观测框" />
+          {(target.kind === 'eggs' || target.kind === 'sightings') && (
+            <Subsection title="小地图首帧证据截图">
+              <EvidenceImage
+                mid={record.map_id}
+                runId={record.run_id}
+                kind={record.evidence_image_kind ?? (target.kind === 'eggs' ? 'egg' : 'special')}
+                image={record.evidence_image}
+                caption="此成员保存的小地图首帧截图 · 不叠加最新观测框"
+              />
             </Subsection>
           )}
           <details className="mt-4 text-xs">

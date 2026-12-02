@@ -1,11 +1,12 @@
-"""Sample-calibrated 8x8 BGR layout matching, without a full-icon fallback.
+"""特殊奇波图像入口：优先独立 CNN，缺少权重或显式回退时保留8×8布局基线。
 
-Coordinates are screen pixels, not precise world coordinates or creature identity.
-Caller must establish world HUD state; big-map frames are never searched.
+坐标仅为屏幕像素；调用方须先确认世界HUD，损坏模型不会静默转回颜色规则。
 """
 from dataclasses import dataclass
 from pathlib import Path
+import hashlib
 import math
+import os
 
 import cv2
 import numpy as np
@@ -29,22 +30,64 @@ class IconObservation:
 
 
 class ActualSpecialKiboDetector:
-    """Single-frame layout evidence; at most 18.75% yellow corruption is ignored.
+    """统一特殊图标入口；旧8×8基线仅用于缺权重或明确回退。
 
-    Remaining pixels must match in color AND spatial layout. An inward/outward
-    ring can obscure too much evidence: this is bounded tolerance, not immunity.
-    The (+1,-1) patch-to-icon anchor is calibrated on only the two source-fixture
-    icons. bbox describes the patch; edge support uses the historical icon size.
+    CNN确认类别与旧布局匹配分别报告来源，均只提供屏幕图标证据。
     """
     MAX_ERROR = .035  # 适度放宽容差以适应呼吸闪烁（由底部金橙底座强拓扑排除蓝羽西格尼）
     MAX_YELLOW_FRACTION = 12 / 64
 
-    def __init__(self, template_path=None):
+    def __init__(self, template_path=None, *, model_path=None):
         path = Path(template_path) if template_path else ASSET_DIR / "special_kibo_core8_source.png"
-        self.template = read_image(path)
-        if self.template is None or self.template.shape != (8, 8, 3) or self.template.dtype != np.uint8:
-            raise ValueError(f"特殊奇波8×8 BGR模板不可用，检测已禁用：{path}")
+        self.template = None
         self._templates = {}
+        self._cnn = None
+        self.cnn_enabled = False
+        self.cnn_selected = False
+        self.cnn_rejected = []
+        self.cnn_diagnostics = {}
+        # 显式 False 或环境选择 legacy 可独立回退；不改变蛋识别设置。
+        rollback = model_path is False or os.environ.get("APAP_SPECIAL_ICON_DETECTOR", "").lower() == "legacy"
+        weights = Path(model_path) if model_path not in (None, False) else path.with_name("special_kibo_cnn.npz")
+        self.cnn_status = dict(state="legacy_requested" if rollback else "weights_missing",
+            enabled=False, selected=False, effective="legacy_color+core8",
+            model_path=str(weights), model_sha256=None, version="special-icon-cnn-v1")
+        if not rollback:
+            try:
+                present = weights.exists()
+                if not present and model_path is None:
+                    from skibo.desktop import resource_root
+                    weights = resource_root() / "assets/map/special_kibo_cnn.npz"
+                    self.cnn_status["model_path"] = str(weights)
+                    present = weights.exists()
+                if present:
+                    self.cnn_selected = True
+                    self.cnn_status.update(selected=True, effective="disabled_error")
+                    if not weights.is_file() or not 0 < weights.stat().st_size <= 8_000_000:
+                        raise ValueError("特殊奇波 CNN 模型文件大小或类型无效")
+                    from src.perception.icon_cnn4 import IconCnn4Classifier
+                    from src.perception.special_icon_cnn import SpecialIconCnnDetector
+                    self.cnn_status["model_sha256"] = hashlib.sha256(weights.read_bytes()).hexdigest()
+                    classifier = IconCnn4Classifier.load(weights)
+                    self._cnn = SpecialIconCnnDetector(classifier, model_sha256=self.cnn_status["model_sha256"])
+                    self.cnn_enabled = True
+                    self.cnn_status.update(state="ready", enabled=True, effective="cnn4_special_only",
+                        classes=list(classifier.classes), probability_threshold=self._cnn.probability_threshold,
+                        margin_threshold=self._cnn.margin_threshold)
+            except Exception as exc:
+                # 损坏或不可读的现存模型明确停用该类别；不能静默走旧颜色旁路。
+                self.cnn_selected = True
+                self.cnn_status.update(state="load_error", selected=True, enabled=False,
+                    effective="disabled_error", error=f"{type(exc).__name__}: {exc}")
+        if not self.cnn_selected:
+            self.template = read_image(path)
+            if self.template is None or self.template.shape != (8, 8, 3) or self.template.dtype != np.uint8:
+                raise ValueError(f"特殊奇波8×8 BGR模板不可用，检测已禁用：{path}")
+
+    @property
+    def status(self):
+        """返回实际选择；模型只在构造阶段读盘，不在每帧重载。"""
+        return dict(self.cnn_status)
 
     def _scaled(self, scale):
         size = max(4, round(8 * scale))
@@ -53,6 +96,22 @@ class ActualSpecialKiboDetector:
         return self._templates[size]
 
     def detect(self, frame, *, world_visible=False):
+        self.cnn_rejected = []
+        self.cnn_diagnostics = {}
+        if self.cnn_selected:
+            if not self.cnn_enabled:
+                return []
+            try:
+                icons = self._cnn.detect(frame, world_visible=world_visible)
+                self.cnn_rejected = list(self._cnn.rejected)
+                self.cnn_diagnostics = dict(self._cnn.last_diagnostics)
+                self.cnn_status.update(state="ready", effective="cnn4_special_only")
+                self.cnn_status.pop("error", None)
+                return icons
+            except Exception as exc:
+                self.cnn_status.update(state="inference_error", effective="disabled_error",
+                    error=f"{type(exc).__name__}: {exc}")
+                return []
         if not world_visible or frame is None or frame.ndim != 3 or frame.shape[2] < 3:
             return []
         height, width = frame.shape[:2]

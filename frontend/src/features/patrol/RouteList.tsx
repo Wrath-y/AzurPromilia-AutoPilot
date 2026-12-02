@@ -224,7 +224,7 @@ export function RouteList({ locked, following = false }: { locked: boolean; foll
         <div className="mb-2 flex items-center justify-between gap-2">
           <span className="text-[11px] text-muted-foreground">
             {purpose === 'patrol'
-              ? (quickScanOn ? '当前显示：78m 快扫航线（旧 45m 已隐藏）' : '当前显示：45m 标准航线（78m 快扫已隐藏）')
+              ? (quickScanOn ? '当前显示：78m 快扫航线（旧 50m 已隐藏）' : '当前显示：50m 标准航线（78m 快扫已隐藏）')
               : '当前显示：采集航线'}
           </span>
           <div className="flex items-center gap-1">
@@ -369,6 +369,14 @@ export function RouteList({ locked, following = false }: { locked: boolean; foll
                   <span title={`完整编号：${id}`} className="rounded bg-muted/80 px-1.5 py-px font-mono text-[10px] text-muted-foreground">
                     {shortId}
                   </span>
+                  {route?.fingerprint && (
+                    <span
+                      title={`路线内容指纹：#${route.fingerprint}（与 APAP线路库一致即表示同一版本）`}
+                      className="rounded bg-primary/10 px-1.5 py-px font-mono text-[10px] font-medium text-primary"
+                    >
+                      #{route.fingerprint}
+                    </span>
+                  )}
                   <span>·</span>
                   <span>{route ? `${route.waypoints.length} 点` : '—'}</span>
                   {typeof duration === 'number' && duration > 0 && (

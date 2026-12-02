@@ -324,15 +324,30 @@ def _shared_egg_identity(detection, center, captured_at, *, label='egg'):
     if (type(evidence.get('track_id')) is not int or evidence['track_id'] <= 0
             or evidence.get('captured_at') != captured_at or evidence.get('center') != list(center)
             or evidence.get('image_supported') is not True
-            or evidence.get('support', {}).get('kind') not in ('strict', 'lk', 'patch')
+            or evidence.get('support', {}).get('kind') not in ('strict', 'lk', 'patch', 'neutral_glare')
             or not isinstance(history, list) or not 2 <= len(history) <= 16):
+        return None
+    support = evidence.get('support', {})
+    if support.get('kind') == 'neutral_glare' and (
+            evidence.get('neutral_supported') is not True
+            or support.get('association') != 'unique_current_glare'
+            or support.get('class_witness_renewed') is not False
+            or support.get('frame_id') != evidence.get('frame_id')
+            or support.get('captured_at') != captured_at
+            or not isinstance(evidence.get('tracking_context'), (list, tuple))
+            or not evidence.get('tracking_context')
+            or support.get('context') != evidence.get('tracking_context')):
         return None
     seen, previous = set(), -math.inf
     for row in history:
         identity, stamp = row.get('frame_id'), row.get('captured_at')
         if (not isinstance(identity, str) or not identity or identity in seen
                 or type(stamp) not in (int, float) or not math.isfinite(stamp)
-                or not previous < stamp <= captured_at or row.get('kind') not in ('strict', 'lk', 'patch')):
+                or not previous < stamp <= captured_at or row.get('kind') not in ('strict', 'lk', 'patch', 'neutral_glare')):
+            return None
+        if row.get('kind') == 'neutral_glare' and (
+                row.get('class_witness_renewed') is not False
+                or row.get('context') != evidence.get('tracking_context')):
             return None
         seen.add(identity)
         previous = stamp
@@ -493,7 +508,7 @@ def observe_egg_sightings(records, detections, frame, *, units_per_meter,
             identity = f"egg_{len(records) + 1:04d}"
             matched = {"id": identity, "classification": "egg", "detector_version": 2,
                 "source": source, "first_seen": now, "observations": 0,
-                "image": f"egg_evidence/{identity}.png", "first_screen_xy": list(center),
+                "image": f"egg_evidence/{identity}.jpg", "first_screen_xy": list(center),
                 "first_icon": deepcopy(fields["icon"]), "image_timestamp": now,
                 "first_observation": deepcopy(fields)}
             records.append(matched)
@@ -567,10 +582,9 @@ class SpecialKiboSightings:
         One frame per new identity is kept in memory, never one per observation.
         A later/better coordinate anchor does not overwrite the first raw image.
         """
-        for identity, (full_frame, minimap) in list(self._pending_evidence.items()):
+        for identity, (_full_frame, minimap) in list(self._pending_evidence.items()):
             try:
-                if (not write_image(self.directory / f"{identity}_world.png", full_frame)
-                        or not write_image(self.directory / f"{identity}_minimap.png", minimap)):
+                if not write_image(self.directory / f"{identity}_minimap.jpg", minimap):
                     raise OSError("特殊图标证据截图写入失败")
             except (OSError, cv2.error) as exc:
                 self.write_error = str(exc)
@@ -674,12 +688,12 @@ class SpecialKiboSightings:
                 (cx, cy), _ = minimap_icon_geometry(width, height)
                 radius = 110 * scale
                 roi = frame[max(0, int(cy-radius)):int(cy+radius), max(0, int(cx-radius)):int(cx+radius)]
-                self._pending_evidence[identity] = (frame.copy(), roi.copy())
+                self._pending_evidence[identity] = (None, roi.copy())
                 matched = {"id": identity, "first_seen": now, "observations": 0,
                     "classification": "special_kibo_candidate", "detector_version": 2,
                     "source": "minimap", "first_icon": deepcopy(fields["icon"]), "image_timestamp": now,
                     "suspected": not bool(confirmed),
-                    "images": {"world": f"{identity}_world.png", "minimap": f"{identity}_minimap.png"}}
+                    "images": {"minimap": f"{identity}_minimap.jpg"}}
                 self.records.append(matched)
                 new.append(identity)
             anchor_pos = candidate_ids[0]["position"] if (projection.coordinate_eligible and candidate_ids) else None

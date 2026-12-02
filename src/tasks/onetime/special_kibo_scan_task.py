@@ -3850,13 +3850,15 @@ class SpecialKiboScanTask(BaseGameTask):
         self._patrol_tp_city_select_pending = self._patrol_tp_needs_city_select(tp)
         self._patrol_drag_start_used = 0  # 每个新 TP 目标从默认起点重新轮换
         panel_dismissals = 0  # 关了又弹视为签名误检或面板异常，快速停止
+        tp_max_landing_m = 260.0 if tp.get('kind') == 'boss' else 150.0
+        tp_max_landing_units = tp_max_landing_m * self._patrol_units
         tp_store, cached = None, None
         try:
             tp_store = TPObservationStore(self.storage_root / OUTPUT_DIR / 'tp_observations.json')
             if getattr(self, '_patrol_recovery_launch', None) is None:
                 cached = tp_store.lookup(self._patrol_map_id, tp,
                     camera_id=self._wasd_context.camera_id,
-                    max_landing_distance=90*self._patrol_units)
+                    max_landing_distance=tp_max_landing_units)
         except (OSError, ValueError, TypeError) as exc:
             self.log_info(f"TP landing cache unavailable; measuring arrival instead: {exc}")
         self._first_report['teleport']['arrival_cache_available'] = cached is not None
@@ -4051,8 +4053,9 @@ class SpecialKiboScanTask(BaseGameTask):
                 "source": resolution.source, "accepted": True, "detail": resolution.detail}
             arrived, error = self._patrol_observe_with_retry("teleport_arrival",
                                                              attempts=3, leave_map_open=False)
-            if arrived.position.distance_to(position)+error > 90*self._patrol_units:
-                raise NavigationError("TP 落地标记不在所选 TP 附近；原地停止")
+            if arrived.position.distance_to(position)+error > tp_max_landing_units:
+                dist_m = (arrived.position.distance_to(position) + error) / max(1e-6, self._patrol_units)
+                raise NavigationError(f"TP 落地标记不在所选 TP 附近（偏离 {dist_m:.0f}m > 上限 {tp_max_landing_m:.0f}m）；原地停止")
             self._patrol_arrival_heading = resolution.heading
             self._patrol_heading_quality = {
                 "source": resolution.source, "accepted": True,
@@ -4074,8 +4077,9 @@ class SpecialKiboScanTask(BaseGameTask):
         else:
             arrived, error = self._patrol_observe_with_retry("teleport_arrival",
                                                              attempts=3, leave_map_open=False)
-        if arrived.position.distance_to(position)+error > 90*self._patrol_units:
-            raise NavigationError("TP 落地标记不在所选 TP 附近；原地停止")
+        if arrived.position.distance_to(position)+error > tp_max_landing_units:
+            dist_m = (arrived.position.distance_to(position) + error) / max(1e-6, self._patrol_units)
+            raise NavigationError(f"TP 落地标记不在所选 TP 附近（偏离 {dist_m:.0f}m > 上限 {tp_max_landing_m:.0f}m）；原地停止")
         self._first_report["teleport"].update(status="arrival marker verified",
             heading_deg=self._patrol_arrival_heading, heading_quality=self._patrol_heading_quality,
             landing_frame_id=arrived.frame_id, arrival_source='bigmap_player_marker', arrival_visual_verified=True)
@@ -7490,12 +7494,31 @@ class SpecialKiboScanTask(BaseGameTask):
                                     verified_pts.append((float(pos[0]), float(pos[1])))
                         if len(verified_pts) >= 3 and getattr(self, '_patrol_map_id', None):
                             det_eggs = []
+                            current_run_id = str(report.get('run_id') or '')
+                            run_started = report.get('started_at')
                             for rec in getattr(getattr(self, '_discoveries', None), 'eggs', ()) or ():
                                 if isinstance(rec, dict):
-                                    est = rec.get('world_estimate') or rec.get('position')
-                                    if isinstance(est, (list, tuple)) and len(est) == 2 and all(isinstance(v, (int, float)) for v in est):
-                                        det_eggs.append((float(est[0]), float(est[1])))
-                            known = ViewerData(self.storage_root).all_eggs(self._patrol_map_id).get('groups') or []
+                                    for est in (
+                                        rec.get('world_estimate'),
+                                        rec.get('position'),
+                                        (rec.get('fixed_site_binding') or {}).get('position'),
+                                        (rec.get('fixed_site_association') or {}).get('position'),
+                                    ):
+                                        if isinstance(est, (list, tuple)) and len(est) == 2 and all(isinstance(v, (int, float)) for v in est):
+                                            det_eggs.append((float(est[0]), float(est[1])))
+                            raw_known = ViewerData(self.storage_root).all_eggs(self._patrol_map_id).get('groups') or []
+                            # 本趟巡航刚刚观测到的蛋绝不能被同一趟结算误标为“已消失”
+                            known = []
+                            for g in raw_known:
+                                if current_run_id and (
+                                    str(g.get('run_id') or '') == current_run_id
+                                    or any(str(m.get('run_id') or '') == current_run_id for m in (g.get('members') or ()))
+                                ):
+                                    continue
+                                if isinstance(run_started, (int, float)) and isinstance(g.get('last_seen'), (int, float)):
+                                    if float(g['last_seen']) >= float(run_started):
+                                        continue
+                                known.append(g)
                             vanished_n = evaluate_patrol_egg_vanish(
                                 self.storage_root, self._patrol_map_id,
                                 float(getattr(self, '_patrol_units', 3.2768) or 3.2768),

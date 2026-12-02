@@ -1407,13 +1407,18 @@ class AutopilotPatrolRunner:
                     if journal is not None and getattr(journal, 'site_binding_enabled', False):
                         journal.drain_binding_fixes()
                         self._optional_world_range(frame, source_context, journal, submit=False)
+                    sp = getattr(self, '_scan_pulse', None)
+                    now_pulse = self.clock.perf_counter()
+                    in_ripple = bool(sp is not None and sp.in_ripple_window(now_pulse))
                     if paired_mode:
                         # 识别与定位共享主线程选源，定位失败不阻断类别跟踪。
                         pairing = journal.report.setdefault('discovery_frame_pairing',
                             dict(version='shared-source-sampling-v3', captured_frames=0,
-                                 skipped_cadence=0, skipped_stale=0))
-                        now = self.clock.perf_counter()
-                        if not 0 <= now - stamp <= .6:
+                                 skipped_cadence=0, skipped_stale=0, skipped_ripple=0))
+                        now = now_pulse
+                        if in_ripple:
+                            pairing['skipped_ripple'] = pairing.get('skipped_ripple', 0) + 1
+                        elif not 0 <= now - stamp <= .6:
                             pairing['skipped_stale'] += 1
                         elif ((source_context is not None
                                and source_context.get('discovery_sample') is False)
@@ -1429,7 +1434,7 @@ class AutopilotPatrolRunner:
                             pairing.update(captured_frames=pairing['captured_frames']+1,
                                 last_frame_id=(source_context or {}).get('frame_id'), captured_at=stamp,
                                 consumed_age_seconds=now-stamp)
-                    else:
+                    elif not in_ripple:
                         kwargs = {} if source_context is None else {'source_context': source_context}
                         task._special_capture(frame, pose=pose, pose_error=pose_error, pose_verified=False,
                                               frame_stamp=stamp, **kwargs)

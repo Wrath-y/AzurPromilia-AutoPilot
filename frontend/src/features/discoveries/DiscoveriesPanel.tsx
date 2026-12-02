@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
 import { useRefreshCycle } from '@/lib/useRefreshCycle'
 import { DiscoveryEvidence } from './DiscoveryEvidence'
+import { EvidenceImage } from './EvidenceImage'
 import { TrialDiscoverySection } from './TrialDiscoverySection'
 import { FixedEggCatalogSection } from './FixedEggCatalogSection'
 import { classificationLabel, discoveryKey, discoveryLocationSummary, discoveryStateLabel, evidenceRecords, excludedEvidence, type EvidenceTarget } from './evidence'
@@ -116,6 +117,8 @@ export function DiscoveriesPanel() {
   const setSelected = useUi((state) => state.selectDiscovery)
   const [message, setMessage] = useState('')
   const [kindFilter, setKindFilter] = useState<'all' | 'sightings' | 'eggs'>('all')
+  const [previewKey, setPreviewKey] = useState<string | null>(null)
+  const [hoverPreviewKey, setHoverPreviewKey] = useState<string | null>(null)
   const busy = useEngine((state) => !state.connected || isTaskActive(state.snapshot))
   const [confirming, setConfirming] = useState(false)
   const context = useRef({ mid, sightings: sightings.data, eggs: eggs.data })
@@ -307,6 +310,18 @@ export function DiscoveriesPanel() {
                     )}
                   </div>
                   <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    {item.evidence_image?.status === 'available' && (item.evidence_run_id ?? item.run_id) && (
+                      <Button
+                        size="sm"
+                        variant={previewKey === `loc:${key}` ? 'secondary' : 'ghost'}
+                        className="mr-auto h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                        onMouseEnter={() => setHoverPreviewKey(`loc:${key}`)}
+                        onMouseLeave={() => setHoverPreviewKey((prev) => (prev === `loc:${key}` ? null : prev))}
+                        onClick={() => setPreviewKey((prev) => (prev === `loc:${key}` ? null : `loc:${key}`))}
+                      >
+                        {previewKey === `loc:${key}` ? '收起截图' : '截图证据'}
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="outline"
@@ -326,6 +341,19 @@ export function DiscoveriesPanel() {
                       已捕获
                     </Button>
                   </div>
+                  {(selected === key || previewKey === `loc:${key}` || hoverPreviewKey === `loc:${key}`)
+                    && item.evidence_image?.status === 'available'
+                    && (item.evidence_run_id ?? item.run_id) && (
+                    <div className="pt-1" onClick={(e) => e.stopPropagation()}>
+                      <EvidenceImage
+                        mid={mid}
+                        runId={item.evidence_run_id ?? item.run_id}
+                        kind={item.evidence_image_kind ?? (kind === 'eggs' ? 'egg' : 'special')}
+                        image={item.evidence_image}
+                        compact
+                      />
+                    </div>
+                  )}
                 </div>
               )
             })}
@@ -528,8 +556,45 @@ export function DiscoveriesPanel() {
                 </span>
                 <span className="mt-1.5 flex items-center justify-between border-t border-border/40 pt-1.5 text-[11px] text-muted-foreground tabular-nums">
                   <span>{item.observations} 次观测</span>
-                  <span>{stamp(item.last_seen)}</span>
+                  <span className="flex items-center gap-2">
+                    {item.evidence_image?.status === 'available' && (item.evidence_run_id ?? item.run_id) && (
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        onMouseEnter={() => setHoverPreviewKey(`arc:${key}`)}
+                        onMouseLeave={() => setHoverPreviewKey((prev) => (prev === `arc:${key}` ? null : prev))}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setPreviewKey((prev) => (prev === `arc:${key}` ? null : `arc:${key}`))
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            setPreviewKey((prev) => (prev === `arc:${key}` ? null : `arc:${key}`))
+                          }
+                        }}
+                        className="rounded border border-border/70 bg-muted/60 px-1.5 py-0.5 text-[10px] text-foreground hover:bg-muted"
+                      >
+                        {previewKey === `arc:${key}` ? '收起截图' : '截图'}
+                      </span>
+                    )}
+                    <span>{stamp(item.last_seen)}</span>
+                  </span>
                 </span>
+                {(selected === key || previewKey === `arc:${key}` || hoverPreviewKey === `arc:${key}`)
+                  && item.evidence_image?.status === 'available'
+                  && (item.evidence_run_id ?? item.run_id) && (
+                  <div className="mt-2" onClick={(e) => e.stopPropagation()}>
+                    <EvidenceImage
+                      mid={mid}
+                      runId={item.evidence_run_id ?? item.run_id}
+                      kind={item.evidence_image_kind ?? (kind === 'eggs' ? 'egg' : 'special')}
+                      image={item.evidence_image}
+                      compact
+                    />
+                  </div>
+                )}
               </button>
             )
           })}

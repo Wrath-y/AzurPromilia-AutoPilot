@@ -5,7 +5,7 @@ from copy import deepcopy
 import hashlib
 import json
 
-VERSION = 'optimization-registry-v17'
+VERSION = 'optimization-registry-v18'
 ORDINARY_ALTITUDE_KEY = 'AA普通升降准入'
 STOPPED_REJOIN_KEY = 'AA停车接回'
 # 旧版全局设置不参与选择或配置指纹；不修改磁盘上的旧配置。
@@ -43,6 +43,18 @@ def _legacy(version):
 
 def _off():
     return _variant('off', '关闭', 'off-v1', status='baseline', benefit='不运行额外计算', cost='不生成影子比较')
+
+
+# 模型资源选择不新增界面配置项，也不改变原蛋识别设置；实际生效信息由 Journal 记录。
+SPECIAL_ICON_CLASSIFIER = dict(
+    id='special_icon_classifier', mode='live', selection='adjacent_model_or_explicit_legacy',
+    rollback='ActualSpecialKiboDetector(model_path=False) / APAP_SPECIAL_ICON_DETECTOR=legacy',
+    variants=[_legacy('special-color-core8-v77'), _variant('cnn4', '特殊奇波四分类CNN',
+        'special-icon-cnn-v1', expected=1, measured=None,
+        benefit='局部提案统一经四分类模型确认，阻断旧颜色旁路与同帧明确其他类别续票',
+        cost='新增有界CPU批量推理；依赖本地模型，损坏时停用特殊类别；低置信暗帧仍未知',
+        evidence='tests/test_special_icon_cnn_runtime.py',
+        scope='离线接线合同；模型样本和独立留出回放另行记录，不代表实机验收')])
 
 
 # 输入轨专用合同：由轨型及已验来源选择，不向 AA 或编辑器增加配置项。
@@ -319,7 +331,8 @@ def catalog():
         item['reference_ids'] = []
     return dict(version=VERSION, score_scale=dict(min=-2, max=2,
         description='工程估计：-2明显负收益、-1可能负收益、0未见净收益/基准、+1局部收益、+2较大收益；实测null为未测'),
-        modules=modules, references=[], reference_scope='')
+        modules=modules, references=[], reference_scope='',
+        resource_selected_modules=[deepcopy(SPECIAL_ICON_CLASSIFIER)])
 
 
 def snapshot(config, *, scheme_id, perception_mode='existing'):

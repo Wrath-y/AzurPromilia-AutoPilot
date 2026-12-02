@@ -1615,10 +1615,43 @@ class Api:
             raise KeyError(mid)
         return viewer
 
+    def _route_fingerprint(self, route: dict) -> str:
+        import hashlib
+        wps = route.get('waypoints') if isinstance(route, dict) else None
+        if not isinstance(wps, list) or not wps:
+            return ''
+        norm = []
+        for w in wps:
+            if not isinstance(w, dict):
+                continue
+            acts = []
+            for a in (w.get('actions') or []):
+                if not isinstance(a, dict):
+                    continue
+                sec = a.get('seconds')
+                sec_v = round(float(sec), 2) if isinstance(sec, (int, float)) else None
+                acts.append([str(a.get('kind') or ''), sec_v, str(a.get('mode') or '')])
+            norm.append([
+                round(float(w.get('x', 0.0)), 1),
+                round(float(w.get('y', 0.0)), 1),
+                bool(w.get('must_reach', False)),
+                round(float(w.get('altitude_seconds', 0.0) or 0.0), 2),
+                acts,
+            ])
+        return hashlib.sha256(json.dumps(norm, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()[:8].upper()
+
     def _route_result(self, store):
-        # 不向浏览器暴露 save_routes 附带的本机走廊图路径。
+        # 不向浏览器暴露 save_routes 附带的本机走廊图路径；附加只读内容指纹便于与线路库核对。
+        routes_out = []
+        for r in (store.get('routes') or []):
+            if isinstance(r, dict):
+                item = dict(r)
+                item['fingerprint'] = self._route_fingerprint(r)
+                routes_out.append(item)
+            else:
+                routes_out.append(r)
         return {'ok': True, 'readonly': self.readonly, 'route_store': {
-            'active_route_id': store['active_route_id'], 'routes': store['routes']}}
+            'active_route_id': store['active_route_id'], 'routes': routes_out}}
 
     def route_store(self, mid):
         return self._route_result(self._route_viewer(mid).route_store_state(mid))
@@ -1629,7 +1662,8 @@ class Api:
                 raise ValueError(error)
             if self.readonly:
                 return {'ok': True, 'readonly': True}
-            return self._route_result(self._route_viewer(mid).save_routes(mid, route, activate))
+            clean_route = {k: v for k, v in route.items() if k != 'fingerprint'} if isinstance(route, dict) else route
+            return self._route_result(self._route_viewer(mid).save_routes(mid, clean_route, activate))
 
     def set_active(self, mid, route_id):
         with self._lock:

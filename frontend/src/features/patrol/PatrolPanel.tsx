@@ -98,7 +98,7 @@ export function PatrolPanel() {
       subtitle={mapName}
       actions={
         <div className="flex items-center gap-1.5">
-          <Tip content={quickScanOn ? '快速扫描已开启：水平巡航 1/2/3 轮切刷新，地图按 78m 宽走廊显示（点击切回 45m）' : '点击开启快速扫描（78m 宽走廊 + 1/2/3 轮切刷新）'}>
+          <Tip content={quickScanOn ? '快速扫描已开启：水平巡航 1/2/3 轮切刷新，地图按 78m 宽走廊显示（点击切回 50m）' : '点击开启快速扫描（78m 宽走廊 + 1/2/3 轮切刷新）'}>
             <button
               type="button"
               disabled={locked || readonly || configPending || !quickScan}
@@ -110,7 +110,7 @@ export function PatrolPanel() {
               }`}
             >
               <Zap className="size-3" />
-              {quickScanOn ? '快扫 78m' : '标准 45m'}
+              {quickScanOn ? '快扫 78m' : '标准 50m'}
             </button>
           </Tip>
           <FocusRoutes following={following} />

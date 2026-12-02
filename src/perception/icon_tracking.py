@@ -17,7 +17,7 @@ from src.image.actual_special_kibo import IconObservation
 from src.image.minimap_special_icon import minimap_icon_edge_clamped, minimap_icon_geometry
 
 
-VERSION = "shared-icon-lk-v2"
+VERSION = "shared-icon-lk-v3-neutral"
 
 
 @dataclass(frozen=True)
@@ -45,6 +45,8 @@ class _Track:
     witness_frame_id: str
     witness_captured_at: float
     source_history: list = field(default_factory=list)
+    flicker_history: list = field(default_factory=list)
+    neutral_seen: bool = False
     confirmed: bool = False
     dormant: bool = False
     strong_witness: bool = True
@@ -272,12 +274,105 @@ class SharedIconTracker:
                      if i != j and math.dist(item[1], other[1]) <= self.NEIGHBOR_GATE}
         return [c for i, c in enumerate(candidates) if i not in ambiguous], candidates, ambiguous, rejected
 
+    def _neutral_measurements(self, observations, *, frame_id, stamp, candidates, diagnostics):
+        """中性光斑只延续已确认类别；当前中心来自本帧，类别证据时间绝不刷新。"""
+        rows = []
+        for row in list(observations)[:24]:
+            try:
+                center = tuple(map(float, row['center']))
+                if (row.get('status') != 'ambiguous_glare' or row.get('class_witness') is not False
+                        or row.get('frame_id') != frame_id or row.get('captured_at') != stamp
+                        or len(center) != 2 or not self._plausible(center)):
+                    continue
+            except (TypeError, ValueError, KeyError, OverflowError):
+                continue
+            rows.append(center)
+        diagnostics['neutral_pending'] = [dict(center=list(center), frame_id=frame_id,
+            captured_at=stamp, class_witness=False) for center in rows]
+        if self._last_stamp is None or stamp-self._last_stamp > self.MAX_SOURCE_GAP:
+            return {}
+        tracks = [track for track in self._tracks if stamp-track.witness_captured_at <= self.WITNESS_TTL]
+        links = {track.track_id: [i for i, center in enumerate(rows)
+                                  if math.dist(track.center, center) <= self.ASSOCIATION_GATE]
+                 for track in tracks}
+        measured = {}
+        for track in tracks:
+            indices = links[track.track_id]
+            if not track.confirmed or not track.strong_witness or len(indices) != 1:
+                continue
+            index = indices[0]
+            if sum(index in other for other in links.values()) != 1:
+                continue
+            center = rows[index]
+            # 相邻不同类别或当前相反类别仍须保守拒绝，不能用光斑决定类别赢家。
+            if any(other.track_id != track.track_id and other.label != track.label
+                   and math.dist(center, other.center) <= 18. for other in tracks):
+                continue
+            if any(label != track.label and math.dist(center, xy) <= 18.
+                   for label, xy, _ in candidates):
+                continue
+            measured[track.track_id] = (center, dict(kind='neutral_glare', association='unique_current_glare',
+                step_px=math.dist(center, track.center), class_witness_renewed=False,
+                frame_id=frame_id, captured_at=stamp, context=list(self._context)))
+            diagnostics['neutral_pending'][index].update(track_id=track.track_id, label=track.label,
+                                                        status='existing_identity_supported')
+        return measured
+
+    @staticmethod
+    def _sample_flicker(frame, center, stamp):
+        try:
+            h, w = frame.shape[:2]
+            cx, cy = int(round(float(center[0]))), int(round(float(center[1])))
+            x0, y0 = max(0, cx - 8), max(0, cy - 8)
+            x1, y1 = min(w, cx + 9), min(h, cy + 9)
+            patch = frame[y0:y1, x0:x1, :3]
+            if patch.size == 0:
+                return None
+            hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+            v = hsv[:, :, 2].astype(np.float32)
+            s = hsv[:, :, 1].astype(np.float32)
+            return (float(stamp), float(v.mean()), float(np.percentile(v, 90)),
+                    float(v.max()), float(np.mean((v >= 215) & (s <= 80))))
+        except Exception:
+            return None
+
+    @staticmethod
+    def _flicker_summary(track):
+        hist = getattr(track, "flicker_history", None) or []
+        if not hist:
+            return {"samples": 0, "span_s": 0.0, "v_mean_range": 0.0, "v_p90_range": 0.0,
+                    "v_max_peak": 0.0, "white_range": 0.0, "white_max": 0.0,
+                    "neutral_seen": bool(getattr(track, "neutral_seen", False)),
+                    "static_no_flicker": False}
+        span = float(hist[-1][0] - hist[0][0])
+        v_means = [r[1] for r in hist]
+        v_p90s = [r[2] for r in hist]
+        v_maxs = [r[3] for r in hist]
+        whites = [r[4] for r in hist]
+        v_mean_r = max(v_means) - min(v_means)
+        v_p90_r = max(v_p90s) - min(v_p90s)
+        v_max_p = max(v_maxs)
+        w_r = max(whites) - min(whites)
+        w_max = max(whites)
+        neutral_seen = bool(getattr(track, "neutral_seen", False))
+        # 静态无闪烁地面特征：持续 >=4 帧且 >=1.35s（大于游戏 1.1s 完整闪烁周期）未见中性强白闪光、无亮度起伏且无高亮白核
+        static_no_flicker = (
+            len(hist) >= 4 and span >= 1.35 and not neutral_seen
+            and v_p90_r < 14.0 and v_mean_r < 10.0 and w_r < 0.03 and w_max < 0.05 and v_max_p < 230.0
+        )
+        return {"samples": len(hist), "span_s": round(span, 3),
+                "v_mean_range": round(v_mean_r, 1), "v_p90_range": round(v_p90_r, 1),
+                "v_max_peak": round(v_max_p, 1), "white_range": round(w_r, 3),
+                "white_max": round(w_max, 3), "neutral_seen": neutral_seen,
+                "static_no_flicker": static_no_flicker}
+
     @staticmethod
     def _entry(track, frame_id, stamp, support, status):
-        return {"track_id": track.track_id, "label": track.label, "status": status,
+        entry = {"track_id": track.track_id, "label": track.label, "status": status,
                 "class_confirmed": track.confirmed, "flow_supported": support["kind"] == "lk",
                 "patch_supported": support["kind"] == "patch",
-                "image_supported": support["kind"] in ("strict", "lk", "patch"),
+                "neutral_supported": support["kind"] == "neutral_glare",
+                "image_supported": support["kind"] in ("strict", "lk", "patch", "neutral_glare"),
                 "identity_retained": track.dormant, "weak_only": not track.strong_witness,
                 "witness_strength": "strong" if track.strong_witness else "weak",
                 "measurement_frame_id": track.source_history[-1]["frame_id"],
@@ -287,9 +382,12 @@ class SharedIconTracker:
                 "witness_captured_at": track.witness_captured_at,
                 "source_history": [{**v, "center": list(v["center"])} for v in track.source_history],
                 "support": dict(support)}
+        if track.label in ("special", "egg"):
+            entry["flicker_evidence"] = SharedIconTracker._flicker_summary(track)
+        return entry
 
     def update(self, frame, *, frame_id: str, captured_at: float, context: tuple,
-               specials: list, eggs: list) -> TrackingResult:
+               specials: list, eggs: list, neutral=()) -> TrackingResult:
         """用源 ID/时间去重及拒绝倒退；实时 stale 由生产 Journal 在调用前把关。"""
         if not isinstance(context, tuple):
             raise TypeError("context 必须是 tuple")
@@ -333,10 +431,14 @@ class SharedIconTracker:
         candidates, all_candidates, ambiguous, rejected = self._candidates(specials, eggs)
         diagnostics["rejected_candidates"] = rejected
         diagnostics["ambiguous_candidates"] = len(ambiguous)
+        neutral_support = self._neutral_measurements(neutral, frame_id=frame_id, stamp=stamp,
+                                                    candidates=all_candidates, diagnostics=diagnostics)
         flows, lost = {}, {}
         for track in self._tracks:
             if stamp-track.witness_captured_at > self.WITNESS_TTL:
                 lost[track.track_id] = "witness_expired"
+            elif track.track_id in neutral_support:
+                flows[track.track_id] = neutral_support[track.track_id]
             elif not track.strong_witness:
                 lost[track.track_id] = "weak_requires_strict"
             elif track.dormant:
@@ -396,9 +498,10 @@ class SharedIconTracker:
                    for i, c in enumerate(all_candidates)):
                 lost[track.track_id] = "class_or_candidate_conflict"
         # 关联必须双向唯一；禁止最近邻贪心把一个候选分配给两条轨迹。
-        links = {tid: [i for i, c in enumerate(candidates)
-                       if math.dist(center, c[1]) <= self.ASSOCIATION_GATE]
-                 for tid, (center, _) in flows.items() if tid not in lost}
+        links = {tid: ([] if support['kind'] == 'neutral_glare' else
+                       [i for i, c in enumerate(candidates)
+                        if math.dist(center, c[1]) <= self.ASSOCIATION_GATE])
+                 for tid, (center, support) in flows.items() if tid not in lost}
         for tid, indices in links.items():
             if len(indices) > 1 or any(sum(i in v for v in links.values()) > 1 for i in indices):
                 lost[tid] = "association_ambiguity"
@@ -440,7 +543,7 @@ class SharedIconTracker:
             track.center, track.observation = center, observation
             track.dormant = False
             track.confirmed = True
-            self._record(track, frame_id, stamp, support)
+            self._record(track, frame_id, stamp, support, frame=frame)
             track.points = self._corners(gray, center, observation)
             active.append(track)
             output = observation
@@ -449,6 +552,7 @@ class SharedIconTracker:
             (result.specials if track.label == "special" else result.eggs).append(output)
             result.evidence[track.label].append(self._entry(
                 track, frame_id, stamp, support,
+                "neutral_supported" if support["kind"] == "neutral_glare" else
                 "flow_supported" if support["kind"] in ("lk", "patch") else "class_confirmed"))
         for i, (label, center, observation) in enumerate(candidates):
             if i in used or i in blocked:
@@ -463,7 +567,7 @@ class SharedIconTracker:
                            self._corners(gray, center, observation), frame_id, stamp)
             track.strong_witness = label == "egg" or getattr(observation, "mode", "clear") == "clear"
             self._next_id += 1
-            self._record(track, frame_id, stamp, {"kind": "strict"})
+            self._record(track, frame_id, stamp, {"kind": "strict"}, frame=frame)
             active.append(track)
             diagnostics["pending"].append(self._entry(track, frame_id, stamp, {"kind": "strict"}, "pending"))
         self._tracks, self._gray = active, gray
@@ -473,7 +577,21 @@ class SharedIconTracker:
         diagnostics["stored_corners"] = sum(0 if t.points is None else len(t.points) for t in active)
         return result
 
-    def _record(self, track, frame_id, stamp, support):
+    def _record(self, track, frame_id, stamp, support, *, frame=None):
         track.source_history.append({"frame_id": frame_id, "captured_at": stamp,
                                      "center": list(track.center), "kind": support["kind"]})
-        track.source_history[:] = track.source_history[-self.HISTORY_LIMIT:]
+        if support['kind'] == 'neutral_glare':
+            track.neutral_seen = True
+            track.source_history[-1].update(class_witness_renewed=False, context=list(self._context))
+        if track.label in ("special", "egg") and frame is not None:
+            sample = self._sample_flicker(frame, track.center, stamp)
+            if sample is not None:
+                track.flicker_history.append(sample)
+                if len(track.flicker_history) > self.HISTORY_LIMIT:
+                    track.flicker_history[:] = track.flicker_history[-self.HISTORY_LIMIT:]
+        if len(track.source_history) > self.HISTORY_LIMIT:
+            witness = next((row for row in track.source_history if row['frame_id'] == track.witness_frame_id
+                            and row['captured_at'] == track.witness_captured_at and row['kind'] == 'strict'), None)
+            track.source_history[:] = track.source_history[-self.HISTORY_LIMIT:]
+            if witness is not None and witness not in track.source_history:
+                track.source_history[:] = [witness, *track.source_history[-(self.HISTORY_LIMIT-1):]]

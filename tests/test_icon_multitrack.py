@@ -117,7 +117,7 @@ class MultiIconTrackingTests(unittest.TestCase):
         self.assertEqual([row['observations'] for row in journal.eggs], [2, 2])
         self.assertTrue(all(row['coordinate_anchor'] is None for row in journal.eggs))
         self.assertTrue(all('shared_icon_tracking' in row for row in journal.eggs))
-        self.assertEqual(journal.report['shared_icon_tracking']['version'], 'shared-icon-multi-v1')
+        self.assertEqual(journal.report['shared_icon_tracking']['version'], MultiIconTracker.VERSION)
 
     def test_invalid_identity_cannot_shortcut_old_record_matching(self):
         frame = _frame([(110., 90.)])

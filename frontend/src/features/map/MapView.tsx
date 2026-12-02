@@ -1,5 +1,6 @@
 import { actionDescription, altitudeAction, isRecordedRoute } from '@/lib/route-departure'
 import { moveRecordedPoint } from '@/lib/recorded-edit'
+import { api } from '@/lib/api'
 import { isTaskActive } from '@/lib/patrol-state'
 import { recordedMarkers, routePaths } from '@/lib/route-geometry'
 import L from 'leaflet'
@@ -874,52 +875,106 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
         if (siteId && drawnSites.has(siteId)) continue
         if (siteId) drawnSites.add(siteId)
         const siteCount = siteId ? visibleGroups.filter((other) => other.fixed_site_id === siteId).length : 1
-        const doubtful = Boolean(item.suspected || !isLoc)
+        const isUnknownFlash = (item as { classification?: string }).classification === 'unknown_flashing'
+        const isSuspected = !isUnknownFlash && (!isLoc || Boolean(item.suspected) || Boolean((item as { boss_suspect?: unknown }).boss_suspect))
         const el = document.createElement('span')
         el.className = `map-discovery map-discovery-marker ${key === 'eggs' ? 'map-egg' : ''}`
         el.style.borderColor =
-          key === 'eggs' ? color('eggs') : isFresh(item, refreshCycle) ? '#fb923c' : '#fdba74'
-        if (!isLoc) {
-          el.style.opacity = '0.55'
+          isUnknownFlash ? '#f59e0b' : key === 'eggs' ? color('eggs') : isFresh(item, refreshCycle) ? '#fb923c' : '#fdba74'
+        if (isSuspected || isUnknownFlash) {
+          el.style.opacity = isUnknownFlash ? '0.88' : '0.55'
           el.style.borderStyle = 'dashed'
         }
-        if (isLoc && key === 'sightings' && isFresh(item, refreshCycle))
+        if (isLoc && !isSuspected && key === 'sightings' && isFresh(item, refreshCycle) && !isUnknownFlash)
           el.style.boxShadow = '0 0 0 2px rgba(251, 146, 60, 0.45), 0 2px 6px rgba(0, 0, 0, 0.28)'
-        el.textContent = key === 'eggs' ? '◇' : doubtful ? '?' : '!'
-        void portraitSource(key === 'eggs' ? 'egg' : 'special').then((url) => {
-          if (cancelledIcons || !url) return
-          const image = document.createElement('img')
-          image.src = url; image.alt = key === 'eggs' ? '奇波蛋' : '特殊奇波'
-          image.width = 22; image.height = 22
-          el.replaceChildren(image)
-          if (!isLoc) {
-            const q = document.createElement('span')
-            q.textContent = '?'
-            q.className = 'absolute -right-1 -top-1 rounded-full bg-warning px-1 text-[10px] font-bold text-warning-foreground'
-            el.style.position = 'relative'; el.append(q)
-          } else if (siteCount > 1) {
-            const badge = document.createElement('span')
-            badge.textContent = String(siteCount)
-            badge.className = 'absolute -right-1 -top-1 rounded-full bg-primary px-1 text-[10px] text-primary-foreground'
-            el.style.position = 'relative'; el.append(badge)
-          }
-        })
-        const candidateSpecies = isLoc && key === 'sightings' ? speciesForDiscovery(geometry, item.fixed_site_id, pos, item.fixed_site_label) : []
+        if (isUnknownFlash) {
+          el.textContent = '?'
+          el.style.fontWeight = '700'
+          el.style.fontSize = '15px'
+          el.style.color = '#f59e0b'
+          el.style.background = 'rgba(24, 24, 27, 0.78)'
+        } else {
+          el.textContent = key === 'eggs' ? '◇' : isSuspected ? '?' : '!'
+          void portraitSource(key === 'eggs' ? 'egg' : 'special').then((url) => {
+            if (cancelledIcons || !url) return
+            const image = document.createElement('img')
+            image.src = url; image.alt = key === 'eggs' ? '奇波蛋' : '特殊奇波'
+            image.width = 22; image.height = 22
+            el.replaceChildren(image)
+            if (isSuspected) {
+              const q = document.createElement('span')
+              q.textContent = '?'
+              q.className = 'absolute -right-1 -top-1 rounded-full bg-warning px-1 text-[10px] font-bold text-warning-foreground'
+              el.style.position = 'relative'; el.append(q)
+            } else if (siteCount > 1) {
+              const badge = document.createElement('span')
+              badge.textContent = String(siteCount)
+              badge.className = 'absolute -right-1 -top-1 rounded-full bg-primary px-1 text-[10px] text-primary-foreground'
+              el.style.position = 'relative'; el.append(badge)
+            }
+          })
+        }
+        const candidateSpecies = isLoc && key === 'sightings' && !isUnknownFlash ? speciesForDiscovery(geometry, item.fixed_site_id, pos, item.fixed_site_label) : []
         const speciesNames = [...new Set(candidateSpecies.map((s) => s.name))].join('、')
         const speciesPart = speciesNames ? ` · 可刷出：${speciesNames}` : ''
-        const kindText = key === 'eggs' ? '奇波蛋' : '特殊奇波'
-        const bearingPart = !isLoc && typeof item.bearing_deg === 'number' && Number.isFinite(item.bearing_deg)
+        const kindText = isUnknownFlash ? '未知闪烁目标' : key === 'eggs' ? '奇波蛋' : '特殊奇波'
+        const bearingPart = (isSuspected || isUnknownFlash) && typeof item.bearing_deg === 'number' && Number.isFinite(item.bearing_deg)
           ? ` · 方位 ${Math.round(((item.bearing_deg % 360) + 360) % 360)}°`
           : ''
-        const label = isLoc
-          ? `${kindText}${siteCount > 1 ? ` · 同站${siteCount}条记录` : ''}${speciesPart} · ${item.observations} 次观测`
-          : `疑似${kindText}（未精确定位）· 估计 (~${pos[0].toFixed(0)}, ${pos[1].toFixed(0)})${bearingPart} · ${item.observations} 次观测`
-        L.marker(toLatLng(...pos), {
+        const suspectTag = !isLoc ? '未精确定位' : (item as { boss_suspect?: unknown }).boss_suspect ? '临近Boss待复核' : '疑似待复核'
+        const label = isUnknownFlash
+          ? `未知闪烁目标（已检测到闪烁但未识别出蛋/特殊）· 估计 (~${pos[0].toFixed(0)}, ${pos[1].toFixed(0)})${bearingPart} · ${item.observations} 次观测`
+          : isSuspected
+            ? `疑似${kindText}（${suspectTag}）${speciesPart} · 估计 (~${pos[0].toFixed(0)}, ${pos[1].toFixed(0)})${bearingPart} · ${item.observations} 次观测`
+            : `${kindText}${siteCount > 1 ? ` · 同站${siteCount}条记录` : ''}${speciesPart} · ${item.observations} 次观测`
+        const tipBox = document.createElement('div')
+        tipBox.style.maxWidth = '220px'
+        const tipText = document.createElement('div')
+        tipText.textContent = label
+        tipText.style.whiteSpace = 'normal'
+        tipBox.append(tipText)
+        const evId = item.evidence_image?.status === 'available' ? item.evidence_image.id : null
+        const evRunId = item.evidence_run_id ?? item.run_id
+        const evKind: 'egg' | 'special' = item.evidence_image_kind ?? (key === 'eggs' ? 'egg' : 'special')
+        let imgSlot: HTMLDivElement | null = null
+        let loadedEv = false
+        if (evId && evRunId) {
+          imgSlot = document.createElement('div')
+          imgSlot.textContent = '加载小地图截图…'
+          imgSlot.style.cssText = 'margin-top:6px;font-size:11px;opacity:0.75;'
+          tipBox.append(imgSlot)
+        }
+        const marker = L.marker(toLatLng(...pos), {
           icon: L.divIcon({ html: el, className: '', iconSize: [32, 32], iconAnchor: [16, 16] }),
         })
-          .bindTooltip(tooltip(label))
+          .bindTooltip(tipBox, { direction: 'top', opacity: 0.96 })
           .on('click', () => useUi.getState().selectDiscovery(`${key}:${item.group_id ?? item.ref}`))
-          .addTo(g[key])
+        if (evId && evRunId && imgSlot) {
+          const slot = imgSlot
+          marker.on('tooltipopen', () => {
+            if (loadedEv) return
+            loadedEv = true
+            void api.discoveryImage(geometry.id, evRunId, evKind, evId)
+              .then((blob) => {
+                if (cancelledIcons) return
+                const url = URL.createObjectURL(blob)
+                const img = document.createElement('img')
+                img.src = url
+                img.alt = `${kindText}小地图截图`
+                img.style.cssText = 'display:block;max-width:176px;max-height:176px;border-radius:6px;border:1px solid rgba(128,128,128,0.35);object-fit:contain;opacity:1;'
+                img.onload = () => {
+                  URL.revokeObjectURL(url)
+                  marker.getTooltip()?.update()
+                }
+                slot.style.opacity = '1'
+                slot.replaceChildren(img)
+              })
+              .catch(() => {
+                slot.textContent = '暂无可用截图'
+              })
+          })
+        }
+        marker.addTo(g[key])
       }
     }
     // 目录点位应可点击，不能被仅用于说明的航线宽线遮挡命中区域。
@@ -962,13 +1017,15 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     const upm = geometry.units_per_meter || 3.2768
     const liveSweptRadius = active && !historic && activePlan?.coverage_radius_units ? activePlan.coverage_radius_units : 0
     const baseSweepRadius = sweep?.radius_units ?? (historic ? viewer.data?.report_coverage?.radius_units : 0) ?? 0
-    // 快扫模式下：不切人时基础实际轨迹按 55m 显示，每次 1/2/3 切人瞬间叠扣误差后的真实球面切圆并集；普通模式统一按 55m 显示
+    // 快扫模式下：基础实际覆盖按 78m（未开快扫按 55m），并叠加运行中或历史报告记录的每次 1/2/3 切人宽半径球面切圆并集
+    const reportPulses = (((viewer.data?.report_coverage as { scan_pulses?: Array<{ x: number; y: number; radius_units: number }> } | null | undefined)?.scan_pulses) ?? [])
+      .map((p) => ({ x: p.x, y: p.y, radius: p.radius_units }))
     const livePulses = active && !historic && quickScanOn
       ? (activePlan?.scan_pulses ?? []).map((p) => ({ x: p.x, y: p.y, radius: p.radius_units }))
-      : []
+      : reportPulses
     const radius = !historic
-      ? 55 * upm
-      : (liveSweptRadius > 0 ? liveSweptRadius : baseSweepRadius)
+      ? (quickScanOn ? 78 * upm : 55 * upm)
+      : (liveSweptRadius > 0 ? liveSweptRadius : (reportPulses.length > 0 ? Math.max(baseSweepRadius, 78 * upm) : baseSweepRadius))
     const specs: CoverageSpec[] = []
     for (const kind of ['estimated', 'input_track_fix'] as const) {
       const segments = paths.filter(segment => segment[0]?.kind === kind)

@@ -2006,7 +2006,11 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             )
             sw_key = sp.maybe_pulse(now, is_horizontal_cruise=h_cruise, vertical_active=v_active)
             if sw_key is not None:
-                self.auto_report['scan_pulse'] = sp.summary()
+                prev_pulses = self.auto_report.get('scan_pulse', {}).get('pulses') if isinstance(self.auto_report.get('scan_pulse'), dict) else None
+                sp_sum = sp.summary()
+                if isinstance(prev_pulses, list):
+                    sp_sum['pulses'] = prev_pulses
+                self.auto_report['scan_pulse'] = sp_sum
                 # 记录切人脉冲时刻的真实 3D 球面地面切圆半径（扣 5m 定位误差余量），供地图「55m 原生底带 + 切人大圆」实测并集显示
                 pulse_r_m = 78.0
                 if self._terrain_alt is not None and self._terrain_alt.enabled and self._terrain_alt.est_z is not None:

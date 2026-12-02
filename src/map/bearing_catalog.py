@@ -80,14 +80,18 @@ def _hits(snapshot, sites, units, policy):
         return projection, []
     upper = policy['max_range_m']
     evidence = policy['range_evidence']
+    lower = max(35., float(policy.get('discover_m') or 50.) - 15.)
     if evidence is not None:
         upper = min(upper, evidence['horizontal_upper_bound_m'])
+        ev_dist = evidence.get('distance_m')
+        if isinstance(ev_dist, (int, float)) and math.isfinite(ev_dist) and ev_dist > 0:
+            lower = max(lower, float(ev_dist) * 0.5 - projection['pose_allowance_m'])
     rows = []
     for site in sites:
         dx, dy = (site['position'][i] - snapshot['pose']['position'][i] for i in (0, 1))
         distance = math.hypot(dx, dy) / units
-        # 贴边距离不可当真测距；下限留足图标/尺度余量，范围含角色定位误差。
-        if not 15. <= distance <= upper + projection['pose_allowance_m']:
+        # 贴边图标必然在小地图边缘外（>= ~35m），不能误绑到十几米内的近处目录点；有3D浮标测距时同步约束下界。
+        if not lower <= distance <= upper + projection['pose_allowance_m']:
             continue
         angle = abs((math.degrees(math.atan2(dx, dy)) - projection['bearing_deg'] + 180.) % 360. - 180.)
         gate = max(6., math.degrees(math.atan2(15. + projection['pose_allowance_m'], distance)))

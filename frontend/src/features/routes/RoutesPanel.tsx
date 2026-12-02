@@ -5,7 +5,7 @@ import { hasDialog, confirmAction } from '@/lib/dialogs'
 import { departureAltitudeWarnings, isRecordedRoute, shortRouteId } from '@/lib/route-departure'
 import { isTaskActive } from '@/lib/patrol-state'
 import { numericKey, type NumericField } from '@/lib/numeric-edit'
-import { checkPlayback, useGeometry, useHealth, useMapReadiness, useRecordedEdit, useRecordedFollowPending, useRecordedVerticalPending, useRouteImport, useRoutes, useRouteWrite, useRouteCheck } from '@/lib/queries'
+import { checkPlayback, useConfigItem, useGeometry, useHealth, useMapReadiness, useRecordedEdit, useRecordedFollowPending, useRecordedVerticalPending, useRouteImport, useRoutes, useRouteWrite, useRouteCheck } from '@/lib/queries'
 import type { RouteDocument, Route } from '@/lib/types'
 import { confirmRouteLeave, copyRoute, newId, numericProblems, useRouteDraft, type MapTool } from '@/stores/routeDraft'
 import { deleteRecordedPoints, routeDocumentVersion, sameRecordedVertical } from '@/lib/recorded-edit'
@@ -41,8 +41,17 @@ export function RoutesPanel() {
   const [message, setMessage] = useState(''), [messageTone, setMessageTone] = useState<'info' | 'error'>('info')
   const [moreOpen, setMoreOpen] = useState(false), [newOpen, setNewOpen] = useState(false)
   const [legacyPointEditor, setLegacyPointEditor] = useState(false)
+  const quickScanItem = useConfigItem('快速扫描刷新')
+  const quickScanOn = quickScanItem?.value === true
   const allLibrary = useMemo(() => routes.data?.route_store?.routes ?? [], [routes.data])
-  const library = useMemo(() => allLibrary.filter(r => isRecordedRoute(r) === (routeMode === 'record')), [allLibrary, routeMode])
+  const library = useMemo(() => {
+    const byMode = allLibrary.filter(r => isRecordedRoute(r) === (routeMode === 'record'))
+    if (routeMode === 'edit' && quickScanOn) {
+      const filtered = byMode.filter(r => !/^10[01]0\d\d$/.test(r.id))
+      if (filtered.length > 0) return filtered
+    }
+    return byMode
+  }, [allLibrary, routeMode, quickScanOn])
   const readonly = health.data?.readonly !== false || routes.data?.readonly !== false
   const followPending = useRecordedFollowPending()
   const verticalPending = useRecordedVerticalPending()

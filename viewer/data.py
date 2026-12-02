@@ -505,6 +505,30 @@ def coordinate_view(record, units, *, egg=False, geometry=None, cycle=None, span
                 'reason': fixed['binding'].get('reason', 'two_unique_near_center_frames'),
                 'method': 'fixed_site_catalog'},
         }
+    if not chosen and egg:
+        raw_binding = mapping(record.get('fixed_site_binding'))
+        proj = mapping(raw_binding.get('projection'))
+        proj_pos = xy(proj.get('position'))
+        apparent_m = proj.get('apparent_distance_m')
+        pose_allow_m = proj.get('pose_allowance_m')
+        if (proj.get('mode') == 'near_center'
+                and proj.get('edge_clamped') is False
+                and proj_pos is not None
+                and finite_number(apparent_m) and 0.0 <= float(apparent_m) <= 38.0
+                and finite_number(pose_allow_m) and 0.0 <= float(pose_allow_m) <= 10.0):
+            chosen = {
+                'position': [round(float(proj_pos[0]), 1), round(float(proj_pos[1]), 1)],
+                'uncertainty_units': round(float(pose_allow_m) * float(units or 3.2768), 2),
+                'position_source': 'minimap_near_center',
+                'coordinate_status': 'near_center_sift',
+                'position_timestamp': record.get('timestamp') or record.get('first_seen'),
+                'position_provenance': {'source_field': 'fixed_site_binding.projection',
+                    'measurement': True, 'human_confirmed': False,
+                    'method': 'minimap_near_center_sift',
+                    'note': '小地图中心圈实测投影（官方目录未收录点位，由同帧小地图 SIFT 定位确认）。'},
+                'position_gate': {'eligible': True, 'reason': 'near_center_minimap_sift',
+                    'method': 'minimap_near_center_sift'},
+            }
     unlocated_reason = decisions[0]['gate']['reason'] if decisions else None
     if 'coordinate_anchor' in record and record['coordinate_anchor'] is None and not latest_gate['eligible']:
         unlocated_reason = latest_gate['reason']
@@ -587,6 +611,8 @@ def sighting_view(record, run_id, index, mid, units, *, egg=False, geometry=None
         'estimated_position_source': est_src,
         'estimated_player_pose': est_pose,
         'ocr_distance_m': record.get('ocr_distance_m'), 'suspected': record.get('suspected'),
+        'classification': record.get('classification'),
+        'suspected_reason': record.get('suspected_reason'),
         'units_per_meter': units,
         'candidates': [{'point_id': c.get('point_id'), 'position': xy(c.get('position'))}
                        for c in record.get('candidate_spawns', []) if isinstance(c, dict)],
@@ -642,6 +668,7 @@ def apply_boss_verdict(view, record):
     spots = [s for s in spots if s is not None]
     view['boss_suspect'] = {'name': suspect.get('name'), 'kind': suspect.get('kind'),
                             'site': xy(suspect.get('site')), 'spawns': spots}
+    view['suspected'] = True
     if view['position'] is None and spots and view.get('coordinate_status') != 'user_review_unlocated':
         view.update(position=spots[0], position_allowed=True, bearing_only=False,
                     position_source='boss_suspect_spawn', coordinate_status='boss_suspect_spawn',
@@ -773,10 +800,15 @@ def group_sightings(sightings, *, persistent=False):
                     break
         first = [s['first_seen'] for s in members if finite_number(s['first_seen'])]
         last = [s['last_seen'] for s in members if finite_number(s['last_seen'])]
+        img_owner = (representative if (representative.get('evidence_image') or {}).get('status') == 'available'
+                     else next((m for m in members if (m.get('evidence_image') or {}).get('status') == 'available'), representative))
         group.update(
             group_id=f'{representative["map_id"]}:{representative["cycle_start"]}:{representative["ref"]}',
             group_kind='anchor' if representative['position'] is not None else 'sensing_batch',
             representative_ref=representative['ref'],
+            evidence_image=img_owner.get('evidence_image'),
+            evidence_run_id=img_owner.get('run_id'),
+            evidence_image_kind=img_owner.get('evidence_image_kind') or ('egg' if persistent else 'special'),
             first_seen=min(first) if first else None, last_seen=max(last) if last else None,
             observations=sum(s['observations'] for s in members), member_count=len(members),
             anchor_member_count=sum(s['position'] is not None for s in members),
@@ -1738,8 +1770,11 @@ class ViewerData:
         # Historical reports retain their recorded geometry; never relabel an old
         # 50m execution as a 45m scan. Without metadata, omit its coverage band.
         report_radius = (selected[1].get('daily_progress') or {}).get('radius_units') if selected else None
+        report_pulses = (((selected[1].get('autopilot') or {}).get('scan_pulse') or {}).get('pulses') or []) if selected else []
+        report_pulses = [p for p in report_pulses if isinstance(p, dict) and finite_number(p.get('x')) and finite_number(p.get('y')) and finite_number(p.get('radius_units'))]
         result['report_coverage'] = ({'radius_units': report_radius,
-                                      'radius_m': report_radius / result['units_per_meter']}
+                                      'radius_m': report_radius / result['units_per_meter'],
+                                      'scan_pulses': report_pulses}
                                      if finite_number(report_radius) and report_radius > 0 else None)
         from skibo.live_trajectory import PROJECTION, trajectory_sweep
         result['projection_version'] = PROJECTION
@@ -1866,6 +1901,9 @@ class ViewerData:
                             view['exclusion_reason'] = 'no_matching_spawn'
                         apply_coordinate_correction(view, corrections, 'eggs' if classification == 'egg' else 'sightings')
                         apply_boss_verdict(view, record)
+                        from viewer.trial_discoveries import image_descriptor
+                        view['evidence_image'] = image_descriptor(self.root, mid, run_id, 'special', index, record)
+                        view['evidence_image_kind'] = 'special'
                         view['discovery_state'] = discovery_state(view)
                         out.append(view)
             except (OSError, ValueError, TypeError):
@@ -1966,6 +2004,7 @@ class ViewerData:
                         view['classification_provenance'].update(storage='live', persisted=False)
                     from viewer.trial_discoveries import image_descriptor
                     view['evidence_image'] = image_descriptor(self.root, mid, path.parent.name, 'egg', index, e)
+                    view['evidence_image_kind'] = 'egg'
                     apply_coordinate_correction(view, corrections, 'eggs')
                     view['world_estimate'] = view['position']
                     records.append(view)

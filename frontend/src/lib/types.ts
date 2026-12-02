@@ -370,6 +370,7 @@ export interface Route {
   macro_track?: Record<string, unknown>
   id: string
   name: string
+  fingerprint?: string
   is_default?: boolean
   waypoints: Waypoint[]
 }
@@ -981,6 +982,8 @@ export interface Discovery {
   coordinate_correction?: DiscoveryCoordinateCorrection | null
   source_provenance?: DiscoverySourceProvenance | null
   evidence_image?: DiscoveryImage
+  evidence_run_id?: string | null
+  evidence_image_kind?: 'egg' | 'special' | null
   raw_record?: Record<string, unknown>
   dismissed?: boolean
   [key: string]: unknown

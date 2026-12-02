@@ -718,7 +718,7 @@ export function useTrialDiscoveries(mid: string, expanded: boolean) {
   })
 }
 
-export function useDiscoveryImage(mid: string, runId: string, kind: 'trial' | 'egg', sourceId: string | null) {
+export function useDiscoveryImage(mid: string, runId: string, kind: 'trial' | 'egg' | 'special', sourceId: string | null) {
   const context = useMapReadiness(mid)
   return useQuery({
     queryKey: ['discovery-image', mid, runId, kind, sourceId],
