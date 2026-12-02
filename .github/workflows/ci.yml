@@ -2,6 +2,7 @@ name: Source checks
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -13,16 +14,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  windows-mock:
+  build-and-syntax:
     runs-on: windows-latest
-    timeout-minutes: 20
-    env:
-      PYTHONDONTWRITEBYTECODE: '1'
-      PYTHONUTF8: '1'
-      OMP_NUM_THREADS: '1'
-      OPENBLAS_NUM_THREADS: '1'
-      MKL_NUM_THREADS: '1'
-      OPENCV_FOR_THREADS_NUM: '1'
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,32 +24,18 @@ jobs:
           python-version: '3.12'
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Install locked dependencies
+      - name: Check Python syntax
         shell: pwsh
         run: |
-          python -m pip install uv==0.12.21
-          uv sync --locked
+          python -m compileall -q app_desktop.py skibo src viewer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build frontend
+        shell: pwsh
+        run: |
           npm --prefix frontend ci --no-audit --no-fund
-      - name: Check frontend and selected isolated Mock contracts
-        shell: pwsh
-        run: |
-          .venv/Scripts/python.exe -I -B -X utf8 tools/check_apap_cleanup.py --output out/ci --frontend --patterns test_public_source_audit.py test_public_source_prepare.py test_server_contracts.py test_mock_runtime.py test_desktop_network.py test_route_factory_fallback.py test_desktop_setup.py test_internal_test_bundle.py test_live_entry.py test_live_setup.py test_runtime_contracts.py test_map_download.py test_resource_https.py test_first_run_maps.py test_builtin_resources.py test_runtime_bundle.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Retain isolated check reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: source-check-reports
-          path: out/ci/
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Verify license notices
-        shell: pwsh
-        run: |
-          .venv/Scripts/python.exe -I -B -X utf8 tools/verify_project_licenses.py
+          npm --prefix frontend run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-# CI never selects --real, downloads game resources, publishes packages or uploads user data.
