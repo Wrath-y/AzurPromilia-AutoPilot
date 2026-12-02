@@ -88,6 +88,32 @@ def install_path(relative):
             or relative == 'assets/coco_annotations.json') and Path(relative).suffix.lower() in {'.json','.png','.jpg','.jpeg','.webp','.bin','.onnx','.txt'}
 
 
+MAP_DOWNLOAD_SOURCES = (
+    {
+        'id': 'bwiki',
+        'label': 'BWIKI（默认）',
+        'url': 'https://wiki.biligame.com/ap/',
+        'note': '从 BWIKI 官方瓦片 CDN 下载并本地拼图，国内网络推荐。',
+    },
+    {
+        'id': 'promilia_wiki',
+        'label': 'promilia.wiki',
+        'url': 'https://promilia.wiki/map',
+        'note': '通过 promilia.wiki 互动地图配方下载瓦片并本地拼图。',
+    },
+    {
+        'id': 'github',
+        'label': 'GitHub Release',
+        'url': 'https://github.com/xeKapw/AzurPromilia-AutoPilot/releases/tag/obt',
+        'note': '直接下载 GitHub 公测整图 PNG 并校验 SHA256，免拼图。',
+    },
+)
+GITHUB_MAP_DIRECT_URLS = {
+    'assets/map/sprout_valley.png': 'https://github.com/xeKapw/AzurPromilia-AutoPilot/releases/download/obt/sprout_valley.png',
+    'assets/map/felis.png': 'https://github.com/xeKapw/AzurPromilia-AutoPilot/releases/download/obt/felis.png',
+}
+
+
 class ResourceSetup:
     def __init__(self, root, resources, *, readonly=True, is_busy=lambda:False, on_map_installed=None):
         self.root, self.resources = Path(root).resolve(), Path(resources).resolve()
@@ -98,6 +124,7 @@ class ResourceSetup:
         self._thread = None
         self._state = 'idle'
         self._error = ''
+        self._source = 'bwiki'
         self._progress = self._empty_progress(0, 0)
         self._pool = None
         self._started = time.monotonic()
@@ -232,7 +259,8 @@ class ResourceSetup:
                     'required':bool(item.get('required')), 'installed':installed,'available':available,'size':item['size'],
                     'reason':'' if available else '安装目录中缺少对应资源，且没有可用下载项。'})
             return dict(readonly=self.readonly,busy=bool(self.is_busy()),catalog_status=self._catalog_state,hint=self._hint,
-                status=self._state,error=self._error,packages=packages,progress=deepcopy(self._progress),checks=self._checks())
+                status=self._state,error=self._error,packages=packages,progress=deepcopy(self._progress),checks=self._checks(),
+                sources=[dict(s) for s in MAP_DOWNLOAD_SOURCES],default_source='bwiki',active_source=self._source)
 
     def local_package_ids(self):
         """离线入口仅接受全部来自本包的资源，不发起远程请求。"""
@@ -242,20 +270,48 @@ class ResourceSetup:
                 raise ValueError('离线准备只接受完整的本地资源包。')
             return [package['id'] for package in self._packages]
 
-    def start(self,package_ids):
+    def _apply_source(self, packages, chosen):
+        if chosen != 'github':
+            return deepcopy(packages)
+        out = []
+        for pkg in packages:
+            p = deepcopy(pkg)
+            if p.get('kind') == 'map':
+                new_files = []
+                for f in p['files']:
+                    direct = GITHUB_MAP_DIRECT_URLS.get(f.get('path', ''))
+                    if f.get('kind') == 'tile_recipe' and direct and 'github.com' in self._hosts:
+                        nf = {k: v for k, v in f.items() if k != 'tiles'}
+                        nf['kind'] = 'file'
+                        nf['url'] = direct
+                        new_files.append(nf)
+                    else:
+                        new_files.append(f)
+                p['files'] = new_files
+                p['download_size'] = sum(self._source_size(f) for f in p['files'])
+            out.append(p)
+        return out
+
+    def start(self,package_ids,source=None):
         with self._lock:
             if self.readonly:raise PermissionError('当前会话不允许安装运行资源')
             if self.is_busy():raise ValueError('请停止任务后准备资源')
             if self._thread and self._thread.is_alive():raise ValueError('已有资源准备任务')
             if not isinstance(package_ids,list) or not 1<=len(package_ids)<=16 or len(set(package_ids))!=len(package_ids):raise ValueError('资源选择无效')
-            selected=[p for p in self._packages if p['id'] in package_ids]
-            if len(selected)!=len(package_ids):raise ValueError('选择的资源不在当前清单中')
+            chosen = (source or 'bwiki').strip() if isinstance(source, str) else 'bwiki'
+            if chosen not in ('bwiki', 'promilia_wiki', 'github'):
+                raise ValueError('资源下载源无效')
+            selected_raw=[p for p in self._packages if p['id'] in package_ids]
+            if len(selected_raw)!=len(package_ids):raise ValueError('选择的资源不在当前清单中')
+            selected=self._apply_source(selected_raw, chosen)
+            self._source=chosen
             # 已有资源完整性由工作器校验，不让大文件hash占用API/取消锁。
             self._state,self._error='running',''
             self._progress=self._empty_progress(sum(p['download_size'] for p in selected),
                 sum(self._tile_count(f) for p in selected for f in p['files']))
+            self._progress['source']=chosen
             self._progress['packages']={p['id']:{**self._empty_progress(p['download_size'],
-                sum(self._tile_count(f) for f in p['files'])), 'status':'waiting'} for p in selected}
+                sum(self._tile_count(f) for f in p['files'])), 'status':'waiting', 'source':chosen} for p in selected}
             self._started=time.monotonic()
             self._tile_counter=0
             self._tile_indices={}

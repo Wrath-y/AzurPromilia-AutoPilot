@@ -120,3 +120,7 @@ def sample(map_id: str, identity: str, *, camera_id: str = 'manual-fixed-camera'
                 },
             }
     return deepcopy(_FALLBACK_SAMPLES.get(map_id, {}).get(identity))
+
+
+# 兼容历史模块直接导入 SAMPLES（如记录页/诊断回溯）
+SAMPLES = _FALLBACK_SAMPLES

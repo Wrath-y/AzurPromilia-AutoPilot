@@ -18,13 +18,13 @@ from .geometry import angle_diff, bearing
 @dataclass
 class GuidanceConfig:
     units: float = 3.2768
-    lookahead_k: float = 1.15        # 秒：缩短前视距离，提升连续小弯贴线精度
-    lookahead_min_m: float = 6.0
+    lookahead_k: float = 1.65        # 秒：高速飞行平滑前瞻，避免短前瞻引发 ±300px 摆尾
+    lookahead_min_m: float = 9.0
     ground_lookahead_min_m: float = 2.0  # 地面徒步/采集精密模式下限（米）
-    lookahead_max_m: float = 18.0
-    stanley_gain: float = 0.85       # Stanley 横向误差纠偏增益（兼顾地面/坐骑贴线不画龙）
+    lookahead_max_m: float = 22.0
+    stanley_gain: float = 0.85       # Stanley 横向误差纠偏增益（主要作用于地面/坐骑低速精密贴线）
     stanley_softening_mps: float = 1.5
-    stanley_max_deg: float = 18.0
+    stanley_max_deg: float = 14.0
     polyline_smooth_turn_deg: float = 55.0
     latency_s: float = 0.45          # 观测 → 镜头 → 角色开始转（含跟随滞后）的总延迟
     plan_rate_cap: float = 120.0     # 规划弧线时角速度的上限（°/s，偏保守）
@@ -104,14 +104,8 @@ def pursuit_course(cfg: GuidanceConfig, p, a, b, speed: float, *,
     L = lookahead(cfg, speed, precision_mode=precision_mode)
     xte_u = math.dist(p, q)
     xte_m = xte_u / max(cfg.units, 1e-6)
-    min_floor = (cfg.ground_lookahead_min_m if (precision_mode or speed / max(cfg.units, 1e-6) < 5.5)
-                 else 5.5) * cfg.units
-    if xte_m > 12.0:
-        # 大偏离：按约 35°~40° 平滑斜切回航线
-        L = max(10.0 * cfg.units, min(36.0 * cfg.units, 1.35 * xte_m * cfg.units))
-    elif xte_m > 2.5:
-        shrink = max(0.55, 1.0 - 0.035 * (xte_m - 2.5))
-        L = max(min_floor, L * shrink)
+    # 关键连续性约束：始终保证前瞻圆半径 L >= 1.45 * xte_u，彻底消除 L 刚跨过 xte 时圆交点从前向退化为垂足造成的 30° 阶跃跳变
+    L = max(L, min(38.0 * cfg.units, 1.45 * xte_u))
 
     # 1. Pure Pursuit 几何圆交点：优先在当前段找圆交点，平缓弯道临近终点时平滑衔接下一段
     target = None
@@ -134,16 +128,17 @@ def pursuit_course(cfg: GuidanceConfig, p, a, b, speed: float, *,
     else:
         base_course = bearing(dx, dy)
 
-    # 2. Stanley 横向误差纠偏（中小偏离时压低稳态误差，让地面/坐骑紧贴中线不画龙）
-    if cfg.stanley_gain > 0.0 and 0.25 < xte_m <= 10.0 and remaining > 1.5 * cfg.units:
-        # 叉积符号：>0 表示 p 在 ab 左侧，需向右（减小世界角）微调；<0 表示在右侧，需向左（增大世界角）微调
-        signed_cross = ux * (p[1] - a[1]) - uy * (p[0] - a[0])
-        signed_xte_m = math.copysign(xte_m, signed_cross)
+    # 2. Stanley 横向误差纠偏：平滑渐变权重（无硬阈值阶跃），低速/地面精密模式主导，高速飞行仅作轻微阻尼避免与 Pure Pursuit 叠加画龙
+    if cfg.stanley_gain > 0.0 and xte_m > 0.25 and remaining > 1.5 * cfg.units:
         speed_mps = max(0.0, speed / max(cfg.units, 1e-6))
-        delta_deg = -math.degrees(math.atan2(cfg.stanley_gain * signed_xte_m, speed_mps + cfg.stanley_softening_mps))
-        # 只取与基础前瞻角不冲突的微调量，封顶 ±stanley_max_deg
-        delta_deg = max(-cfg.stanley_max_deg, min(cfg.stanley_max_deg, delta_deg * 0.35))
-        return (base_course + delta_deg) % 360.0
+        fade = max(0.0, min(1.0, (12.0 - xte_m) / 4.0))
+        if fade > 0.0:
+            signed_cross = ux * (p[1] - a[1]) - uy * (p[0] - a[0])
+            signed_xte_m = math.copysign(xte_m, signed_cross)
+            raw_deg = -math.degrees(math.atan2(cfg.stanley_gain * signed_xte_m, speed_mps + cfg.stanley_softening_mps))
+            weight = 0.35 if (precision_mode or speed_mps < 5.5) else 0.12
+            delta_deg = max(-cfg.stanley_max_deg, min(cfg.stanley_max_deg, raw_deg * weight * fade))
+            return (base_course + delta_deg) % 360.0
     return base_course
 
 

@@ -22,7 +22,14 @@ export function ResourceSetupPanel() {
   const cancel = useResourceSetupCancel()
   const restart = useAppRestart()
   const [selection, setSelection] = useState<string[] | null>(null)
+  const [sourceChoice, setSourceChoice] = useState<string>('bwiki')
   const data = query.data
+  const sources = data?.sources ?? [
+    { id: 'bwiki', label: 'BWIKI（默认）', url: 'https://wiki.biligame.com/ap/', note: '从 BWIKI 官方瓦片 CDN 下载并本地拼图，国内网络推荐。' },
+    { id: 'promilia_wiki', label: 'promilia.wiki', url: 'https://promilia.wiki/map', note: '通过 promilia.wiki 互动地图配方下载瓦片并本地拼图。' },
+    { id: 'github', label: 'GitHub Release', url: PRODUCT_OBT_MAP_RELEASE_URL, note: '直接下载 GitHub 公测整图 PNG 并校验 SHA256，免拼图。' },
+  ]
+  const activeSource = sources.find((s) => s.id === sourceChoice) ?? sources[0]
   const packages = data?.packages.filter((item) => item.kind === 'map') ?? []
   const selected = selection ?? packages.filter((item) => item.available && !item.installed).slice(0, 1).map((item) => item.id)
   const running = data?.status === 'running' || data?.status === 'cancelling'
@@ -54,6 +61,46 @@ export function ResourceSetupPanel() {
         {data.checks.some((item) => item.key !== 'maps' && !item.available) && <p role="alert" className="text-sm text-warning">随包文件缺失。通用模板、图标和 OCR 不通过此处下载，请重新解压完整安装包。</p>}
         {data.busy && <p className="text-sm text-warning">请先停止巡航，再安装资源。</p>}
         {data.readonly && <p className="text-sm text-warning">当前会话只读，不能安装资源。</p>}
+        <div className="space-y-2 rounded-xl border p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-medium">下载源</p>
+            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="地图下载源">
+              {sources.map((src) => {
+                const isSelected = src.id === activeSource.id
+                return (
+                  <button
+                    key={src.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    disabled={locked}
+                    onClick={() => setSourceChoice(src.id)}
+                    className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+                      isSelected
+                        ? 'border-primary bg-primary/10 text-primary'
+                        : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
+                    }`}
+                  >
+                    {src.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {activeSource.note}
+            {sourceLink(activeSource.url) && (
+              <a
+                href={sourceLink(activeSource.url) ?? undefined}
+                target="_blank"
+                rel="noreferrer"
+                className="ml-1.5 underline underline-offset-2"
+              >
+                {activeSource.url}
+              </a>
+            )}
+          </p>
+        </div>
         {packages.length > 0 && <div className="divide-y rounded-xl border px-4">
           {packages.map((item) => <label key={item.id} className="flex gap-3 py-4">
             <Checkbox aria-label={item.label} checked={selected.includes(item.id)} disabled={locked || !item.available || item.installed}
@@ -96,7 +143,7 @@ export function ResourceSetupPanel() {
           </div>}
         </div>}
         <div className="flex flex-wrap items-center gap-3">
-          <Button disabled={locked || !chosen.length || data.catalog_status !== 'ready'} onClick={() => start.mutate(chosen.map((item) => item.id))}><Download />{data.status !== 'completed' && (data.progress.tiles_completed ?? 0) > 0 ? '继续下载' : '下载所选地图'}</Button>
+          <Button disabled={locked || !chosen.length || data.catalog_status !== 'ready'} onClick={() => start.mutate({ packageIds: chosen.map((item) => item.id), source: activeSource.id })}><Download />{data.status !== 'completed' && (data.progress.tiles_completed ?? 0) > 0 ? '继续下载' : '下载所选地图'}</Button>
           <a
             href={PRODUCT_OBT_MAP_RELEASE_URL}
             target="_blank"

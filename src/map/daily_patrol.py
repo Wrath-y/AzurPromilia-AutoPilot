@@ -332,7 +332,10 @@ class DailyPatrolStore:
             self.route_config_version, {"radius_units": self.radius_units, "confirmed": {},
                                         "estimated": [], "special_discoveries": []})
         if state["radius_units"] != self.radius_units:
-            raise PatrolError("扫描半径已变更：请使用新的 route_config_version")
+            if not state["confirmed"] and not state["estimated"] and not state["special_discoveries"]:
+                state["radius_units"] = self.radius_units
+            else:
+                raise PatrolError("扫描半径已变更：请使用新的 route_config_version")
         return state
 
     def snapshot(self, map_id: str) -> dict:

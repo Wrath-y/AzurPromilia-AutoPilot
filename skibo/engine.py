@@ -74,9 +74,16 @@ def _project_patrol(task, state, plan, *, stopping=False):
     if (getattr(task, '_patrol_live_plan', None) is not plan or getattr(task, '_first_report', None) is not report
             or getattr(task, '_first_out', None) != output or (exit_event is not None and exit_event.is_set())):
         return None
+    raw_pulses = getattr(task, '_patrol_live_pulses', None)
+    scan_pulses = []
+    if isinstance(raw_pulses, list):
+        for p in raw_pulses:
+            if isinstance(p, dict) and all(finite(p.get(k)) for k in ('x', 'y', 'radius_units')):
+                scan_pulses.append(dict(x=p['x'], y=p['y'], radius_units=p['radius_units']))
     return {'active_plan': dict(run_id=run_id, map_id=map_id, route_id=route_id,
                                 name=name if isinstance(name, str) and name else route_id or '自动短程规划',
-                                waypoints=waypoints, coverage_radius_units=radius), 'current_target': target}
+                                waypoints=waypoints, coverage_radius_units=radius,
+                                scan_pulses=scan_pulses), 'current_target': target}
 
 
 def _co_init_thread():

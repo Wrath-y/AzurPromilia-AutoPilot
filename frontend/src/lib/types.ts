@@ -25,6 +25,8 @@ export interface ActivePatrolPlan extends PatrolIdentity {
   waypoints: PlannedWaypoint[]
   /** 运行时计划带半径，不表示实际覆盖或访问。 */
   coverage_radius_units: number | null
+  /** v77 快速扫描 1/2/3 切人瞬间脉冲圆（用于地图 55m 窄带 + 切人大圆实测并集）。 */
+  scan_pulses?: { x: number; y: number; radius_units: number }[]
 }
 
 export interface Snapshot {
@@ -648,6 +650,9 @@ export interface ResourceSetupStatus {
   hint: string
   status: 'idle' | 'running' | 'cancelling' | 'completed' | 'failed'
   error: string
+  sources?: { id: string; label: string; url: string; note: string }[]
+  default_source?: string
+  active_source?: string
   packages: {
     id: string
     label: string

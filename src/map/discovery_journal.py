@@ -293,8 +293,8 @@ class DiscoveryJournal:
             else:
                 self._bind_record(**item, pose_evidence=evidence)
 
-    def accept_world_range(self, result):
-        """只接受仍在当前帧上下文内的可选距离，不创建世界来源发现。"""
+    def accept_world_range(self, result, *, terrain_alt=None):
+        """只接受仍在当前帧上下文内的可选距离，结合玩家 Z 轴与高程场将 60~100m 贴边目标投影为精确坐标。"""
         if result is None:
             return
         state = self._shared_runtime
@@ -310,10 +310,12 @@ class DiscoveryJournal:
                 state.range_results.popitem(last=False)
             self.report['world_range_enhancement'] = dict(status=result.status,
                 readings=len(result.readings), frame_id=result.frame_id, captured_at=result.captured_at,
-                optional=True, distance_semantics='3d_straight_line_not_horizontal_range')
+                optional=True, distance_semantics='3d_sphere_z_corrected_horizontal')
             # OCR迟到可重放当前同帧记录；绝不把旧距离贴到更新后的目标上。
             records = [('egg', row) for row in self.eggs]
             records += [('special', row) for row in getattr(self.sightings, 'records', ())]
+            from src.perception.world_range import unique_range_evidence
+            from src.autopilot.scan_pulse import project_3d_distance_to_horizontal
             for label, row in records:
                 if row.get('frame_id') != result.frame_id or row.get('capture_timestamp') != result.captured_at:
                     continue
@@ -322,6 +324,40 @@ class DiscoveryJournal:
                     self._bind_record(label=label, record=row, source=source, frame_size=row['frame_size'],
                         center=(row.get('icon') or {}).get('center'), observation_time=row['last_seen'],
                         track_id=None, pose_evidence=pose, range_recheck=True)
+                # v77：若为 60~100m 贴边目标且拿到唯一 3D 浮标距离，结合玩家高度 Z 与地形高程场单帧反算精确 2D 坐标
+                if row.get('edge_clamped') and pose is not None:
+                    same_cnt = sum(1 for lb, rr in records if lb == label
+                                   and rr.get('frame_id') == result.frame_id
+                                   and rr.get('capture_timestamp') == result.captured_at)
+                    ev = unique_range_evidence(result, label=label, frame_id=result.frame_id,
+                                               captured_at=result.captured_at, context=result.context,
+                                               same_category_count=same_cnt)
+                    d3 = ev.get('distance_m') if isinstance(ev, dict) else None
+                    pxy = pose.get('position') if isinstance(pose, dict) else getattr(pose, 'position', None)
+                    off = (row.get('icon') or {}).get('offset_px') or row.get('pixel_offset')
+                    if d3 is not None and pxy is not None and off is not None and len(off) == 2:
+                        dx_px, dy_px = float(off[0]), float(off[1])
+                        if math.hypot(dx_px, dy_px) > 1.0:
+                            # 小地图 +x=东, -y=北 -> APAP 世界航向 0°=东, 90°=北
+                            brg = math.degrees(math.atan2(-dy_px, dx_px)) % 360.0
+                            est_z = getattr(terrain_alt, 'est_z', None) if terrain_alt is not None else None
+                            gfn = getattr(terrain_alt, 'ground_z', None) if terrain_alt is not None else None
+                            if est_z is None and callable(gfn):
+                                gz0 = gfn((float(pxy[0]), float(pxy[1])))
+                                est_z = (gz0 + 35.0) if gz0 is not None else 0.0
+                            dh, (tx, ty) = project_3d_distance_to_horizontal(
+                                float(d3), float(est_z or 0.0), gfn,
+                                (float(pxy[0]), float(pxy[1])), brg, upm=self.units,
+                            )
+                            row['position'] = [round(tx, 1), round(ty, 1)]
+                            row['edge_clamped'] = False
+                            row['world_3d_range'] = dict(
+                                d_3d_m=int(d3), d_horiz_m=round(dh, 1),
+                                bearing_deg=round(brg, 1),
+                                player_z=round(float(est_z), 1) if est_z is not None else None,
+                            )
+                            if label == 'egg':
+                                self._egg_dirty = True
             self._publish_live_snapshot()
 
     def _inherit_seed_binding(self, label, record, track_id):

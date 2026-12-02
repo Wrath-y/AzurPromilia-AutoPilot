@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Mountain, RotateCcw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
-import { useGeometry, useMaps, useRoutes } from '@/lib/queries'
+import { useConfigItem, useGeometry, useMaps, useOfficialPoints, useRoutes } from '@/lib/queries'
 import { useUi } from '@/stores/ui'
 import type { ElevationField, Route } from '@/lib/types'
 import {
@@ -16,6 +16,14 @@ import {
 type ViewMode = '3d' | 'both' | '2d'
 type ScopeMode = 'route' | 'full'
 type AltMode = 'route' | 'flat'
+
+interface Point3DMarker {
+  x: number
+  y: number
+  z: number
+  kind: 'kibo' | 'egg'
+  covered: boolean
+}
 
 interface MeshData {
   bounds: [number, number, number, number]
@@ -135,6 +143,10 @@ function Terrain3DView({
   mesh,
   textureImg,
   samples,
+  markers,
+  scanRadiusM,
+  showCorridor,
+  showGroundSlice,
   exaggeration,
   tintBlend,
   resetTick,
@@ -143,6 +155,10 @@ function Terrain3DView({
   mesh: MeshData
   textureImg: HTMLImageElement | null
   samples: RouteProfilePoint[]
+  markers: Point3DMarker[]
+  scanRadiusM: number
+  showCorridor: boolean
+  showGroundSlice: boolean
   exaggeration: number
   tintBlend: number
   resetTick: number
@@ -150,8 +166,8 @@ function Terrain3DView({
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const camRef = useRef({ yaw: -0.68, pitch: 0.62, dist: 2.05, panX: 0, panZ: 0 })
-  const stateRef = useRef({ samples, exaggeration, tintBlend })
-  stateRef.current = { samples, exaggeration, tintBlend }
+  const stateRef = useRef({ samples, markers, scanRadiusM, showCorridor, showGroundSlice, exaggeration, tintBlend })
+  stateRef.current = { samples, markers, scanRadiusM, showCorridor, showGroundSlice, exaggeration, tintBlend }
 
   useEffect(() => {
     camRef.current = { yaw: -0.68, pitch: 0.62, dist: 2.05, panX: 0, panZ: 0 }
@@ -160,7 +176,7 @@ function Terrain3DView({
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
-    const gl = canvas.getContext('webgl', { antialias: true, alpha: false })
+    const gl = canvas.getContext('webgl', { antialias: true, alpha: false, stencil: true })
     if (!gl) return
 
     const [xMin, yMin, xMax, yMax] = mesh.bounds
@@ -232,6 +248,47 @@ function Terrain3DView({
        }`,
     )
 
+    const alphaProg = createProgram(
+      gl,
+      `attribute vec3 aPos;
+       attribute vec4 aCol;
+       uniform mat4 uMvp;
+       varying vec4 vCol;
+       void main() {
+         vCol = aCol;
+         gl_Position = uMvp * vec4(aPos, 1.0);
+       }`,
+      `precision mediump float;
+       varying vec4 vCol;
+       void main() {
+         gl_FragColor = vCol;
+       }`,
+    )
+
+    const markerProg = createProgram(
+      gl,
+      `attribute vec3 aPos;
+       attribute vec4 aCol;
+       attribute float aSize;
+       uniform mat4 uMvp;
+       varying vec4 vCol;
+       void main() {
+         vCol = aCol;
+         gl_PointSize = aSize;
+         gl_Position = uMvp * vec4(aPos, 1.0);
+       }`,
+      `precision mediump float;
+       varying vec4 vCol;
+       void main() {
+         vec2 d = gl_PointCoord - vec2(0.5);
+         float r = length(d);
+         if (r > 0.5) discard;
+         float border = smoothstep(0.36, 0.48, r);
+         vec3 rgb = mix(vCol.rgb, vec3(0.05, 0.08, 0.12), border * 0.85);
+         gl_FragColor = vec4(rgb, vCol.a);
+       }`,
+    )
+
     const { cols, rows } = mesh
     const vertCount = cols * rows
     const posArr = new Float32Array(vertCount * 3)
@@ -273,6 +330,13 @@ function Terrain3DView({
     const lineColBuf = gl.createBuffer()!
     const wpPosBuf = gl.createBuffer()!
     const wpColBuf = gl.createBuffer()!
+    const slicePosBuf = gl.createBuffer()!
+    const sliceColBuf = gl.createBuffer()!
+    const tubePosBuf = gl.createBuffer()!
+    const tubeColBuf = gl.createBuffer()!
+    const mkPosBuf = gl.createBuffer()!
+    const mkColBuf = gl.createBuffer()!
+    const mkSizeBuf = gl.createBuffer()!
 
     gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf)
     gl.bufferData(gl.ARRAY_BUFFER, uvArr, gl.STATIC_DRAW)
@@ -295,11 +359,17 @@ function Terrain3DView({
 
     let builtExag = -1
     let builtSamples: RouteProfilePoint[] | null = null
+    let builtMarkers: Point3DMarker[] | null = null
+    let builtRadius = -1
     let lineVertCount = 0
     let wpVertCount = 0
+    let sliceVertCount = 0
+    let tubeVertCount = 0
+    let mkVertCount = 0
 
-    const rebuildGeometry = (exag: number, pts: RouteProfilePoint[]) => {
+    const rebuildGeometry = (exag: number, pts: RouteProfilePoint[], mks: Point3DMarker[], rScanM: number) => {
       const exagChanged = exag !== builtExag
+      const radiusChanged = rScanM !== builtRadius
       if (exagChanged) {
         builtExag = exag
         for (let r = 0; r < rows; r++) {
@@ -336,12 +406,17 @@ function Terrain3DView({
         gl.bufferData(gl.ARRAY_BUFFER, normArr, gl.DYNAMIC_DRAW)
       }
 
-      if (pts !== builtSamples || exagChanged) {
+      if (pts !== builtSamples || exagChanged || radiusChanged) {
         builtSamples = pts
+        builtRadius = rScanM
         const lPos: number[] = []
         const lCol: number[] = []
         const wPos: number[] = []
         const wCol: number[] = []
+        const sPos: number[] = []
+        const sCol: number[] = []
+        const tPos: number[] = []
+        const tCol: number[] = []
 
         for (let i = 0; i < pts.length - 1; i++) {
           const a = pts[i]
@@ -350,8 +425,10 @@ function Terrain3DView({
           const cr = danger ? 0.98 : 0.22
           const cg = danger ? 0.26 : 0.84
           const cb = danger ? 0.26 : 0.98
-          const p0 = to3D(a.x, a.y, Math.max(a.flightAlt, a.groundAlt + 1.2), exag)
-          const p1 = to3D(b.x, b.y, Math.max(b.flightAlt, b.groundAlt + 1.2), exag)
+          const ga = sampleMesh(mesh, a.x, a.y)
+          const gb = sampleMesh(mesh, b.x, b.y)
+          const p0 = to3D(a.x, a.y, Math.max(a.flightAlt, ga + 2.6), exag)
+          const p1 = to3D(b.x, b.y, Math.max(b.flightAlt, gb + 2.6), exag)
           lPos.push(...p0, ...p1)
           lCol.push(cr, cg, cb, cr, cg, cb)
         }
@@ -359,8 +436,9 @@ function Terrain3DView({
         for (const pt of pts) {
           if (pt.wpIndex === null) continue
           const isTp = pt.wpIndex === 0
-          const pGround = to3D(pt.x, pt.y, pt.groundAlt, exag)
-          const pAir = to3D(pt.x, pt.y, Math.max(pt.flightAlt, pt.groundAlt + 2), exag)
+          const gm = sampleMesh(mesh, pt.x, pt.y)
+          const pGround = to3D(pt.x, pt.y, gm + 0.5, exag)
+          const pAir = to3D(pt.x, pt.y, Math.max(pt.flightAlt, gm + 3.0), exag)
           const cr = isTp ? 0.2 : 0.96
           const cg = isTp ? 0.94 : 0.72
           const cb = isTp ? 0.55 : 0.2
@@ -370,8 +448,149 @@ function Terrain3DView({
           wCol.push(cr, cg, cb)
         }
 
+        // Build 3D spherical scan corridor + terrain-hugging ground intersection slice
+        if (pts.length >= 2 && rScanM > 1) {
+          const stride = Math.max(1, Math.floor(pts.length / 110))
+          const ringPts: RouteProfilePoint[] = []
+          for (let i = 0; i < pts.length; i += stride) ringPts.push(pts[i])
+          if (ringPts[ringPts.length - 1] !== pts[pts.length - 1]) ringPts.push(pts[pts.length - 1])
+
+          const upm = mesh.unitsPerMeter
+          const SEG = 14
+          const SLICE_W = 6 // 7 samples across ground slice width
+          const tubeRings: [number, number, number][][] = []
+          const sliceTopRows: [number, number, number][][] = []
+          const sliceBotRows: [number, number, number][][] = []
+          const SLICE_THICK_M = 3.2 // slight thickness so ground slice stands out clearly
+
+          for (let i = 0; i < ringPts.length; i++) {
+            const p = ringPts[i]
+            const prev = ringPts[Math.max(0, i - 1)]
+            const next = ringPts[Math.min(ringPts.length - 1, i + 1)]
+            let tx = next.x - prev.x
+            let ty = next.y - prev.y
+            const tl = Math.hypot(tx, ty) || 1
+            tx /= tl; ty /= tl
+            const nx = -ty
+            const ny = tx
+            const fAlt = Math.max(p.flightAlt, p.groundAlt + 1.2)
+
+            // Tube ring (3D sphere cross-section perpendicular to flight heading)
+            const ring: [number, number, number][] = []
+            for (let k = 0; k < SEG; k++) {
+              const ang = (k / SEG) * Math.PI * 2
+              const ca = Math.cos(ang)
+              const sa = Math.sin(ang)
+              const wx = p.x + nx * (ca * rScanM * upm)
+              const wy = p.y + ny * (ca * rScanM * upm)
+              const wz = fAlt + sa * rScanM
+              ring.push(to3D(wx, wy, wz, exag))
+            }
+            tubeRings.push(ring)
+
+            // Ground intersection slice row: R_g = sqrt(max(0, R^2 - AGL^2))
+            const agl = Math.max(0, fAlt - p.groundAlt)
+            const rgM = agl < rScanM ? Math.sqrt(rScanM * rScanM - agl * agl) : 0
+            const topRow: [number, number, number][] = []
+            const botRow: [number, number, number][] = []
+            for (let j = 0; j <= SLICE_W; j++) {
+              const frac = (j / SLICE_W) * 2 - 1 // -1 .. +1
+              const wx = p.x + nx * (frac * rgM * upm)
+              const wy = p.y + ny * (frac * rgM * upm)
+              const gz = sampleMesh(mesh, wx, wy)
+              topRow.push(to3D(wx, wy, gz + 0.8 + SLICE_THICK_M, exag))
+              botRow.push(to3D(wx, wy, gz + 0.8, exag))
+            }
+            sliceTopRows.push(topRow)
+            sliceBotRows.push(botRow)
+          }
+
+          // Helper: push a smooth 3D sphere at (cx, cy, cz) for seamless corners & end-caps
+          const pushSphere = (cx: number, cy: number, cz: number, rM: number) => {
+            const LAT = 8, LON = 14
+            for (let i = 0; i < LAT; i++) {
+              const phi0 = (i / LAT) * Math.PI - Math.PI / 2
+              const phi1 = ((i + 1) / LAT) * Math.PI - Math.PI / 2
+              for (let j = 0; j < LON; j++) {
+                const th0 = (j / LON) * Math.PI * 2
+                const th1 = ((j + 1) / LON) * Math.PI * 2
+                const vtx = (phi: number, th: number) => to3D(
+                  cx + Math.cos(phi) * Math.cos(th) * rM * upm,
+                  cy + Math.cos(phi) * Math.sin(th) * rM * upm,
+                  cz + Math.sin(phi) * rM,
+                  exag,
+                )
+                const a = vtx(phi0, th0), b = vtx(phi0, th1), c = vtx(phi1, th0), d = vtx(phi1, th1)
+                tPos.push(...a, ...c, ...b, ...b, ...c, ...d)
+                for (let v = 0; v < 6; v++) tCol.push(0.22, 0.78, 0.98, 0.16)
+              }
+            }
+          }
+
+          // Connect tube rings (uniform sky-cyan, stencil buffer eliminates all overlap)
+          for (let i = 0; i < tubeRings.length - 1; i++) {
+            const r0 = tubeRings[i]
+            const r1 = tubeRings[i + 1]
+            for (let k = 0; k < SEG; k++) {
+              const kn = (k + 1) % SEG
+              const a = r0[k], b = r0[kn], c = r1[k], d = r1[kn]
+              tPos.push(...a, ...c, ...b, ...b, ...c, ...d)
+              for (let v = 0; v < 6; v++) tCol.push(0.22, 0.78, 0.98, 0.16)
+            }
+          }
+          // Add smooth sphere caps at waypoints & ends (stencil-unioned, zero double-blend!)
+          for (const p of pts) {
+            if (p.wpIndex !== null) {
+              pushSphere(p.x, p.y, Math.max(p.flightAlt, p.groundAlt + 1.2), rScanM)
+            }
+          }
+
+          // Connect ground slice top surface + thin outer side walls (same sky-cyan, single uniform color)
+          for (let i = 0; i < sliceTopRows.length - 1; i++) {
+            const t0 = sliceTopRows[i], t1 = sliceTopRows[i + 1]
+            const b0 = sliceBotRows[i], b1 = sliceBotRows[i + 1]
+            for (let j = 0; j < SLICE_W; j++) {
+              sPos.push(...t0[j], ...t1[j], ...t0[j + 1], ...t0[j + 1], ...t1[j], ...t1[j + 1])
+              for (let v = 0; v < 6; v++) sCol.push(0.22, 0.78, 0.98, 0.34)
+            }
+            // Left & right thickness walls
+            sPos.push(...b0[0], ...b1[0], ...t0[0], ...t0[0], ...b1[0], ...t1[0])
+            sPos.push(...t0[SLICE_W], ...t1[SLICE_W], ...b0[SLICE_W], ...b0[SLICE_W], ...t1[SLICE_W], ...b1[SLICE_W])
+            for (let v = 0; v < 12; v++) sCol.push(0.22, 0.78, 0.98, 0.34)
+          }
+
+          // Smooth circular ground-slice disks at every waypoint & end (stencil-unioned!)
+          for (const p of pts) {
+            if (p.wpIndex === null) continue
+            const fAlt = Math.max(p.flightAlt, p.groundAlt + 1.2)
+            const agl = Math.max(0, fAlt - p.groundAlt)
+            const rgM = agl < rScanM ? Math.sqrt(rScanM * rScanM - agl * agl) : 0
+            if (rgM > 2) {
+              const cz = sampleMesh(mesh, p.x, p.y)
+              const cTop = to3D(p.x, p.y, cz + 0.8 + SLICE_THICK_M, exag)
+              const DSEG = 20
+              for (let k = 0; k < DSEG; k++) {
+                const a0 = (k / DSEG) * Math.PI * 2
+                const a1 = ((k + 1) / DSEG) * Math.PI * 2
+                const x0 = p.x + Math.cos(a0) * rgM * upm, y0 = p.y + Math.sin(a0) * rgM * upm
+                const x1 = p.x + Math.cos(a1) * rgM * upm, y1 = p.y + Math.sin(a1) * rgM * upm
+                const g0 = sampleMesh(mesh, x0, y0), g1 = sampleMesh(mesh, x1, y1)
+                const p0t = to3D(x0, y0, g0 + 0.8 + SLICE_THICK_M, exag)
+                const p1t = to3D(x1, y1, g1 + 0.8 + SLICE_THICK_M, exag)
+                const p0b = to3D(x0, y0, g0 + 0.8, exag)
+                const p1b = to3D(x1, y1, g1 + 0.8, exag)
+                sPos.push(...cTop, ...p0t, ...p1t)
+                sPos.push(...p0b, ...p1b, ...p0t, ...p0t, ...p1b, ...p1t)
+                for (let v = 0; v < 9; v++) sCol.push(0.22, 0.78, 0.98, 0.34)
+              }
+            }
+          }
+        }
+
         lineVertCount = lPos.length / 3
         wpVertCount = wPos.length / 3
+        sliceVertCount = sPos.length / 3
+        tubeVertCount = tPos.length / 3
         gl.bindBuffer(gl.ARRAY_BUFFER, linePosBuf)
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lPos), gl.DYNAMIC_DRAW)
         gl.bindBuffer(gl.ARRAY_BUFFER, lineColBuf)
@@ -380,6 +599,41 @@ function Terrain3DView({
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(wPos), gl.DYNAMIC_DRAW)
         gl.bindBuffer(gl.ARRAY_BUFFER, wpColBuf)
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(wCol), gl.DYNAMIC_DRAW)
+        gl.bindBuffer(gl.ARRAY_BUFFER, slicePosBuf)
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(sPos), gl.DYNAMIC_DRAW)
+        gl.bindBuffer(gl.ARRAY_BUFFER, sliceColBuf)
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(sCol), gl.DYNAMIC_DRAW)
+        gl.bindBuffer(gl.ARRAY_BUFFER, tubePosBuf)
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(tPos), gl.DYNAMIC_DRAW)
+        gl.bindBuffer(gl.ARRAY_BUFFER, tubeColBuf)
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(tCol), gl.DYNAMIC_DRAW)
+      }
+
+      if (mks !== builtMarkers || exagChanged) {
+        builtMarkers = mks
+        const mPos: number[] = []
+        const mCol: number[] = []
+        const mSize: number[] = []
+        for (const m of mks) {
+          const p3 = to3D(m.x, m.y, m.z + 2.2, exag)
+          mPos.push(...p3)
+          if (m.kind === 'egg') {
+            if (m.covered) mCol.push(0.99, 0.84, 0.18, 0.98)
+            else mCol.push(0.96, 0.26, 0.66, 0.98)
+            mSize.push(m.covered ? 9.5 : 10.5)
+          } else {
+            if (m.covered) mCol.push(0.18, 0.90, 0.46, 0.94)
+            else mCol.push(0.98, 0.46, 0.18, 0.90)
+            mSize.push(m.covered ? 6.2 : 6.8)
+          }
+        }
+        mkVertCount = mPos.length / 3
+        gl.bindBuffer(gl.ARRAY_BUFFER, mkPosBuf)
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mPos), gl.DYNAMIC_DRAW)
+        gl.bindBuffer(gl.ARRAY_BUFFER, mkColBuf)
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mCol), gl.DYNAMIC_DRAW)
+        gl.bindBuffer(gl.ARRAY_BUFFER, mkSizeBuf)
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mSize), gl.DYNAMIC_DRAW)
       }
     }
 
@@ -433,8 +687,8 @@ function Terrain3DView({
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
       gl.enable(gl.DEPTH_TEST)
 
-      const { samples: curSamples, exaggeration: exag, tintBlend: tBlend } = stateRef.current
-      rebuildGeometry(exag, curSamples)
+      const { samples: curSamples, markers: curMarkers, scanRadiusM: curRadius, showCorridor: curCorr, showGroundSlice: curSlice, exaggeration: exag, tintBlend: tBlend } = stateRef.current
+      rebuildGeometry(exag, curSamples, curMarkers, curRadius)
 
       const cam = camRef.current
       const centerY = ((mesh.altMax - mesh.altMin) * 0.35) * altScaleBase * exag
@@ -470,6 +724,39 @@ function Terrain3DView({
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf)
       gl.drawElements(gl.TRIANGLES, indexArr.length, gl.UNSIGNED_SHORT, 0)
 
+      // Translucent layers with hardware STENCIL-BUFFER UNION (zero corner/self-overlap double-blending!)
+      if ((curSlice && sliceVertCount > 0) || (curCorr && tubeVertCount > 0)) {
+        gl.enable(gl.BLEND)
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+        gl.depthMask(false)
+        gl.enable(gl.STENCIL_TEST)
+        gl.stencilMask(0xff)
+        gl.useProgram(alphaProg)
+        gl.uniformMatrix4fv(gl.getUniformLocation(alphaProg, 'uMvp'), false, mvp)
+        if (curSlice && sliceVertCount > 0) {
+          gl.clearStencil(0)
+          gl.clear(gl.STENCIL_BUFFER_BIT)
+          gl.stencilFunc(gl.NOTEQUAL, 1, 0xff)
+          gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE)
+          bindAttr(alphaProg, 'aPos', slicePosBuf, 3)
+          bindAttr(alphaProg, 'aCol', sliceColBuf, 4)
+          gl.drawArrays(gl.TRIANGLES, 0, sliceVertCount)
+        }
+        if (curCorr && tubeVertCount > 0) {
+          gl.clearStencil(0)
+          gl.clear(gl.STENCIL_BUFFER_BIT)
+          gl.stencilFunc(gl.NOTEQUAL, 1, 0xff)
+          gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE)
+          bindAttr(alphaProg, 'aPos', tubePosBuf, 3)
+          bindAttr(alphaProg, 'aCol', tubeColBuf, 4)
+          gl.drawArrays(gl.TRIANGLES, 0, tubeVertCount)
+        }
+        gl.disable(gl.STENCIL_TEST)
+        gl.depthMask(true)
+        gl.disable(gl.BLEND)
+      }
+
+      // Draw route polyline & waypoints AFTER translucent corridor so they are always crisp & never buried
       if (lineVertCount > 0) {
         gl.useProgram(lineProg)
         gl.uniformMatrix4fv(gl.getUniformLocation(lineProg, 'uMvp'), false, mvp)
@@ -484,6 +771,19 @@ function Terrain3DView({
         bindAttr(lineProg, 'aPos', wpPosBuf, 3)
         bindAttr(lineProg, 'aCol', wpColBuf, 3)
         gl.drawArrays(gl.POINTS, 0, wpVertCount)
+      }
+
+      // 3D Kibo spawn & egg markers
+      if (mkVertCount > 0) {
+        gl.enable(gl.BLEND)
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+        gl.useProgram(markerProg)
+        gl.uniformMatrix4fv(gl.getUniformLocation(markerProg, 'uMvp'), false, mvp)
+        bindAttr(markerProg, 'aPos', mkPosBuf, 3)
+        bindAttr(markerProg, 'aCol', mkColBuf, 4)
+        bindAttr(markerProg, 'aSize', mkSizeBuf, 1)
+        gl.drawArrays(gl.POINTS, 0, mkVertCount)
+        gl.disable(gl.BLEND)
       }
 
       renderMsAcc += performance.now() - t0
@@ -516,7 +816,13 @@ function Terrain3DView({
       <canvas ref={canvasRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
       <div className="pointer-events-none absolute top-2.5 left-2.5 rounded-lg bg-black/65 px-2.5 py-1.5 text-[11px] text-slate-100 backdrop-blur-sm">
         <div className="font-semibold">3D 地形模型（WebGL）</div>
-        <div className="mt-0.5 text-slate-300">左键旋转 · 滚轮缩放 · 右键/Shift拖动平移 · 蓝线安全 / 红线低空预警(&lt;6m)</div>
+        <div className="mt-0.5 text-slate-300">左键旋转 · 滚轮缩放 · 右键/Shift拖动平移 · 蓝线安全 / 红线低空(&lt;6m)</div>
+        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-300">
+          <span className="inline-flex items-center gap-1"><i className="inline-block size-2 rounded-full bg-emerald-400" />奇波(已扫)</span>
+          <span className="inline-flex items-center gap-1"><i className="inline-block size-2 rounded-full bg-orange-500" />奇波(未扫)</span>
+          <span className="inline-flex items-center gap-1"><i className="inline-block size-2.5 rounded-full bg-yellow-400" />蛋(已扫)</span>
+          <span className="inline-flex items-center gap-1"><i className="inline-block size-2.5 rounded-full bg-pink-500" />蛋(未扫)</span>
+        </div>
       </div>
     </div>
   )
@@ -752,6 +1058,9 @@ export function Terrain3DPage() {
   const mapsQuery = useMaps()
   const geometryQuery = useGeometry(mapId)
   const routesQuery = useRoutes(mapId)
+  const officialPointsQuery = useOfficialPoints(mapId, true)
+  const quickScanItem = useConfigItem('快速扫描刷新')
+  const quickScanOn = quickScanItem?.value === true
 
   const routes: Route[] = useMemo(() => routesQuery.data?.route_store?.routes ?? [], [routesQuery.data])
   const activeRouteId = routesQuery.data?.route_store?.active_route_id ?? null
@@ -760,11 +1069,20 @@ export function Terrain3DPage() {
   const [altMode, setAltMode] = useState<AltMode>('route')
   const [climbM, setClimbM] = useState(35)
   const [mode, setMode] = useState<ViewMode>('3d')
-  const [exaggeration, setExaggeration] = useState(1.8)
+  const [exaggeration, setExaggeration] = useState(1.0)
   const [tintBlend, setTintBlend] = useState(0.32)
+  const [scanRadiusM, setScanRadiusM] = useState<number>(quickScanOn ? 100 : 45)
+  const [showCorridor, setShowCorridor] = useState(true)
+  const [showGroundSlice, setShowGroundSlice] = useState(true)
+  const [showSpawns, setShowSpawns] = useState(true)
+  const [showEggs, setShowEggs] = useState(true)
   const [resetTick, setResetTick] = useState(0)
   const [perf, setPerf] = useState({ fps: 0, ms: 0 })
   const [textureImg, setTextureImg] = useState<HTMLImageElement | null>(null)
+
+  useEffect(() => {
+    setScanRadiusM(quickScanOn ? 100 : 45)
+  }, [quickScanOn])
 
   const onPerf = useCallback((fps: number, ms: number) => setPerf({ fps, ms }), [])
 
@@ -926,16 +1244,79 @@ export function Terrain3DPage() {
     }
   }, [selectedRoute, effectiveField, altMode, climbM])
 
+  const dangerPct = routeProfile ? Math.round(routeProfile.dangerRatio * 100) : 0
+  const samples = routeProfile?.samples ?? []
+  const totalDistM = routeProfile?.totalDistM ?? 0
+
+  const { markers, kiboCov, kiboTotal, eggCov, eggTotal } = useMemo(() => {
+    if (!mesh || !geo) return { markers: [] as Point3DMarker[], kiboCov: 0, kiboTotal: 0, eggCov: 0, eggTotal: 0 }
+    const [xMin, yMin, xMax, yMax] = mesh.bounds
+    const upm = mesh.unitsPerMeter
+    const r2 = scanRadiusM * scanRadiusM
+    const checkPts: { x: number; y: number; z: number }[] = []
+    if (samples.length) {
+      const step = Math.max(1, Math.floor(samples.length / 240))
+      for (let i = 0; i < samples.length; i += step) {
+        const s = samples[i]
+        checkPts.push({ x: s.x, y: s.y, z: Math.max(s.flightAlt, s.groundAlt + 1.2) })
+      }
+      const last = samples[samples.length - 1]
+      checkPts.push({ x: last.x, y: last.y, z: Math.max(last.flightAlt, last.groundAlt + 1.2) })
+    }
+    const isCovered3D = (px: number, py: number, pz: number): boolean => {
+      if (!checkPts.length) return false
+      for (let i = 0; i < checkPts.length; i++) {
+        const s = checkPts[i]
+        const dx = (px - s.x) / upm
+        const dy = (py - s.y) / upm
+        if (dx * dx + dy * dy > r2) continue
+        const dz = pz - s.z
+        if (dx * dx + dy * dy + dz * dz <= r2) return true
+      }
+      return false
+    }
+
+    const out: Point3DMarker[] = []
+    let kCov = 0, kTot = 0, eCov = 0, eTot = 0
+
+    if (showSpawns) {
+      const spawnSrc = [
+        ...(geo.spawns ?? []),
+        ...(geo.bosses ?? []),
+        ...(geo.minor_bosses ?? []),
+      ]
+      for (const p of spawnSrc) {
+        if (p.x < xMin || p.x > xMax || p.y < yMin || p.y > yMax) continue
+        const pz = typeof p.z === 'number' && Number.isFinite(p.z) ? p.z : sampleMesh(mesh, p.x, p.y)
+        const covered = isCovered3D(p.x, p.y, pz)
+        kTot++
+        if (covered) kCov++
+        out.push({ x: p.x, y: p.y, z: pz, kind: 'kibo', covered })
+      }
+    }
+
+    if (showEggs) {
+      const eggs = officialPointsQuery.data?.layers?.officialEggs ?? []
+      for (const e of eggs) {
+        const ex = e[0], ey = e[1], ezRaw = e[3]
+        if (ex < xMin || ex > xMax || ey < yMin || ey > yMax) continue
+        const ez = typeof ezRaw === 'number' && Number.isFinite(ezRaw) ? ezRaw : sampleMesh(mesh, ex, ey)
+        const covered = isCovered3D(ex, ey, ez)
+        eTot++
+        if (covered) eCov++
+        out.push({ x: ex, y: ey, z: ez, kind: 'egg', covered })
+      }
+    }
+
+    return { markers: out, kiboCov: kCov, kiboTotal: kTot, eggCov: eCov, eggTotal: eTot }
+  }, [mesh, geo, samples, scanRadiusM, showSpawns, showEggs, officialPointsQuery.data])
+
   if (geometryQuery.isLoading) {
     return <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">正在加载 3D 地形数据…</div>
   }
   if (!mesh || !geo) {
     return <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">当前地图暂无可用 3D 地形数据。</div>
   }
-
-  const dangerPct = routeProfile ? Math.round(routeProfile.dangerRatio * 100) : 0
-  const samples = routeProfile?.samples ?? []
-  const totalDistM = routeProfile?.totalDistM ?? 0
 
   return (
     <div className="flex h-full flex-col gap-3 p-4">
@@ -1046,14 +1427,45 @@ export function Terrain3DPage() {
           />
           <span className="w-8 font-mono tabular-nums">{Math.round(tintBlend * 100)}%</span>
         </label>
+        <div className="flex flex-wrap items-center gap-1">
+          <Button size="sm" variant={showCorridor ? 'default' : 'outline'} className="h-7 px-2 text-xs" onClick={() => setShowCorridor((v) => !v)}>
+            3D 球通道
+          </Button>
+          <Button size="sm" variant={showGroundSlice ? 'default' : 'outline'} className="h-7 px-2 text-xs" onClick={() => setShowGroundSlice((v) => !v)}>
+            地面切面
+          </Button>
+          <Button size="sm" variant={showSpawns ? 'default' : 'outline'} className="h-7 px-2 text-xs" onClick={() => setShowSpawns((v) => !v)}>
+            奇波点
+          </Button>
+          <Button size="sm" variant={showEggs ? 'default' : 'outline'} className="h-7 px-2 text-xs" onClick={() => setShowEggs((v) => !v)}>
+            奇波蛋
+          </Button>
+          <select
+            className="h-7 rounded-md border bg-background px-1.5 text-xs"
+            value={scanRadiusM}
+            onChange={(e) => setScanRadiusM(Number(e.target.value))}
+            title="3D 球体检测半径"
+          >
+            <option value={100}>100m 实测球</option>
+            <option value={78}>78m 规划宽</option>
+            <option value={45}>45m 标准</option>
+          </select>
+        </div>
         <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setResetTick((t) => t + 1)}>
           <RotateCcw className="mr-1 size-3.5" />
           重置视角
         </Button>
-        <div className="ml-auto flex items-center gap-3 font-mono text-[11px] tabular-nums">
+        <div className="ml-auto flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums">
           {routeProfile && (
             <span className={dangerPct > 0 ? 'font-semibold text-destructive' : 'font-semibold text-emerald-600'}>
-              航程 {Math.round(totalDistM)}m · 最高地形 {routeProfile.maxGroundAlt.toFixed(0)}m · 低空预警 {dangerPct}%
+              航程 {Math.round(totalDistM)}m · 低空 {dangerPct}%
+            </span>
+          )}
+          {selectedRoute && (showSpawns || showEggs) && (
+            <span className="rounded-md bg-emerald-500/10 px-2 py-0.5 text-emerald-600 dark:text-emerald-400">
+              {showSpawns ? `奇波 ${kiboCov}/${kiboTotal}` : ''}
+              {showSpawns && showEggs ? ' · ' : ''}
+              {showEggs ? `蛋 ${eggCov}/${eggTotal}` : ''}
             </span>
           )}
           {mode !== '2d' && (
@@ -1070,6 +1482,10 @@ export function Terrain3DPage() {
             mesh={mesh}
             textureImg={textureImg}
             samples={samples}
+            markers={markers}
+            scanRadiusM={scanRadiusM}
+            showCorridor={showCorridor}
+            showGroundSlice={showGroundSlice}
             exaggeration={exaggeration}
             tintBlend={tintBlend}
             resetTick={resetTick}

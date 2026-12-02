@@ -102,7 +102,7 @@ const post = <T>(path: string, body?: unknown) => request<T>(path, { method: 'PO
 export const api = {
   environment: () => get<EnvironmentStatus>('/api/environment'),
   resourceSetup: () => get<ResourceSetupStatus>('/api/setup/resources'),
-  resourceSetupStart: (packageIds: string[]) => post<ResourceSetupStatus>('/api/setup/resources/start', { package_ids: packageIds }),
+  resourceSetupStart: (packageIds: string[], source?: string) => post<ResourceSetupStatus>('/api/setup/resources/start', source ? { package_ids: packageIds, source } : { package_ids: packageIds }),
   resourceSetupCancel: () => post<ResourceSetupStatus>('/api/setup/resources/cancel'),
   windowCommand: (action: 'minimize' | 'maximize' | 'close') =>
     post<{ ok: boolean; maximized: boolean }>(`/api/native/window/${action}`),

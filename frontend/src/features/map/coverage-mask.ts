@@ -1,10 +1,20 @@
 import type { WorldPoint } from '@/lib/types'
 
+export interface CoveragePulse {
+  x: number
+  y: number
+  radius: number
+}
+
 export interface CoverageSpec {
   id: string
   layer: 'coverage' | 'estCoverage' | 'otherRoutes'
   paths: WorldPoint[][]
   radius: number
+  /** 可选：拐角与端点收窄半径（如 78m 直线平滑过渡到 55m 拐角），与直线同画布求并集。 */
+  cornerRadius?: number
+  /** 可选：额外叠加的实测脉冲圆（如 1/2/3 切人瞬间大圆），与轨迹窄带同画布求并集。 */
+  pulses?: CoveragePulse[]
   color: string
 }
 export interface CoverageBoundary {
@@ -93,47 +103,119 @@ export function paintCoverage(
     context.save()
     context.scale(ratio, ratio)
     clip(context)
-    // 不透明白色圆头粗线与顶点圆盘等价于原圆/航段矩形的并集；同组只着色一次。
-    // 浏览器原生stroke避免为每个采样点构造圆与四边形，高密度轨迹尤其明显。
-    context.beginPath()
-    context.lineWidth = radius * 2
+    // 不透明白色遮罩求并集再统一着色；支持拐角/端点平滑收窄（78m → 55m）与切人脉冲大圆并集。
+    const cornerR =
+      typeof spec.cornerRadius === 'number' && Number.isFinite(spec.cornerRadius) && spec.cornerRadius > 0 && spec.cornerRadius < spec.radius
+        ? spec.cornerRadius * scale
+        : 0
+    context.fillStyle = '#fff'
+    context.strokeStyle = '#fff'
     context.lineCap = 'round'
     context.lineJoin = 'round'
-    context.strokeStyle = '#fff'
-    const isolated: WorldPoint[] = []
-    for (const path of spec.paths) {
-      let first: WorldPoint | null = null
-      let moved = false
-      const finish = () => {
-        if (first && !moved) isolated.push(first)
-        first = null
-        moved = false
-      }
-      for (const raw of path) {
-        const point = project(raw)
-        if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
-          finish()
-          continue
+
+    if (cornerR > 0) {
+      // 平滑收窄模式：所有航点/拐角/端点按 cornerR（55m）画圆，直线段两端平滑过渡到 radius（78m）
+      const taperPx = Math.max(radius * 0.75, (radius - cornerR) * 2.2)
+      const T_STEPS = 8
+      for (const path of spec.paths) {
+        const pts: WorldPoint[] = []
+        for (const raw of path) {
+          const p = project(raw)
+          if (Number.isFinite(p.x) && Number.isFinite(p.y)) pts.push(p)
         }
-        if (!first) {
-          first = point
-          context.moveTo(point.x, point.y)
-        } else {
-          moved ||= point.x !== first.x || point.y !== first.y
-          context.lineTo(point.x, point.y)
+        if (!pts.length) continue
+        // 1) 每个航点画 cornerR 圆盘（确保拐角/端点不超过 55m）
+        context.beginPath()
+        for (const p of pts) {
+          context.moveTo(p.x + cornerR, p.y)
+          context.arc(p.x, p.y, cornerR, 0, 2 * Math.PI)
+        }
+        context.fill('nonzero')
+        // 2) 每条航段平滑渐变宽度：cornerR → radius → cornerR
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i], b = pts[i + 1]
+          const dx = b.x - a.x, dy = b.y - a.y
+          const segLen = Math.hypot(dx, dy)
+          if (segLen < 0.5) continue
+          const tLen = Math.min(taperPx, segLen * 0.5)
+          const peakR = cornerR + (radius - cornerR) * (tLen / taperPx)
+          // 中段等宽直线（若航段长于 2 * taperPx）
+          if (segLen > 2 * tLen + 0.5) {
+            const f0 = tLen / segLen, f1 = 1 - f0
+            context.beginPath()
+            context.lineWidth = radius * 2
+            context.moveTo(a.x + dx * f0, a.y + dy * f0)
+            context.lineTo(a.x + dx * f1, a.y + dy * f1)
+            context.stroke()
+          }
+          // 两端余弦平滑过渡带（零折角）
+          context.beginPath()
+          for (let s = 1; s <= T_STEPS; s++) {
+            const u = s / T_STEPS
+            const ease = 0.5 * (1 - Math.cos(Math.PI * u))
+            const rCur = cornerR + (peakR - cornerR) * ease
+            const dFromEnd = tLen * u
+            const pA = { x: a.x + (dx * dFromEnd) / segLen, y: a.y + (dy * dFromEnd) / segLen }
+            const pB = { x: b.x - (dx * dFromEnd) / segLen, y: b.y - (dy * dFromEnd) / segLen }
+            context.moveTo(pA.x + rCur, pA.y)
+            context.arc(pA.x, pA.y, rCur, 0, 2 * Math.PI)
+            context.moveTo(pB.x + rCur, pB.y)
+            context.arc(pB.x, pB.y, rCur, 0, 2 * Math.PI)
+          }
+          context.fill('nonzero')
         }
       }
-      finish()
+    } else {
+      context.beginPath()
+      context.lineWidth = radius * 2
+      const isolated: WorldPoint[] = []
+      for (const path of spec.paths) {
+        let first: WorldPoint | null = null
+        let moved = false
+        const finish = () => {
+          if (first && !moved) isolated.push(first)
+          first = null
+          moved = false
+        }
+        for (const raw of path) {
+          const point = project(raw)
+          if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
+            finish()
+            continue
+          }
+          if (!first) {
+            first = point
+            context.moveTo(point.x, point.y)
+          } else {
+            moved ||= point.x !== first.x || point.y !== first.y
+            context.lineTo(point.x, point.y)
+          }
+        }
+        finish()
+      }
+      context.stroke()
+      context.beginPath()
+      for (const point of isolated) {
+        context.moveTo(point.x + radius, point.y)
+        context.arc(point.x, point.y, radius, 0, 2 * Math.PI)
+        context.closePath()
+      }
+      context.fill('nonzero')
     }
-    context.stroke()
-    context.beginPath()
-    for (const point of isolated) {
-      context.moveTo(point.x + radius, point.y)
-      context.arc(point.x, point.y, radius, 0, 2 * Math.PI)
-      context.closePath()
+
+    // 额外叠加实测切人脉冲圆（与当前遮罩无缝求并集）
+    if (spec.pulses?.length) {
+      context.beginPath()
+      for (const pulse of spec.pulses) {
+        const pr = pulse.radius * scale
+        if (!Number.isFinite(pr) || pr <= 0) continue
+        const p = project({ x: pulse.x, y: pulse.y })
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue
+        context.moveTo(p.x + pr, p.y)
+        context.arc(p.x, p.y, pr, 0, 2 * Math.PI)
+      }
+      context.fill('nonzero')
     }
-    context.fillStyle = '#fff'
-    context.fill('nonzero')
     context.restore()
     color.setTransform(1, 0, 0, 1, 0, 0)
     color.globalCompositeOperation = 'source-over'

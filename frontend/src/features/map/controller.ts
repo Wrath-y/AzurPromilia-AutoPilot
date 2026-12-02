@@ -58,7 +58,8 @@ export const mapController = {
     if (!current || points.length === 0) return
     const latlngs = points.map(([x, y]) => toLatLng(x, y))
     current.map.flyToBounds(latlngs as unknown as L.LatLngBoundsExpression, {
-      padding: [60, 60],
+      padding: [110, 110],
+      maxZoom: 3,
       ...motionOptions(0.5),
     })
   },

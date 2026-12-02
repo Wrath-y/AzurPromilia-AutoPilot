@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Crosshair, Pause, Play, RotateCcw, Square } from 'lucide-react'
+import { Crosshair, Pause, Play, RotateCcw, Square, Zap } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Panel } from '@/components/shell/Panel'
 import { Button } from '@/components/ui/button'
@@ -54,6 +54,8 @@ export function PatrolPanel() {
   const maps = useMaps()
   const mapName = maps.data?.find((m) => m.id === mapId)?.name ?? mapId
   const hud = useConfigItem('游戏内巡航HUD')
+  const quickScan = useConfigItem('快速扫描刷新')
+  const quickScanOn = quickScan?.value === true
   const routeItem = useConfigItem(ROUTE_KEY)
   const storedRoutes = useRoutes(schema.data?.map_id ?? mapId).data?.route_store?.routes ?? []
   const hudWrite = useConfigSet(), configPending = useConfigPending()
@@ -94,7 +96,26 @@ export function PatrolPanel() {
     <Panel
       title="巡航"
       subtitle={mapName}
-      actions={<FocusRoutes following={following} />}
+      actions={
+        <div className="flex items-center gap-1.5">
+          <Tip content={quickScanOn ? '快速扫描已开启：水平巡航 1/2/3 轮切刷新，地图按 78m 宽走廊显示（点击切回 45m）' : '点击开启快速扫描（78m 宽走廊 + 1/2/3 轮切刷新）'}>
+            <button
+              type="button"
+              disabled={locked || readonly || configPending || !quickScan}
+              onClick={() => hudWrite.mutate({ key: '快速扫描刷新', value: !quickScanOn })}
+              className={`inline-flex h-6 items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                quickScanOn
+                  ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25'
+                  : 'border-border/70 bg-muted/40 text-muted-foreground hover:bg-muted/70'
+              }`}
+            >
+              <Zap className="size-3" />
+              {quickScanOn ? '快扫 78m' : '标准 45m'}
+            </button>
+          </Tip>
+          <FocusRoutes following={following} />
+        </div>
+      }
       footer={
         <ActionBar conversionProblem={conversionProblem} preparing={preparing} followPending={followPending}
           flightMode={flightMode} onPreparingChange={setPreparing} />

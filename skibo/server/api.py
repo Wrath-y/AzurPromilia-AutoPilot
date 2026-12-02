@@ -46,7 +46,7 @@ CATEGORIES = [
                               '速度采样间隔(秒)', '饱食度采样间隔(秒)']),
     ('minimap', '小地图识别', ['小地图可信分数', '小地图警戒分数', '小地图watch融合权重',
                                '小地图低分连击上限', '小地图图标遮挡掩膜', '盲推额度倍率', '小地图朝向算法']),
-    ('test', '测试与诊断', ['巡航测试按键时长(秒)', '失败截图调试', '诊断模式', '超级诊断模式']),
+    ('test', '测试与诊断', ['巡航测试按键时长(秒)', '失败截图调试', '诊断模式', '超级诊断模式', '快速扫描刷新', '快速扫描间隔(秒)', '快速扫描角色键']),
     ('safety', '安全', ['急停热键', POLICY_KEY]),
     ('output', '输出与航线', ['输出坐标清单', '输出标注图', '巡航航线']),
 ]
@@ -400,11 +400,11 @@ class Api:
     def resource_setup_status(self):
         return self._resources().status()
 
-    def resource_setup_start(self, package_ids):
+    def resource_setup_start(self, package_ids, source=None):
         with self._lock:
             if self._resource_busy():
                 raise ValueError('请停止巡航后准备运行资源')
-            return self._resources().start(package_ids)
+            return self._resources().start(package_ids, source=source)
 
     def resource_setup_cancel(self):
         return self._resources().cancel()
@@ -820,6 +820,9 @@ class Api:
             '_全图巡航时长上限(秒)': '全地图任务总时长预算', '失败截图调试': '失败证据记录器',
             '诊断模式': '开启后保存起飞、升降、重锚、小地图 ROI 和候选过程调试图',
             '超级诊断模式': '开启后通过 WGC 在 TP 结束、起飞前后、航点到达、边飞边调起止、原地升降起止及异常瞬间留存截图',
+            '快速扫描刷新': '纯水平巡航轮切角色重置 15s 扫描 CD（升降期间自动挂起）',
+            '快速扫描间隔(秒)': '快速扫描轮切角色时间间隔（默认 4.5s，最低 1.8s）',
+            '快速扫描角色键': '快速扫描轮切的角色键位（默认 1,2，可设 1,2,3）',
         }
         if key in common:
             return projection(True, common[key], '当前巡航共享；开关关闭时不执行对应可选动作')

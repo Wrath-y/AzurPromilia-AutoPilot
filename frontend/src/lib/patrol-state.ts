@@ -388,12 +388,12 @@ export function summarizeRoutes(mode: unknown, scan: unknown, selected: unknown,
   const ids = new Set(selected)
   const unknown = [...ids].filter((id) => !stored.some((route) => route.id === id))
   if (unknown.length) return result([], '存在不可用航线', `航线不在当前地图中：${unknown.join('、')}`)
-  const routes = stored.filter((route) => !ids.size || ids.has(route.id))
+  if (!ids.size) return result([], '未勾选航线', '请先勾选至少一条航线')
+  const byId = new Map(stored.map((route) => [route.id, route]))
+  const routes = selected.map((id) => byId.get(id)).filter((r): r is Route => Boolean(r))
   return result(
     routes,
-    routes.length
-      ? `${ids.size ? '已选' : '未勾选，执行全部'} ${routes.length} 条航线 · ${routes.reduce((n, route) => n + route.waypoints.length, 0)} 个航点`
-      : '航线库为空，按引擎的今日待访问点规划',
+    `已选 ${routes.length} 条航线 · ${routes.reduce((n, route) => n + route.waypoints.length, 0)} 个航点`,
   )
 }
 

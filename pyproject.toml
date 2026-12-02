@@ -1,6 +1,6 @@
 [project]
 name = "azurpromilia-autopilot"
-version = "0.2.1.post75"
+version = "0.2.2.post77"
 description = "AzurPromilia-AutoPilot（APAP）—— 蓝色星原：旅谣自动巡航与特殊奇波发现工作台"
 requires-python = ">=3.12,<3.13"
 license = "AGPL-3.0-only"

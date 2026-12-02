@@ -109,6 +109,7 @@ def _migrate_watch_score(config, key):
 # 用户 2026-10-02 框选的大地图 UI 矩形（1920x1080 坐标，从框选图实测提取）
 # 加屏幕四周 30px：投影点落在这些区域内时点击会误触 UI。
 MAP_UI_RECTS_1080P = (
+    (0, 0, 1920, 130),       # 顶部通栏屏蔽区（大地图名称与顶部栏，防止起滑或点击误触）
     (27, 28, 386, 86),       # 左上菜单区
     (47, 136, 335, 203),     # 左上第二行按钮
     (1520, 18, 1915, 270),   # 右上按钮组 + 汐变圜影 0层 入口区
@@ -395,6 +396,10 @@ class SpecialKiboScanTask(BaseGameTask):
             "失败截图调试": True,
             "诊断模式": False,
             "超级诊断模式": False,
+            "快速扫描刷新": True,
+            "快速扫描间隔(秒)": 4.5,
+            "快速扫描角色键": "1,2,3",
+            "直线冲刺加速（实验）": False,
             "_配准置信度阈值": 0.5,
             "_配准重试时限(秒)": 10.0,
             "_图标聚类距离(米)": 30,
@@ -461,6 +466,7 @@ class SpecialKiboScanTask(BaseGameTask):
             "起飞方式": "游戏内召唤坐骑起飞的操作方式：连续跳跃（2次短按空格+1次0.5秒长按空格，默认）或长按跳跃（长按空格）。",
             "F替代键": "录制采集路线时替代 F 键的触发按键（默认 i）。按 F 或此键都会录为按 F 采集动作，方便不消耗采集物反复测试。",
             "陆行镜头灵敏度自校准": "实验项（默认关闭）：开启后陆行边走边转向时，会结合小地图箭头实际转角在线微调镜头像素/度灵敏度，适配不同电脑的游戏鼠标灵敏度。",
+            "直线冲刺加速（实验）": "实验项（默认关闭，不保证稳定）：纯水平安全直线巡航（无需升降、已对准且距下一航点≥55m）时按6秒冷却自动点按Shift冲刺，独立异步触发且与1/2/3切人错峰，不卡切人。",
             "_起飞方式已确认": "兼容历史配置的内部标记，现已默认启用连续跳跃，不再弹窗询问。",
             "冲刺加速": '保留冲刺偏好；当前推荐导航和基准导航暂不执行冲刺。',
             "冲刺时长(秒)": '单次冲刺时长上限1.5秒；当前推荐导航和基准导航暂不使用。',
@@ -470,6 +476,9 @@ class SpecialKiboScanTask(BaseGameTask):
             "失败截图调试": '巡航失败时保存最近截图和失败原因，仅保存在本机。',
             "诊断模式": '开启后保存巡航过程调试图（起飞/升降/重锚/小地图ROI/候选快照），默认关闭以节省磁盘空间。',
             "超级诊断模式": '开启后通过WGC在TP结束、起飞前后、航点到达、边飞边调起止、原地升降起止及异常瞬间留存关键帧截图，用于Z轴校准与箭头CNN采样。',
+            "快速扫描刷新": 'v77 实验特性：纯水平巡航期间按间隔轮切角色（1/2/3）重置15秒扫描CD，将有效扫描走廊半宽拉宽至75~80m；升降期间自动挂起绝不打断边飞边调。',
+            "快速扫描间隔(秒)": '快速扫描轮切角色间隔（默认4.5秒，最低1.8秒以避开1.5秒切人CD，同时为黄色光圈散开留足清晰识别窗口）。',
+            "快速扫描角色键": '快速扫描轮切的角色按键列表（默认 1,2，可改为 1,2,3）。',
             "_配准置信度阈值": '历史兼容参数，当前巡航不使用。',
             "_配准重试时限(秒)": '历史兼容参数，当前巡航不使用。',
             "_图标聚类距离(米)": "连续检测到多个图标时，判断属于同一个目标的距离合并阈值（米）。",
@@ -2728,6 +2737,10 @@ class SpecialKiboScanTask(BaseGameTask):
 
     def _super_diagnostic_enabled(self) -> bool:
         return bool(self.config.get("超级诊断模式", False))
+
+    def _effective_scan_radius_m(self) -> float:
+        """开启 v77 快速扫描刷新时使用 78m 宽走廊半宽，关闭时回退传统 45m。"""
+        return 78.0 if bool(self.config.get("快速扫描刷新", False)) else float(SCAN_RADIUS_METERS)
 
     def _super_diag_capture(self, tag: str, **kwargs):
         """超级诊断模式开启时，在当前 run 目录下的 super_diag/ 留存桌面合成截图（含坐标浮窗）。"""
@@ -6948,10 +6961,12 @@ class SpecialKiboScanTask(BaseGameTask):
             self._special_motion = None
             report["special_icon_detection"] = "authorized 8x8 BGR layout; bounded yellow occlusion; world minimap only"
             report["special_sightings_file"] = str(sightings.path)
-            # 覆盖半径版本隔离，历史 50m 记录不能冒充新的 45m 覆盖证据。
+            # 覆盖半径版本隔离：标准 45m 与快扫 78m 独立版本键，避免切换快扫时触发“扫描半径已变更”。
+            _eff_scan_r_m = self._effective_scan_radius_m()
+            _scan_r_tag = int(round(_eff_scan_r_m))
             self._patrol_store = DailyPatrolStore(self.storage_root / OUTPUT_DIR / "daily_patrol.json",
-                radius_units=SCAN_RADIUS_METERS*self._patrol_units,
-                route_config_version=f"daily-scan45-v3-units-{self._patrol_units:g}")
+                radius_units=_eff_scan_r_m * self._patrol_units,
+                route_config_version=f"daily-scan{_scan_r_tag}-v3-units-{self._patrol_units:g}")
             watcher = threading.Thread(target=self._patrol_watch_lifecycle, daemon=True)
             watcher.start()
             # Build the ordered work list BEFORE any fallback logic. A non-empty
@@ -7162,7 +7177,7 @@ class SpecialKiboScanTask(BaseGameTask):
                                         for p in route if not p.get('departure_ref'))
                 self._patrol_live_plan = dict(run_id=self._first_out.name, map_id=self._patrol_map_id,
                     route_id=str(self._patrol_active_route_id), name=report['current_route']['name'],
-                    waypoints=live_points, coverage_radius_units=SCAN_RADIUS_METERS*self._patrol_units)
+                    waypoints=live_points, coverage_radius_units=self._effective_scan_radius_m()*self._patrol_units)
                 self._first_stage(f"TP selection: {teleport.get('name', '')}")
                 if launch is not None:
                     self.validate_patrol_recovery(launch.candidate)

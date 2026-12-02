@@ -1360,7 +1360,7 @@ class AutopilotPatrolRunner:
         try:
             probe = getattr(self, '_world_range_probe', None)
             if probe is not None:
-                journal.accept_world_range(probe.take())
+                journal.accept_world_range(probe.take(), terrain_alt=getattr(self, '_terrain_alt', None))
             if submit and source is not None:
                 if probe is None:
                     # 独立OCR实例惰性在可选worker加载，不竞争导航OCR的RLock。
@@ -1390,6 +1390,10 @@ class AutopilotPatrolRunner:
         except Exception as exc:  # noqa: BLE001
             flight = "error"
             errors.append(f"flight:{type(exc).__name__}")
+        # v77 快速扫描切人后 0.85s 内飞行 HUD 会播放下方浮现动画导致短暂读成 ground；界面仍为 world 时做防抖
+        sp = getattr(self, "_scan_pulse", None)
+        if screen == "world" and flight == "ground" and sp is not None and sp.in_hud_debounce(stamp):
+            flight = "airborne"
         self.guard.update(stamp, screen, flight)
         judged = time.perf_counter()
         if screen == "world":
@@ -1429,6 +1433,9 @@ class AutopilotPatrolRunner:
                         kwargs = {} if source_context is None else {'source_context': source_context}
                         task._special_capture(frame, pose=pose, pose_error=pose_error, pose_verified=False,
                                               frame_stamp=stamp, **kwargs)
+                        # v77 快速扫描开启时同步启用异步 3D 浮标测距，把 60~100m 贴边目标结合 Z 轴单帧投影为精确坐标
+                        if journal is not None and bool(getattr(task, 'config', {}).get('快速扫描刷新', False)):
+                            self._optional_world_range(frame, source_context, journal, submit=(source_context is not None))
                 except Exception as exc:  # noqa: BLE001 - 识别失败不影响导航
                     errors.append(f"special:{type(exc).__name__}: {exc}")
                 try:

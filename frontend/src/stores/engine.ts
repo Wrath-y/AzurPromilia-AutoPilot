@@ -47,6 +47,7 @@ const matchesPlan = (plan: ActivePatrolPlan | null | undefined, fix: TrackFix) =
   plan === undefined || (plan?.run_id === fix.run_id && plan.map_id === fix.map_id && plan.route_id === fix.route_id)
 const samePlan = (a: ActivePatrolPlan, b?: ActivePatrolPlan) => b && a.run_id === b.run_id && a.map_id === b.map_id &&
   a.route_id === b.route_id && a.name === b.name && a.coverage_radius_units === b.coverage_radius_units &&
+  (a.scan_pulses?.length ?? 0) === (b.scan_pulses?.length ?? 0) &&
   a.waypoints.length === b.waypoints.length && a.waypoints.every((p, i) => p.x === b.waypoints[i].x && p.y === b.waypoints[i].y &&
     p.ground_arrival === b.waypoints[i].ground_arrival && p.recording_gap_before === b.waypoints[i].recording_gap_before)
 

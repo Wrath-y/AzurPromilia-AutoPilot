@@ -85,6 +85,7 @@ class RecordingSaveMacroBody(RecordingSessionBody):
 
 class ResourceSetupBody(BaseModel):
     package_ids: list[StrictStr]
+    source: StrictStr | None = None
 
 
 class UpdateDownloadBody(BaseModel):
@@ -350,7 +351,7 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
         if not 1 <= len(body.package_ids) <= 16:
             raise HTTPException(400, '每次请选择1～16项运行资源')
         try:
-            result = api.resource_setup_start(body.package_ids)
+            result = api.resource_setup_start(body.package_ids, source=body.source)
         except (ValueError, RuntimeError, PermissionError) as exc:
             raise HTTPException(400, str(exc)) from exc
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})

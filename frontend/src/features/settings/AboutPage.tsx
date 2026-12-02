@@ -393,15 +393,25 @@ export function AboutPage() {
           所使用的游戏图片、动画、音频及原文文本，其版权均属于上海蛮啾网络科技有限公司。
         </p>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          地图资料来源：
+          第三方地图与资料来源：
           <a
-            href="https://promilia.wiki"
+            href="https://wiki.biligame.com/ap/"
             target="_blank"
             rel="noreferrer"
             className="ml-1 rounded-sm underline underline-offset-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
           >
+            BWIKI（哔哩哔哩游戏 Wiki）
+          </a>
+          、
+          <a
+            href="https://promilia.wiki"
+            target="_blank"
+            rel="noreferrer"
+            className="rounded-sm underline underline-offset-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
+          >
             promilia.wiki
           </a>
+          （亦支持从本仓库 GitHub Release 下载大地图底图包）。
         </p>
         <details className="rounded-lg border p-3">
           <summary className="cursor-pointer rounded-sm text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring">

@@ -1,10 +1,53 @@
 import type { ElevationField, Route, TerrainHeightmap, Waypoint } from '@/lib/types'
 import { upgradeRouteActions } from '@/lib/route-departure'
 
-export const DEFAULT_CLIMB_SPEED_MPS = 200 / 26 // 7.6923 m/s (实测原地 200m / 26s)
-export const DEFAULT_CRUISE_SPEED_MPS = 29.72 / 3.2768 // ~9.07 m/s (水平巡航速度参考)
-export const SMOOTH_DIAG_RATIO = 0.71 // 实测边飞边升降（W+升降同按）三维合速度归一化系数 ≈ √2/2
+// 2026-12-02 真机 380 帧 Unity 世界枢轴实测标定参数（与后端 terrain_altitude.py 完全统一）
+export const TAKEOFF_BASE_AGL = 4.03
+export const STOP_ASCEND_MPS = 8.74
+export const STOP_ASCEND_DEADBAND_S = 0.34
+export const STOP_DESCEND_MPS = 8.72
+export const STOP_DESCEND_DEADBAND_S = 0.36
+export const SMOOTH_ASCEND_MPS = 6.21
+export const SMOOTH_ASCEND_DEADBAND_S = 0.28
+export const SMOOTH_ASCEND_HORIZ_MPS = 7.64
+export const SMOOTH_DESCEND_MPS = 6.06
+export const SMOOTH_DESCEND_DEADBAND_S = 0.19
+export const SMOOTH_DESCEND_HORIZ_MPS = 6.70
+
+// 兼容旧引用常量
+export const DEFAULT_CLIMB_SPEED_MPS = 0.5 * (STOP_ASCEND_MPS + STOP_DESCEND_MPS)
+export const DEFAULT_CRUISE_SPEED_MPS = 29.72 / 3.2768
+export const SMOOTH_DIAG_RATIO = 0.71
 export const DEFAULT_UNITS_PER_METER = 3.2768
+
+export function verticalDeltaM(signedSeconds: number, mode: 'smooth' | 'stop' = 'stop'): number {
+  if (!Number.isFinite(signedSeconds) || Math.abs(signedSeconds) <= 1e-4) return 0
+  const sign = signedSeconds > 0 ? 1 : -1
+  const rate = mode === 'smooth'
+    ? (sign > 0 ? SMOOTH_ASCEND_MPS : SMOOTH_DESCEND_MPS)
+    : (sign > 0 ? STOP_ASCEND_MPS : STOP_DESCEND_MPS)
+  const dead = mode === 'smooth'
+    ? (sign > 0 ? SMOOTH_ASCEND_DEADBAND_S : SMOOTH_DESCEND_DEADBAND_S)
+    : (sign > 0 ? STOP_ASCEND_DEADBAND_S : STOP_DESCEND_DEADBAND_S)
+  return sign * Math.max(0, Math.abs(signedSeconds) - dead) * rate
+}
+
+export function verticalSecondsForDelta(deltaM: number, mode: 'smooth' | 'stop' = 'stop'): number {
+  if (!Number.isFinite(deltaM) || Math.abs(deltaM) < 0.5) return 0
+  const sign = deltaM > 0 ? 1 : -1
+  const rate = mode === 'smooth'
+    ? (sign > 0 ? SMOOTH_ASCEND_MPS : SMOOTH_DESCEND_MPS)
+    : (sign > 0 ? STOP_ASCEND_MPS : STOP_DESCEND_MPS)
+  const dead = mode === 'smooth'
+    ? (sign > 0 ? SMOOTH_ASCEND_DEADBAND_S : SMOOTH_DESCEND_DEADBAND_S)
+    : (sign > 0 ? STOP_ASCEND_DEADBAND_S : STOP_DESCEND_DEADBAND_S)
+  return sign * (Math.abs(deltaM) / rate + dead)
+}
+
+export function smoothRampDistanceM(signedSeconds: number): number {
+  const horiz = signedSeconds >= 0 ? SMOOTH_ASCEND_HORIZ_MPS : SMOOTH_DESCEND_HORIZ_MPS
+  return Math.max(1, Math.abs(signedSeconds) * horiz)
+}
 
 export interface DecodedTerrain extends TerrainHeightmap {
   raw: Uint8Array
@@ -247,13 +290,12 @@ export function buildRouteElevationProfile(
   const upgraded = route.actions_version === 1 ? route : upgradeRouteActions(route)
   const wps = upgraded.waypoints
   const unitsPerMeter = field.units_per_meter || DEFAULT_UNITS_PER_METER
-  const speed = field.climb_speed_mps || DEFAULT_CLIMB_SPEED_MPS
-  const cruiseMps = DEFAULT_CRUISE_SPEED_MPS
+  const speed = DEFAULT_CLIMB_SPEED_MPS
 
   const ceilingZ = typeof field.ceiling_z === 'number' && Number.isFinite(field.ceiling_z) ? field.ceiling_z : Infinity
   const z0 = sampleElevation(field, wps[0].x, wps[0].y) ?? field.alt_min
   const spec0 = waypointVerticalSpec(wps[0])
-  let curFlightAlt = z0
+  let curFlightAlt = z0 + TAKEOFF_BASE_AGL
   const samples: RouteProfilePoint[] = [
     { distM: 0, x: wps[0].x, y: wps[0].y, groundAlt: z0, flightAlt: curFlightAlt, wpIndex: 0, hasVertical: Math.abs(spec0.seconds) > 0.01 },
   ]
@@ -262,11 +304,11 @@ export function buildRouteElevationProfile(
 
   if (Math.abs(spec0.seconds) > 0.01) {
     if (spec0.mode === 'stop') {
-      curFlightAlt = Math.min(ceilingZ, curFlightAlt + spec0.seconds * speed)
+      curFlightAlt = Math.min(ceilingZ, curFlightAlt + verticalDeltaM(spec0.seconds, 'stop'))
       samples.push({ distM: 0, x: wps[0].x, y: wps[0].y, groundAlt: z0, flightAlt: curFlightAlt, wpIndex: null })
     } else {
-      pendingSmoothDeltaAlt = spec0.seconds * speed * SMOOTH_DIAG_RATIO
-      pendingSmoothRampM = Math.max(1, Math.abs(spec0.seconds) * cruiseMps * SMOOTH_DIAG_RATIO)
+      pendingSmoothDeltaAlt = verticalDeltaM(spec0.seconds, 'smooth')
+      pendingSmoothRampM = smoothRampDistanceM(spec0.seconds)
     }
   }
 
@@ -291,7 +333,7 @@ export function buildRouteElevationProfile(
       const gAlt = sampleElevation(field, x, y) ?? z0
       let fAlt: number
       if (isGroundLeg) {
-        fAlt = gAlt
+        fAlt = gAlt + TAKEOFF_BASE_AGL
       } else if (rampDist > 0 && Math.abs(pendingSmoothDeltaAlt) > 0.01) {
         const frac = Math.min(1, legD / rampDist)
         fAlt = Math.min(ceilingZ, startAlt + (targetAlt - startAlt) * frac)
@@ -309,18 +351,18 @@ export function buildRouteElevationProfile(
       })
     }
     distM += segM
-    curFlightAlt = isGroundLeg ? (sampleElevation(field, curr.x, curr.y) ?? curFlightAlt) : targetAlt
+    curFlightAlt = isGroundLeg ? ((sampleElevation(field, curr.x, curr.y) ?? curFlightAlt) + TAKEOFF_BASE_AGL) : targetAlt
     pendingSmoothDeltaAlt = 0
     pendingSmoothRampM = 0
 
     if (currHasVertical) {
       if (currSpec.mode === 'stop') {
-        curFlightAlt = Math.min(ceilingZ, curFlightAlt + currSpec.seconds * speed)
+        curFlightAlt = Math.min(ceilingZ, curFlightAlt + verticalDeltaM(currSpec.seconds, 'stop'))
         const last = samples[samples.length - 1]
         samples.push({ ...last, flightAlt: curFlightAlt, wpIndex: null, hasVertical: false })
       } else {
-        pendingSmoothDeltaAlt = currSpec.seconds * speed * SMOOTH_DIAG_RATIO
-        pendingSmoothRampM = Math.max(1, Math.abs(currSpec.seconds) * cruiseMps * SMOOTH_DIAG_RATIO)
+        pendingSmoothDeltaAlt = verticalDeltaM(currSpec.seconds, 'smooth')
+        pendingSmoothRampM = smoothRampDistanceM(currSpec.seconds)
       }
     }
   }
@@ -353,17 +395,15 @@ export interface SuggestedAltitude {
 }
 
 /**
- * 边飞边调优先 (smooth-first) 的 3D 球体感知高程规划器 (7.69 m/s):
- * - 默认优先使用「边飞边调」(smooth)，沿航段斜线爬升/下降
- * - 仅当斜线爬升会在半途擦地/撞坡，或高低差过大(>38m)且航段太短不够边飞边爬时，才自动切换为「悬停调整」(stop)
+ * 统一实测标定物理模型 (380帧死区垂速) 的边飞边调优先 (smooth-first) 3D 高程规划器：
+ * - 与后端 terrain_altitude.py 及快扫航线生成器使用完全一致的垂速/死区/起飞基准
+ * - 逐 6m 校验边飞边调真实斜坡净空，避免下坡前期撞山肩或上坡半途擦地
  */
 export function suggestRouteAltitudes(route: Route, field: ElevationField): SuggestedAltitude[] {
   const wps = route.waypoints
   const result: SuggestedAltitude[] = wps.map(() => ({ seconds: 0, mode: 'smooth' }))
   if (wps.length < 2) return result
   const unitsPerMeter = field.units_per_meter || DEFAULT_UNITS_PER_METER
-  const speed = field.climb_speed_mps || DEFAULT_CLIMB_SPEED_MPS
-  const cruiseMps = DEFAULT_CRUISE_SPEED_MPS
   const ceilingZ = typeof field.ceiling_z === 'number' && Number.isFinite(field.ceiling_z) ? field.ceiling_z : Infinity
 
   const legProfile = (a: Waypoint, b: Waypoint) => {
@@ -371,23 +411,19 @@ export function suggestRouteAltitudes(route: Route, field: ElevationField): Sugg
     const steps = Math.max(4, Math.ceil(distM / 6))
     const pts: { d: number; g: number }[] = []
     let maxAlt = -Infinity
-    let earlyMax = -Infinity
     for (let s = 0; s <= steps; s++) {
       const t = s / steps
       const g = sampleElevation(field, a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t) ?? field.alt_min
       pts.push({ d: distM * t, g })
       if (g > maxAlt) maxAlt = g
-      if (t <= 0.35 && g > earlyMax) earlyMax = g
     }
-    return { distM, pts, maxAlt, earlyMax }
+    return { distM, pts, maxAlt }
   }
 
-  const smoothSpeed = speed * SMOOTH_DIAG_RATIO
-  const smoothCruise = cruiseMps * SMOOTH_DIAG_RATIO
-  const smoothClearsLeg = (leg: ReturnType<typeof legProfile>, startAlt: number, deltaSmoothSec: number, isTakeoff = false) => {
-    const rampM = Math.abs(deltaSmoothSec) * smoothCruise
+  const smoothClearsLeg = (leg: ReturnType<typeof legProfile>, startAlt: number, signedSec: number, isTakeoff = false) => {
+    const rampM = smoothRampDistanceM(signedSec)
     if (rampM > leg.distM * 0.92) return false
-    const endAlt = Math.min(ceilingZ, startAlt + deltaSmoothSec * smoothSpeed)
+    const endAlt = Math.min(ceilingZ, startAlt + verticalDeltaM(signedSec, 'smooth'))
     for (const pt of leg.pts) {
       const frac = rampM > 0 ? Math.min(1, pt.d / rampM) : 1
       const fAlt = startAlt + (endAlt - startAlt) * frac
@@ -397,55 +433,79 @@ export function suggestRouteAltitudes(route: Route, field: ElevationField): Sugg
     return true
   }
 
-  // 航点目标离地 35m，非航点中段最低净空 15m；w0 优先转好方向后边飞边拉升 (smooth)
   const z0 = sampleElevation(field, wps[0].x, wps[0].y) ?? field.alt_min
-  let curAlt = z0 + 4
+  let curAlt = z0 + TAKEOFF_BASE_AGL
 
   for (let i = 0; i < wps.length - 1; i++) {
     if (wps[i + 1].ground_arrival) {
       result[i] = { seconds: 0, mode: 'smooth' }
-      curAlt = (sampleElevation(field, wps[i + 1].x, wps[i + 1].y) ?? field.alt_min) + 4
+      curAlt = (sampleElevation(field, wps[i + 1].x, wps[i + 1].y) ?? field.alt_min) + TAKEOFF_BASE_AGL
       continue
     }
     const curLeg = legProfile(wps[i], wps[i + 1])
     const nxtG = sampleElevation(field, wps[i + 1].x, wps[i + 1].y) ?? field.alt_min
-    const target = Math.min(ceilingZ, Math.max(nxtG + 35, curLeg.maxAlt + 15))
+    const target = Math.min(ceilingZ, Math.max(nxtG + 32, curLeg.maxAlt + 16))
     const dz = target - curAlt
 
     if (i === 0) {
       if (dz > 2) {
-        const secSmooth = Math.round(Math.min(13, dz / smoothSpeed) * 10) / 10
-        if (secSmooth <= 13 && smoothClearsLeg(curLeg, curAlt, secSmooth, true)) {
+        const secSmooth = Math.round(Math.min(15, verticalSecondsForDelta(dz, 'smooth')) * 10) / 10
+        if (secSmooth <= 15 && smoothClearsLeg(curLeg, curAlt, secSmooth, true)) {
           result[0] = { seconds: secSmooth, mode: 'smooth' }
-          curAlt = Math.min(ceilingZ, curAlt + secSmooth * smoothSpeed)
+          curAlt = Math.min(ceilingZ, curAlt + verticalDeltaM(secSmooth, 'smooth'))
         } else {
-          const secStop = Math.round(Math.min(15, dz / speed) * 10) / 10
+          const secStop = Math.round(Math.min(15, verticalSecondsForDelta(dz, 'stop')) * 10) / 10
           result[0] = { seconds: secStop, mode: 'stop' }
-          curAlt = Math.min(ceilingZ, curAlt + secStop * speed)
+          curAlt = Math.min(ceilingZ, curAlt + verticalDeltaM(secStop, 'stop'))
         }
       }
       continue
     }
 
     if (dz >= 4) {
-      const secSmooth = Math.round(Math.min(13, dz / smoothSpeed) * 10) / 10
-      if (secSmooth <= 13 && smoothClearsLeg(curLeg, curAlt, secSmooth)) {
+      const secSmooth = Math.round(Math.min(15, verticalSecondsForDelta(dz, 'smooth')) * 10) / 10
+      if (secSmooth <= 15 && smoothClearsLeg(curLeg, curAlt, secSmooth)) {
         result[i] = { seconds: secSmooth, mode: 'smooth' }
-        curAlt = Math.min(ceilingZ, curAlt + secSmooth * smoothSpeed)
+        curAlt = Math.min(ceilingZ, curAlt + verticalDeltaM(secSmooth, 'smooth'))
       } else {
-        const secStop = Math.round(Math.min(15, dz / speed) * 10) / 10
+        const secStop = Math.round(Math.min(15, verticalSecondsForDelta(dz, 'stop')) * 10) / 10
         result[i] = { seconds: secStop, mode: 'stop' }
-        curAlt = Math.min(ceilingZ, curAlt + secStop * speed)
+        curAlt = Math.min(ceilingZ, curAlt + verticalDeltaM(secStop, 'stop'))
       }
-    } else if (dz <= -6) {
-      const secSmooth = Math.round(Math.min(13, -dz / smoothSpeed) * 10) / 10
-      if (secSmooth <= 13 && smoothClearsLeg(curLeg, curAlt, -secSmooth)) {
-        result[i] = { seconds: -secSmooth, mode: 'smooth' }
-        curAlt = Math.max(nxtG + 15, curAlt - secSmooth * smoothSpeed)
-      } else if (-dz >= 18 && target >= curLeg.maxAlt + 15) {
-        const secStop = Math.round(Math.min(15, -dz / speed) * 10) / 10
-        result[i] = { seconds: -secStop, mode: 'stop' }
-        curAlt = Math.max(nxtG + 15, curAlt - secStop * speed)
+    } else {
+      // 防垂直抽搐前瞻：如果下一段立刻要爬回高处且当前离地 <= 60m（100m 球切圆仍有 80m+），跳过本次下探
+      let nextClimbs = false
+      if (i + 2 < wps.length && !wps[i + 2].ground_arrival) {
+        const nextLeg = legProfile(wps[i + 1], wps[i + 2])
+        const n2G = sampleElevation(field, wps[i + 2].x, wps[i + 2].y) ?? nxtG
+        const nextTarget = Math.min(ceilingZ, Math.max(n2G + 32, nextLeg.maxAlt + 16))
+        if (nextTarget > curAlt - 14 && (curAlt - nxtG) <= 60) {
+          nextClimbs = true
+        }
+      }
+      // 下坡时目标只看终点 32m AGL，然后用二分找沿真实斜坡 100% 不擦地的最大安全下降量
+      const descTarget = Math.min(ceilingZ, nxtG + 32)
+      const descDz = descTarget - curAlt
+      if (!nextClimbs && descDz <= -8) {
+        const maxSec = Math.min(15, Math.abs(verticalSecondsForDelta(descDz, 'smooth')))
+        // 先试满额平滑下降，若前期撞山肩则二分缩减到最大安全下降时长
+        let bestSafe = 0
+        if (smoothClearsLeg(curLeg, curAlt, -maxSec)) {
+          bestSafe = maxSec
+        } else {
+          let lo = 0, hi = maxSec
+          for (let it = 0; it < 10; it++) {
+            const mid = 0.5 * (lo + hi)
+            if (smoothClearsLeg(curLeg, curAlt, -mid)) lo = mid
+            else hi = mid
+          }
+          bestSafe = lo
+        }
+        const secSmooth = Math.round(bestSafe * 10) / 10
+        if (secSmooth >= 0.5 && Math.abs(verticalDeltaM(-secSmooth, 'smooth')) >= 4) {
+          result[i] = { seconds: -secSmooth, mode: 'smooth' }
+          curAlt = Math.max(nxtG + 14, curAlt + verticalDeltaM(-secSmooth, 'smooth'))
+        }
       }
     }
   }

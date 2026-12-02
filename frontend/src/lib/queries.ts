@@ -233,8 +233,12 @@ export const useResourceSetup = (enabled = true) => useQuery({
 })
 export function useResourceSetupStart() {
   const qc = useQueryClient()
-  return useMutation({ mutationKey: ['resource-setup-write'], mutationFn: api.resourceSetupStart,
-    onSuccess: (data) => qc.setQueryData(['resource-setup'], data) })
+  return useMutation({
+    mutationKey: ['resource-setup-write'],
+    mutationFn: (arg: string[] | { packageIds: string[]; source?: string }) =>
+      Array.isArray(arg) ? api.resourceSetupStart(arg) : api.resourceSetupStart(arg.packageIds, arg.source),
+    onSuccess: (data) => qc.setQueryData(['resource-setup'], data),
+  })
 }
 export function useResourceSetupCancel() {
   const qc = useQueryClient()

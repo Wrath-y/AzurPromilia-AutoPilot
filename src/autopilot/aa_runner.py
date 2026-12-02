@@ -35,6 +35,7 @@ from .terrain_altitude import (
     effective_waypoint_altitude_seconds,
     smooth_remaining_to_stop_seconds,
 )
+from .scan_pulse import ScanPulseController, effective_sphere_ground_radius, make_nonblocking_key_tap
 from .recorder import AARecorder
 from . import (SCHEME_AA, SCHEME_CONFIG_KEY, BACKGROUND_CONFIG_KEY, TWO_STAGE_CONFIG_KEY,
                RECOVERY_CONFIG_KEY)
@@ -250,6 +251,26 @@ class AAPatrolRunner(AutopilotPatrolRunner):
                 if w0_sec:
                     self._terrain_alt.on_stationary_vertical(w0_sec, departure)
         self.auto_report['terrain_altitude_loop'] = self._terrain_alt.summary()
+        cfg = getattr(self.task, 'config', {}) or {}
+        self._scan_pulse = ScanPulseController(
+            enabled=bool(cfg.get('快速扫描刷新', False)),
+            interval_s=float(cfg.get('快速扫描间隔(秒)', 4.5) or 4.5),
+            party_keys=cfg.get('快速扫描角色键', '1,2,3'),
+            tap_fn=make_nonblocking_key_tap(self.task),
+        )
+        self._sdiag_pulse_queue = []
+        self._last_live_radius_at = -1e9
+        try:
+            setattr(self.task, '_patrol_live_pulses', [])
+        except Exception:
+            pass
+        self.auto_report['scan_pulse'] = self._scan_pulse.summary()
+        self._sprint_enabled = bool(cfg.get('直线冲刺加速（实验）', False))
+        self._sprint_cd_s = 6.0
+        self._sprint_last_at = -1e9
+        self._sprint_count = 0
+        self._sprint_tap = make_nonblocking_key_tap(self.task)
+        self.auto_report['sprint'] = dict(enabled=self._sprint_enabled, cd_s=self._sprint_cd_s, count=0)
         return position, sigma, departure
 
     def _start(self, position, sigma, departure):
@@ -403,7 +424,8 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             results[1].append(raw)
             fix = raw
         result = super()._on_fix(fix)
-        if not result and not isinstance(fix, _DiscoveryFixResult):
+        sp = getattr(self, '_scan_pulse', None)
+        if not result and not isinstance(fix, _DiscoveryFixResult) and not (sp is not None and sp.in_loc_grace(self.clock.perf_counter())):
             self._sdiag('anomaly_loc_reject', cursor=self.brain.cursor, min_interval_s=1.5,
                         extra=dict(reason=getattr(fix, 'reason', None), backend=getattr(fix, 'backend', None)))
         if isinstance(fix, _DiscoveryFixResult):
@@ -1974,6 +1996,98 @@ class AAPatrolRunner(AutopilotPatrolRunner):
                         self._start_vertical(now, st, Command(hold=True, continue_only=True))
                     except _SmoothAltitudeDegraded:
                         return
+        # 3) v77 纯水平巡航快速扫描切人脉冲（升降期间自动挂起，不打断边飞边调）
+        sp = getattr(self, '_scan_pulse', None)
+        if sp is not None and sp.enabled:
+            v_active = bool(self._vertical is not None or self._vertical_queue)
+            h_cruise = bool(
+                self.act.holding and cmd.hold and not cmd.brake and not cmd.request
+                and self.brain.phase == CRUISE and self.brain._reconfirm is None
+            )
+            sw_key = sp.maybe_pulse(now, is_horizontal_cruise=h_cruise, vertical_active=v_active)
+            if sw_key is not None:
+                self.auto_report['scan_pulse'] = sp.summary()
+                # 记录切人脉冲时刻的真实 3D 球面地面切圆半径（扣 5m 定位误差余量），供地图「55m 原生底带 + 切人大圆」实测并集显示
+                pulse_r_m = 78.0
+                if self._terrain_alt is not None and self._terrain_alt.enabled and self._terrain_alt.est_z is not None:
+                    gz_p = self._terrain_alt.ground_z(st.position)
+                    if gz_p is not None:
+                        agl_p = max(0.0, float(self._terrain_alt.est_z) - float(gz_p))
+                        pulse_r_m = max(55.0, min(93.0, round(effective_sphere_ground_radius(agl_p) - 5.0, 1)))
+                pulse_rec = dict(
+                    x=round(float(st.position[0]), 1),
+                    y=round(float(st.position[1]), 1),
+                    radius_units=round(pulse_r_m * float(self.units), 2),
+                    radius_m=pulse_r_m,
+                )
+                self.auto_report['scan_pulse'].setdefault('pulses', []).append(pulse_rec)
+                live_pulses = getattr(self.task, '_patrol_live_pulses', None)
+                if not isinstance(live_pulses, list):
+                    live_pulses = []
+                    setattr(self.task, '_patrol_live_pulses', live_pulses)
+                live_pulses.append(pulse_rec)
+                if len(live_pulses) > 600:
+                    del live_pulses[:-600]
+                self._event(dict(event='v77_scan_pulse', at=now, cursor=self.brain.cursor, key=sw_key, radius_m=pulse_r_m))
+                # 超级诊断开启时，自动在 +0.35s(光圈扩散) / +1.10s(光圈散开+3D浮标XXm) / +2.20s(稳定) 自动留帧，无需人工截图
+                if getattr(self.task, '_super_diagnostic_enabled', lambda: False)():
+                    q = getattr(self, '_sdiag_pulse_queue', None)
+                    if q is None:
+                        q = self._sdiag_pulse_queue = []
+                    q.extend([
+                        (now + 0.35, 'pulse_ripple_035s', sw_key, self.brain.cursor),
+                        (now + 1.10, 'pulse_clear_110s', sw_key, self.brain.cursor),
+                        (now + 2.20, 'pulse_stable_220s', sw_key, self.brain.cursor),
+                    ])
+            # 消费到点的切人后自动抓拍队列（直接复用现有 WGC 帧，不阻塞）
+            q = getattr(self, '_sdiag_pulse_queue', None)
+            while q and now >= q[0][0]:
+                _, ptag, pkey, pcur = q.pop(0)
+                self._sdiag(ptag, cursor=pcur, st=st, extra=dict(key=pkey))
+            # 每 0.5s 实时计算 100m 球面地面切圆半径（<0.02ms，零卡顿）并同步到地图实测覆盖带
+            if self._terrain_alt is not None and self._terrain_alt.enabled and self._terrain_alt.est_z is not None:
+                if now - getattr(self, '_last_live_radius_at', -1e9) >= 0.5:
+                    self._last_live_radius_at = now
+                    gz = self._terrain_alt.ground_z(st.position)
+                    if gz is not None:
+                        agl = max(0.0, float(self._terrain_alt.est_z) - float(gz))
+                        live_r_m = round(effective_sphere_ground_radius(agl), 1)
+                        self.auto_report['scan_pulse']['live_agl_m'] = round(agl, 1)
+                        self.auto_report['scan_pulse']['live_scan_radius_m'] = live_r_m
+        # 4) v77 实验性安全直线 Shift 冲刺（6.0s 冷却；1/2/3 始终优先，独立异步触发且与切人瞬间错开 0.25s，绝不卡 1/2/3）
+        if getattr(self, '_sprint_enabled', False):
+            v_active_s = bool(self._vertical is not None or self._vertical_queue)
+            h_cruise_s = bool(
+                self.act.holding and cmd.hold and not cmd.brake and not cmd.request
+                and self.brain.phase == CRUISE and self.brain._reconfirm is None
+            )
+            if h_cruise_s and not v_active_s and (now - self._sprint_last_at) >= self._sprint_cd_s:
+                pulse_ok = True
+                if sp is not None and sp.enabled:
+                    since_sw = now - sp.last_switch_at
+                    if since_sw < 0.25 or (sp.interval_s - since_sw) < 0.25 or getattr(sp, '_pending_after_vertical', False):
+                        pulse_ok = False
+                if pulse_ok:
+                    wp_tgt = getattr(self.brain, 'target', None)
+                    tgt_xy = getattr(wp_tgt, 'xy', None)
+                    if tgt_xy is not None and st.position is not None and st.heading is not None:
+                        dx = float(tgt_xy[0]) - float(st.position[0])
+                        dy = float(tgt_xy[1]) - float(st.position[1])
+                        dist_m = math.hypot(dx, dy) / max(1e-6, float(self.units))
+                        if dist_m >= 55.0:
+                            desired_deg = math.degrees(math.atan2(dy, dx))
+                            herr = abs(((desired_deg - float(st.heading) + 180.0) % 360.0) - 180.0)
+                            if herr <= 12.0:
+                                if self._sprint_tap('shift'):
+                                    self._sprint_last_at = now
+                                    self._sprint_count += 1
+                                    self.auto_report['sprint'] = dict(
+                                        enabled=True, cd_s=self._sprint_cd_s, count=self._sprint_count
+                                    )
+                                    self._event(dict(
+                                        event='v77_sprint_shift', at=now, cursor=self.brain.cursor,
+                                        dist_m=round(dist_m, 1), herr_deg=round(herr, 1),
+                                    ))
 
     def _release(self, now, reason):
         if getattr(self, '_vertical', None) or getattr(self, '_vertical_queue', None):
@@ -2001,6 +2115,9 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             # 使用同一段连续W的原箭头/SIFT位移证据，保持既有校正资格与冷却不变。
             self.est.sync_camera_course(self.clock.perf_counter())
         if not self._before_yaw or not self.act.holding or self.guard.fresh_positive():
+            return
+        sp = getattr(self, '_scan_pulse', None)
+        if sp is not None and sp.in_hud_debounce(now):
             return
         # 慢线程短暂正判不能延后真实输入截止。沿用原0.9s软释放间隔。
         heartbeat = self.act.heartbeat_snapshot()

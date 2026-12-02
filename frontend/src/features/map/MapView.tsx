@@ -340,10 +340,16 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
   const trackDisplay = useEngine((s) => s.trackDisplay)
   const runGeneration = useEngine((s) => s.runGeneration)
   const followPlayer = useUi((s) => s.followPlayer)
+  const quickScanOn = useMemo(() => {
+    const items = schema.data?.categories?.flatMap((category) => category.items) ?? []
+    return items.find((item) => item.key === '快速扫描刷新')?.value === true
+  }, [schema.data])
   const selected = useMemo(() => {
     const items = schema.data?.categories?.flatMap((category) => category.items) ?? []
     const value = (key: string) => items.find((item) => item.key === key)?.value
-    return plannedRouteIds(value('运行模式'), value('扫描方式'), value('巡航航线'), savedStore)
+    const raw = value('巡航航线')
+    if (Array.isArray(raw) && raw.length === 0) return new Set<string>()
+    return plannedRouteIds(value('运行模式'), value('扫描方式'), raw, savedStore)
   }, [schema.data, savedStore])
   const colors = useMemo(() => Object.fromEntries((defs.data?.layers ?? []).map((d) => [d.key, d.color])), [defs.data])
   useEffect(
@@ -622,28 +628,53 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       g[key].clearLayers()
     const color = (key: string) => colors[key] ?? '#63b6ff'
     const coverage: CoverageSpec[] = []
-    const band = (path: WorldPoint[], radius: number, target: CoverageSpec['layer'], shade: string, key: string = target) => {
+    const band = (
+      path: WorldPoint[],
+      radius: number,
+      target: CoverageSpec['layer'],
+      shade: string,
+      key: string = target,
+      cornerRadius?: number,
+    ) => {
       if (!path.length || !Number.isFinite(radius) || radius <= 0) return
-      const existing = coverage.find((item) => item.id === key && item.radius === radius && item.color === shade)
+      const existing = coverage.find(
+        (item) => item.id === key && item.radius === radius && item.cornerRadius === cornerRadius && item.color === shade,
+      )
       if (existing) existing.paths.push(path)
-      else coverage.push({ id: key, layer: target, paths: [path], radius, color: shade })
+      else coverage.push({ id: key, layer: target, paths: [path], radius, cornerRadius, color: shade })
     }
     const live = active && !historic && !editing && !recording
+    const upmPlan = geometry.units_per_meter || 3.2768
+    const idleBaseRadius = viewer.data?.coverage.radius_units ?? 0
+    const idleRadius = quickScanOn
+      ? (idleBaseRadius > 0 ? idleBaseRadius * (78 / 45) : 78 * upmPlan)
+      : (idleBaseRadius > 0 ? idleBaseRadius * (55 / 45) : 55 * upmPlan)
     const radius = historic ? (viewer.data?.report_coverage?.radius_units ?? 0)
-      : live ? (activePlan?.coverage_radius_units ?? 0) : (viewer.data?.coverage.radius_units ?? 0)
+      : live ? (activePlan?.coverage_radius_units ?? 0) : idleRadius
+    // 快扫 78m 模式下，计划航线与编辑航线的拐角/端点平滑收窄到 55m（直线仍 78m）
+    const cornerRadius = quickScanOn && !historic && radius > 0 ? radius * (55 / 78) : undefined
+    const allSaved = savedStore?.routes ?? []
+    const hasQsRoutes = allSaved.some((r) => r.id.startsWith('qs-'))
+    const idleRoutes = hasQsRoutes
+      ? allSaved.filter((r) => {
+          if (selected.has(r.id) || r.id === hoverRoute) return true
+          if (quickScanOn) return !/^\d+$/.test(r.id)
+          return !r.id.startsWith('qs-')
+        })
+      : allSaved
     const displayedRoutes = recording ? [] : historic
       ? (viewer.data?.planned_routes.map(r => ({ ...r, id: r.route_id })) ?? [])
       : editing ? (draftRoute ? [draftRoute] : [])
         : live ? (activePlan ? [{ id: activePlan.route_id, name: activePlan.name, waypoints: activePlan.waypoints }] : [])
-          : (savedStore?.routes ?? [])
+          : idleRoutes
     for (const [i, r] of displayedRoutes.entries()) {
       const paths: PlannedWaypoint[][] = live && activePlan ? activePatrolPaths(activePlan)
         : r === draftRoute && draftPaths ? draftPaths : routePaths<PlannedWaypoint>(r)
       const planned = historic || editing || live || selected.has(r.id)
       const hovered = !live && r.id === hoverRoute
       for (const path of paths) {
-        if (planned) band(path, radius, 'coverage', color('coverage'))
-        else band(path, radius, 'otherRoutes', defs.data?.rainbow[i % (defs.data?.rainbow.length || 1)] ?? color('otherRoutes'), `other:${r.id}`)
+        if (planned) band(path, radius, 'coverage', color('coverage'), 'coverage', cornerRadius)
+        else band(path, radius, 'otherRoutes', defs.data?.rainbow[i % (defs.data?.rainbow.length || 1)] ?? color('otherRoutes'), `other:${r.id}`, cornerRadius)
       }
       if (!planned && !hovered) continue
       if (!live && !editing && !historic && isRecordedRoute(r)) {
@@ -721,9 +752,9 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
         }
     }
     if (editing)
-      for (const [index, route] of (savedStore?.routes ?? []).entries()) {
+      for (const [index, route] of idleRoutes.entries()) {
         if (route.id !== draftRoute?.id) for (const path of routePaths(route))
-          band(path, radius, 'otherRoutes', defs.data?.rainbow[index % (defs.data?.rainbow.length || 1)] ?? color('otherRoutes'), `other:${route.id}`)
+          band(path, radius, 'otherRoutes', defs.data?.rainbow[index % (defs.data?.rainbow.length || 1)] ?? color('otherRoutes'), `other:${route.id}`, cornerRadius)
       }
     coverageRef.current?.setData(coverage, geometry)
     // 历史不叠加当前TP缓存；只从相应报告绘制已接受的实测残差。
@@ -906,6 +937,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     active,
     activePlan,
     selected,
+    quickScanOn,
     hoverRoute,
     colors,
     defs.data,
@@ -925,12 +957,22 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     const g = groups.current
     if (!mapRef.current || !g.estimated) return
     const paths = editing || recording ? [] : trajectoryPaths
-    const radius = sweep?.radius_units ?? (historic ? viewer.data?.report_coverage?.radius_units : 0) ?? 0
+    const upm = geometry.units_per_meter || 3.2768
+    const liveSweptRadius = active && !historic && activePlan?.coverage_radius_units ? activePlan.coverage_radius_units : 0
+    const baseSweepRadius = sweep?.radius_units ?? (historic ? viewer.data?.report_coverage?.radius_units : 0) ?? 0
+    // 快扫模式下：不切人时基础实际轨迹按 55m 显示，每次 1/2/3 切人瞬间叠扣误差后的真实球面切圆并集；普通模式统一按 55m 显示
+    const livePulses = active && !historic && quickScanOn
+      ? (activePlan?.scan_pulses ?? []).map((p) => ({ x: p.x, y: p.y, radius: p.radius_units }))
+      : []
+    const radius = !historic
+      ? 55 * upm
+      : (liveSweptRadius > 0 ? liveSweptRadius : baseSweepRadius)
     const specs: CoverageSpec[] = []
     for (const kind of ['estimated', 'input_track_fix'] as const) {
       const segments = paths.filter(segment => segment[0]?.kind === kind)
       if (radius > 0 && segments.length) specs.push({ id: `trajectory:${kind}`, layer: 'estCoverage',
-        paths: segments, radius, color: colors.estCoverage ?? '#ff5964' })
+        paths: segments, radius, pulses: kind === 'estimated' ? livePulses : undefined,
+        color: colors.estCoverage ?? '#ff5964' })
     }
     coverageRef.current?.setTrajectory(specs)
     const previous = trajectoryLayers.current
@@ -962,7 +1004,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     }
     for (const old of previous.slice(next.length)) g.estimated.removeLayer(old.layer)
     trajectoryLayers.current = next
-  }, [trajectoryPaths, sweep?.radius_units, viewer.data?.report_coverage?.radius_units, colors, historic, editing, recording])
+  }, [trajectoryPaths, sweep?.radius_units, viewer.data?.report_coverage?.radius_units, colors, historic, editing, recording, quickScanOn, active, activePlan?.coverage_radius_units, activePlan?.scan_pulses, geometry.units_per_meter])
 
   useEffect(() => {
     const group = groups.current.trajectoryRaw
@@ -1219,12 +1261,14 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     if (marker.getTooltip()?.getContent() !== playerLabel) marker.setTooltipContent(playerLabel)
     if (!group.hasLayer(marker)) marker.addTo(group)
     if (!followPlayer || !viewportReady) { followPan.current = null; return }
-    // 首次跟随定级，之后失焦/丢点/暂停恢复均尊重用户缩放。
+    // 首次跟随定级，之后失焦/丢点/暂停恢复均尊重用户缩放；快扫 78m 宽走廊适当拉远视口。
     if (!followZoomSet.current) {
       followZoomSet.current = true
       const size = map.getSize()
-      const wantZoom = Math.log2(Math.min(size.x * W, size.y * H) / (150 * tile))
-      map.setView(target, Math.max(0, Math.min(4, Math.round(wantZoom))), { animate: false })
+      const denom = (quickScanOn ? 265 : 150) * tile
+      const wantZoom = Math.log2(Math.min(size.x * W, size.y * H) / denom)
+      const maxAutoZoom = quickScanOn ? 3 : 4
+      map.setView(target, Math.max(0, Math.min(maxAutoZoom, Math.round(wantZoom))), { animate: false })
       followPan.current = { at: performance.now(), target }
       return
     }
