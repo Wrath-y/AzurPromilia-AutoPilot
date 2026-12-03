@@ -48,6 +48,9 @@ assets/brand/apap-icon.png
 assets/brand/apap.ico
 frontend/public/apap-icon.png
 frontend/public/apap.ico
+# 用户提供的本机提示音及其个人设置，不默认公开
+frontend/public/sounds/dudu.mp3
+/config/special_kibo_alarm.json
 # 游戏截图测试夹具仅供本机，不默认公开
 /tests/fixtures/**/*.png
 /tests/fixtures/**/*.jpg

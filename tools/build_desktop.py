@@ -34,6 +34,7 @@ REQUIRED_INPUTS = (
     # 不在用户数据目录：缺失会让推荐导航/蛋检测/箭头bank在起飞后崩溃。
     'assets/map/arrow_sprite_bgr.png', 'assets/map/arrow_sprite_alpha.png',
     'assets/map/egg_icon_rgba.png', 'assets/map/special_kibo_core8_source.png',
+    'assets/map/special_world_buoy_rgba.png', 'assets/map/egg_world_buoy_rgba.png',
     'assets/map/special_kibo_cnn.npz',
     'assets/map/bigmap_arrow_south.png', 'assets/map/bigmap_arrow_south_mask.png',
     'assets/map/heading_tinyconv_v1.xml', 'assets/map/heading_tinyconv_v1.bin',
@@ -43,13 +44,14 @@ REQUIRED_INPUTS = (
 PROGRAM_MAP_ASSETS = frozenset((
     'assets/map/arrow_sprite_bgr.png', 'assets/map/arrow_sprite_alpha.png',
     'assets/map/egg_icon_rgba.png', 'assets/map/special_kibo_core8_source.png',
+    'assets/map/special_world_buoy_rgba.png', 'assets/map/egg_world_buoy_rgba.png',
     'assets/map/special_kibo_cnn.npz',
     'assets/map/bigmap_arrow_south.png', 'assets/map/bigmap_arrow_south_mask.png',
     'assets/map/heading_tinyconv_v1.xml', 'assets/map/heading_tinyconv_v1.bin',
     'assets/map/elevation/sprout_valley.json', 'assets/map/elevation/felis.json',
     'assets/images/esc_menu_close_x.png',
 ))
-RESOURCE_SUFFIXES = {'.ico', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.woff', '.woff2', '.ttf', '.otf'}
+RESOURCE_SUFFIXES = {'.ico', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.woff', '.woff2', '.ttf', '.otf', '.mp3'}
 
 
 def forbidden_payload(relative):

@@ -1,4 +1,5 @@
 import { actionDescription, altitudeAction, isRecordedRoute } from '@/lib/route-departure'
+import { computeSmoothAltitudeEndPoints } from './elevation-utils'
 import { moveRecordedPoint } from '@/lib/recorded-edit'
 import { api } from '@/lib/api'
 import { isTaskActive } from '@/lib/patrol-state'
@@ -68,19 +69,72 @@ const tooltip = (text: string) => {
   element.textContent = text
   return element
 }
-// 标签不扩展可拖动/点击范围，也不遮住相邻航点的鼠标事件。
-const addAltitudeBadges = (marker: HTMLElement, action: ReturnType<typeof altitudeAction>) => {
-  if (!action) return
+// 标签不扩展可拖动/点击范围，也不遮住相邻航点的鼠标事件；每个独立动作各自渲染为一个白底黑字无边框大圆角胶囊。
+const addAltitudeBadges = (
+  marker: HTMLElement,
+  action: ReturnType<typeof altitudeAction>,
+  explicitActions?: readonly { kind: string; seconds?: number; mode?: 'smooth' | 'stop' }[],
+  extras?: { takeoff?: boolean; landSeconds?: number | null; gatherLabel?: string; sprint?: boolean },
+) => {
+  const pills: string[] = []
+  if (explicitActions?.length) {
+    for (const item of explicitActions) {
+      pills.push(actionDescription(item as Parameters<typeof actionDescription>[0]))
+    }
+  } else {
+    if (extras?.takeoff) pills.push('起飞')
+    if (action) pills.push(action.tagLabel)
+    if (extras?.landSeconds !== undefined && extras.landSeconds !== null) {
+      pills.push(extras.landSeconds > 0 ? `落地 ${extras.landSeconds}秒` : '落地')
+    }
+  }
+  if (extras?.gatherLabel) pills.push(extras.gatherLabel)
+  if (extras?.sprint) pills.push('Shift冲刺')
+  if (!pills.length) return
   const badges = document.createElement('span')
-  badges.className = 'pointer-events-none absolute left-full top-1/2 ml-0.5 flex -translate-y-1/2 gap-0.5 whitespace-nowrap'
+  badges.className = 'pointer-events-none absolute left-full top-1/2 ml-1 flex -translate-y-1/2 gap-1 whitespace-nowrap'
   badges.setAttribute('aria-hidden', 'true') // 地图按钮与提示均另有完整文字描述。
-  for (const text of [action.secondsLabel, action.movement]) {
+  for (const text of pills) {
     const badge = tooltip(text)
-    badge.className = 'rounded-full border bg-card px-1 text-[10px] font-medium text-card-foreground'
+    badge.className = 'rounded-full bg-white px-2 py-0.5 text-[10px] font-medium leading-tight text-neutral-900 shadow-sm'
     badges.append(badge)
   }
   marker.classList.add('relative')
   marker.append(badges)
+}
+
+/** 边飞边调的理论结束点：巡航用同色小实点，线路编辑保留白点绿边。 */
+const addSmoothEndMarkers = (
+  target: L.LayerGroup,
+  route: { waypoints?: PlannedWaypoint[]; actions_version?: 1; name?: string },
+  patrolColor?: string,
+) => {
+  const wps = route.waypoints
+  if (!wps || wps.length < 2) return
+  const endpoints = computeSmoothAltitudeEndPoints({
+    waypoints: wps as Parameters<typeof computeSmoothAltitudeEndPoints>[0]['waypoints'],
+    actions_version: route.actions_version,
+  })
+  for (const ep of endpoints) {
+    const dirName = ep.direction === 'ascend' ? '上升' : '下降'
+    const dzVal = Math.round(ep.deltaM)
+    const dzText = `${dzVal >= 0 ? '+' : ''}${dzVal}m`
+    const tip = `${dirName}结束 水平${Math.round(ep.distanceM)}m 高度 ${dzText}`
+    if (patrolColor !== undefined) {
+      L.circleMarker(toLatLng(ep.x, ep.y), { radius: 2.5, stroke: false, fillColor: patrolColor, fillOpacity: .95 })
+        .bindTooltip(tooltip(tip))
+        .addTo(target)
+      continue
+    }
+    const dot = document.createElement('span')
+    dot.className = 'block size-2.5 rounded-full border-2 border-emerald-500 bg-white shadow-sm'
+    L.marker(toLatLng(ep.x, ep.y), {
+      zIndexOffset: -40,
+      icon: L.divIcon({ html: dot, className: '', iconSize: [10, 10], iconAnchor: [5, 5] }),
+    })
+      .bindTooltip(tooltip(tip))
+      .addTo(target)
+  }
 }
 const consumedMapEvents = new WeakSet<Event>()
 const consumeMapEvent = (event: L.LeafletMouseEvent) => {
@@ -192,6 +246,11 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     basePane.style.pointerEvents = 'none'
     const trajectoryPane = map.createPane('trajectoryPane')
     trajectoryPane.style.zIndex = '460'
+    trajectoryPane.style.pointerEvents = 'none'
+    const spawnsPane = map.createPane('spawnsPane')
+    spawnsPane.style.zIndex = '520'
+    const discoveriesPane = map.createPane('discoveriesPane')
+    discoveriesPane.style.zIndex = '650'
     setBaseState('loading')
     displayRef.current = new DisplayTiles(map, geometry.id, bounds, setBaseState)
     guideRef.current = new CoordinateGuideLayer([W, H]).addTo(map)
@@ -212,6 +271,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       'names',
       'sightings',
       'eggs',
+      'weakSignals',
       'eggCatalog',
       'macroPlan',
       'officialEggs',
@@ -280,6 +340,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
   }, [tiles, viewportReady])
 
   const refreshCycle = useRefreshCycle()
+  const onPatrolPage = useUi((s) => s.page === 'patrol')
   const historic = useUi((s) => s.page === 'history')
   const editing = useUi(s => s.page === 'routes' && !s.recordingGuide)
   const recording = useUi(s => s.page === 'routes' && s.recordingGuide)
@@ -384,6 +445,31 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     const iconMap = officialPoints.data?.icon_map ?? {}
     const hiddenSet = new Set(hiddenCollectibles ?? [])
     const iconSet = new Set(collectibleIcons ?? [])
+    const upm = geometry.units_per_meter || 3.2768
+    const eggVisitRadius = (viewer.data?.coverage?.radius_units ?? 0) > 0
+      ? viewer.data!.coverage.radius_units
+      : 45 * upm
+    const traj = viewer.data?.trajectory ?? []
+    const isEggVisited = (ex: number, ey: number): boolean => {
+      if (!traj.length) return false
+      const r2 = eggVisitRadius * eggVisitRadius
+      for (let i = 0; i < traj.length; i++) {
+        const p = traj[i]
+        const dx = ex - p.x, dy = ey - p.y
+        if (dx * dx + dy * dy <= r2) return true
+        if (i + 1 < traj.length && !traj[i + 1].break_before && traj[i + 1].segment_id === p.segment_id) {
+          const q = traj[i + 1]
+          const sx = q.x - p.x, sy = q.y - p.y
+          const l2 = sx * sx + sy * sy
+          if (l2 > 1e-6) {
+            const t = Math.max(0, Math.min(1, ((ex - p.x) * sx + (ey - p.y) * sy) / l2))
+            const px = p.x + t * sx, py = p.y + t * sy
+            if ((ex - px) * (ex - px) + (ey - py) * (ey - py) <= r2) return true
+          }
+        }
+      }
+      return false
+    }
     let cancelled = false
     for (const key of officialLayerKeys) {
       const group = groups.current[key]
@@ -392,42 +478,49 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       if (layers[key] !== true || !data) continue
       const pts = data[key]
       if (!pts?.length) continue
-      const fillColor = colors[key] ?? '#94a3b8'
+      const baseFillColor = colors[key] ?? '#94a3b8'
+      const eggVisitedColor = colors.visitedEggs ?? '#a3e635'
       for (const [x, y, name, alt] of pts) {
         const displayName = name || key
         if (key !== 'officialEggs' && hiddenSet.has(displayName)) continue
+        const eggVisited = key === 'officialEggs' && isEggVisited(x, y)
+        const fillColor = eggVisited ? eggVisitedColor : baseFillColor
         const iconKey = key === 'officialEggs' ? 'egg' : iconMap[displayName]
         const useIcon = Boolean(iconKey && (iconSet.has(displayName) || (key === 'officialEggs' && iconSet.has('__officialEggs__'))))
         const marker = useIcon && iconKey ? (() => {
           const element = document.createElement('span')
-          element.className = 'grid size-7 place-items-center rounded-full border border-border bg-card shadow-sm'
+          element.className = 'grid size-7 place-items-center rounded-full border-2 bg-card shadow-sm'
+          element.style.borderColor = key === 'officialEggs' ? fillColor : ''
+          if (eggVisited) element.style.boxShadow = `0 0 0 1.5px ${fillColor}55, 0 2px 5px rgba(0,0,0,0.32)`
           element.textContent = displayName.slice(0, 1)
           void portraitSource(iconKey).then((url) => {
             if (cancelled || !url) return
             const image = document.createElement('img')
             image.src = url
             image.alt = displayName
-            image.className = 'size-6 object-contain'
+            image.className = 'size-5 object-contain'
             element.replaceChildren(image)
           })
           return L.marker(toLatLng(x, y), {
+            pane: 'spawnsPane',
             icon: L.divIcon({ html: element, className: '', iconSize: [28, 28], iconAnchor: [14, 14] }),
           })
         })() : L.circleMarker(toLatLng(x, y), {
-          radius: 3.5,
+          pane: 'spawnsPane',
+          radius: key === 'officialEggs' ? (eggVisited ? 4.8 : 4.2) : 3.5,
           color: '#0b0f14',
-          weight: 1,
+          weight: 1.2,
           fillColor,
-          fillOpacity: 0.9,
+          fillOpacity: 0.92,
         })
-        const upm = geometry.units_per_meter || 3.2768
         const zText = typeof alt === 'number' && Number.isFinite(alt) ? ` · Z ${(alt * upm).toFixed(0)}` : ''
-        marker.bindTooltip(tooltip(`${displayName}${zText}`), { direction: 'top', opacity: 0.94 })
+        const visitTag = eggVisited ? ' · 今日已访问' : ''
+        marker.bindTooltip(tooltip(`${displayName}${visitTag}${zText}`), { direction: 'top', opacity: 0.94 })
         marker.addTo(group)
       }
     }
     return () => { cancelled = true }
-  }, [officialPoints.data, layers, colors, officialLayerKeys, hiddenCollectibles, collectibleIcons, geometry.units_per_meter])
+  }, [officialPoints.data, layers, colors, officialLayerKeys, hiddenCollectibles, collectibleIcons, geometry.units_per_meter, viewer.data?.trajectory, viewer.data?.coverage?.radius_units])
   const macroPlanVisible = layers.macroPlan === true
   const macroPlan = useMacroPlan(geometry.id, macroPlanVisible)
   useEffect(() => {
@@ -567,32 +660,56 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     g.spawns.clearLayers()
     g.visited.clearLayers()
     const color = (key: string) => colors[key] ?? '#63b6ff'
+    const visitedMap = viewer.data?.visited ?? {}
+    const visitedCoords: [number, number][] = []
+    for (const sp of geometry.spawns) {
+      if (sp.point_id in visitedMap) visitedCoords.push([sp.x, sp.y])
+    }
     let cancelled = false
     for (const p of displaySpawns(geometry)) {
       const habitat = habitatForSpawn(p, geometry)
       if (habitat?.site_ids.some((id) => replacementSites.has(id))) continue
-      const visited = p.point_id in (viewer.data?.visited ?? {})
+      const visited =
+        p.point_id in visitedMap ||
+        Boolean(habitat?.site_ids.some((id) => id in visitedMap)) ||
+        visitedCoords.some(([vx, vy]) => Math.hypot(vx - p.x, vy - p.y) <= 3.0)
       const portrait = selectedPortrait(habitat, portraitSelections ?? [])
-      const name = habitat ? `奇波栖息地 · ${[...new Set(habitat.species.map((item) => item.name))].join('、')}` : p.name
+      const statusColor = color(visited ? 'visited' : 'spawns')
+      const speciesNames = habitat ? [...new Set(habitat.species.map((item) => item.name).filter(Boolean))] : []
+      const name = speciesNames.length
+        ? `奇波栖息地 · ${speciesNames.join('、')}`
+        : p.name && !p.name.startsWith('未知种类')
+          ? p.name
+          : '奇波刷新点'
       const marker = portrait ? (() => {
         const element = document.createElement('span')
-        element.className = 'grid size-8 place-items-center rounded-full border border-border bg-card shadow-sm'
+        element.className = 'grid size-8 place-items-center rounded-full border-2 bg-card shadow-sm transition-transform duration-150 hover:scale-110'
+        element.style.borderColor = statusColor
+        element.style.boxShadow = visited
+          ? `0 0 0 1.5px ${statusColor}55, 0 2px 5px rgba(0,0,0,0.32)`
+          : '0 2px 5px rgba(0,0,0,0.28)'
         element.textContent = portrait.name.slice(0, 1)
         void portraitSource(portrait.portrait_key).then((url) => {
           if (cancelled || !url) return
           const image = document.createElement('img')
-          image.src = url; image.alt = portrait.name; image.className = 'size-7 object-contain'
+          image.src = url; image.alt = portrait.name; image.className = 'size-6 rounded-full object-contain'
           element.replaceChildren(image)
         })
-        return L.marker(toLatLng(p.x, p.y), { icon: L.divIcon({ html: element, className: '', iconSize: [32, 32], iconAnchor: [16, 16] }) })
+        return L.marker(toLatLng(p.x, p.y), {
+          pane: 'spawnsPane',
+          zIndexOffset: visited ? 120 : 100,
+          icon: L.divIcon({ html: element, className: '', iconSize: [32, 32], iconAnchor: [16, 16] }),
+        })
       })() : L.circleMarker(toLatLng(p.x, p.y), {
-        radius: visited ? 4 : 3.5, weight: 1, color: '#0b0f14',
-        fillColor: color(visited ? 'visited' : 'spawns'), fillOpacity: 0.9,
+        pane: 'spawnsPane',
+        radius: visited ? 4.5 : 3.8, weight: 1.2, color: '#0b0f14',
+        fillColor: statusColor, fillOpacity: 0.92,
       })
       const zVal = typeof p.z === 'number' ? p.z : typeof habitat?.z === 'number' ? habitat.z : undefined
       const upm = geometry.units_per_meter || 3.2768
       const zText = typeof zVal === 'number' ? ` · Z ${(zVal * upm).toFixed(0)}` : ''
-      marker.bindTooltip(tooltip(`${name} · ${p.x.toFixed(0)}, ${p.y.toFixed(0)}${zText}`))
+      const visitTag = visited ? ' · 今日已访问' : ''
+      marker.bindTooltip(tooltip(`${name}${visitTag} · ${p.x.toFixed(0)}, ${p.y.toFixed(0)}${zText}`))
         .on('click', event => { consumeMapEvent(event); inspectPoint({ id: p.point_id, mapId: geometry.id, name,
           category: '奇波栖息地', kind: 'spawn', x: p.x, y: p.y, z: zVal, habitat }) })
         .addTo(g[visited ? 'visited' : 'spawns'])
@@ -625,6 +742,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       'otherRoutes',
       'sightings',
       'eggs',
+      'weakSignals',
     ])
       g[key].clearLayers()
     const color = (key: string) => colors[key] ?? '#63b6ff'
@@ -689,6 +807,11 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       }
       if (!editing && !historic && planned && !isRecordedRoute(r)) {
         const wps = (r.waypoints ?? []) as PlannedWaypoint[]
+        addSmoothEndMarkers(g.planned, {
+          waypoints: wps,
+          actions_version: 'actions_version' in r && r.actions_version === 1 ? 1 : undefined,
+          name: r.name,
+        }, onPatrolPage ? color('planned') : undefined)
         for (const [wpIdx, p] of wps.entries()) {
           if (typeof p.x !== 'number' || typeof p.y !== 'number') continue
           const wpTitle = p.name ? ` (${p.name})` : ''
@@ -853,6 +976,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       }
       return null
     }
+    const hoverTimers: number[] = []
     for (const [data, key] of [
       [sightings.data, 'sightings'],
       [eggs.data, 'eggs'],
@@ -877,16 +1001,23 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
         const siteCount = siteId ? visibleGroups.filter((other) => other.fixed_site_id === siteId).length : 1
         const isUnknownFlash = (item as { classification?: string }).classification === 'unknown_flashing'
         const isSuspected = !isUnknownFlash && (!isLoc || Boolean(item.suspected) || Boolean((item as { boss_suspect?: unknown }).boss_suspect))
+        const candidateSpecies = key === 'sightings' && !isUnknownFlash
+          ? speciesForDiscovery(geometry, item.fixed_site_id, pos, item.fixed_site_label)
+          : []
         const el = document.createElement('span')
         el.className = `map-discovery map-discovery-marker ${key === 'eggs' ? 'map-egg' : ''}`
+        el.style.position = 'relative'
         el.style.borderColor =
           isUnknownFlash ? '#f59e0b' : key === 'eggs' ? color('eggs') : isFresh(item, refreshCycle) ? '#fb923c' : '#fdba74'
         if (isSuspected || isUnknownFlash) {
-          el.style.opacity = isUnknownFlash ? '0.88' : '0.55'
+          el.style.opacity = isUnknownFlash ? '0.88' : '0.62'
           el.style.borderStyle = 'dashed'
         }
         if (isLoc && !isSuspected && key === 'sightings' && isFresh(item, refreshCycle) && !isUnknownFlash)
           el.style.boxShadow = '0 0 0 2px rgba(251, 146, 60, 0.45), 0 2px 6px rgba(0, 0, 0, 0.28)'
+        let baseImgEl: HTMLImageElement | null = null
+        let hoverAvatarEl: HTMLImageElement | null = null
+        const portraitUrls: string[] = []
         if (isUnknownFlash) {
           el.textContent = '?'
           el.style.fontWeight = '700'
@@ -900,33 +1031,66 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
             const image = document.createElement('img')
             image.src = url; image.alt = key === 'eggs' ? '奇波蛋' : '特殊奇波'
             image.width = 22; image.height = 22
-            el.replaceChildren(image)
+            image.style.cssText = 'width:22px;height:22px;object-fit:contain;transition:opacity 280ms ease;opacity:1;'
+            baseImgEl = image
+            const avatar = document.createElement('img')
+            avatar.alt = '奇波头像'
+            avatar.width = 24; avatar.height = 24
+            avatar.style.cssText = 'position:absolute;inset:0;margin:auto;width:24px;height:24px;border-radius:9999px;object-fit:contain;transition:opacity 280ms ease;opacity:0;pointer-events:none;'
+            hoverAvatarEl = avatar
+            el.replaceChildren(image, avatar)
             if (isSuspected) {
               const q = document.createElement('span')
               q.textContent = '?'
               q.className = 'absolute -right-1 -top-1 rounded-full bg-warning px-1 text-[10px] font-bold text-warning-foreground'
-              el.style.position = 'relative'; el.append(q)
+              el.append(q)
             } else if (siteCount > 1) {
               const badge = document.createElement('span')
               badge.textContent = String(siteCount)
               badge.className = 'absolute -right-1 -top-1 rounded-full bg-primary px-1 text-[10px] text-primary-foreground'
-              el.style.position = 'relative'; el.append(badge)
+              el.append(badge)
             }
           })
+          // 预加载该点可能刷出的奇波头像，悬停时渐变切换（多物种则轮播）
+          if (key === 'sightings' && candidateSpecies.length) {
+            const seenKeys = new Set<string>()
+            for (const sp of candidateSpecies) {
+              const pk = sp.portrait_key
+              if (!pk || seenKeys.has(pk)) continue
+              seenKeys.add(pk)
+              void portraitSource(pk).then((u) => {
+                if (!cancelledIcons && u && !portraitUrls.includes(u)) portraitUrls.push(u)
+              })
+            }
+          }
         }
-        const candidateSpecies = isLoc && key === 'sightings' && !isUnknownFlash ? speciesForDiscovery(geometry, item.fixed_site_id, pos, item.fixed_site_label) : []
-        const speciesNames = [...new Set(candidateSpecies.map((s) => s.name))].join('、')
+        const speciesNames = [...new Set(candidateSpecies.map((s) => s.name).filter((n) => n && n.trim().toLowerCase() !== 'special'))].join('、')
         const speciesPart = speciesNames ? ` · 可刷出：${speciesNames}` : ''
+        const runTag = (item.evidence_run_id ?? item.run_id ?? '').trim()
+        const runPart = runTag ? ` · 任务 #${runTag.slice(0, 8)}` : ''
+        const seenTs = typeof item.last_seen === 'number' && Number.isFinite(item.last_seen)
+          ? item.last_seen
+          : typeof item.first_seen === 'number' && Number.isFinite(item.first_seen)
+            ? item.first_seen
+            : null
+        const timePart = seenTs !== null
+          ? ` · ${new Date(seenTs * 1000).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}`
+          : ''
         const kindText = isUnknownFlash ? '未知闪烁目标' : key === 'eggs' ? '奇波蛋' : '特殊奇波'
         const bearingPart = (isSuspected || isUnknownFlash) && typeof item.bearing_deg === 'number' && Number.isFinite(item.bearing_deg)
           ? ` · 方位 ${Math.round(((item.bearing_deg % 360) + 360) % 360)}°`
           : ''
-        const suspectTag = !isLoc ? '未精确定位' : (item as { boss_suspect?: unknown }).boss_suspect ? '临近Boss待复核' : '疑似待复核'
+        const ocrDist = (item as { ocr_distance_m?: number | null }).ocr_distance_m
+        const isWorldFallback = (item as { classification?: string }).classification === 'world_buoy_fallback'
+        const distPart = typeof ocrDist === 'number' && Number.isFinite(ocrDist) && ocrDist > 0 ? ` · 3D浮标约 ${Math.round(ocrDist)}m` : ''
+        const suspectTag = isWorldFallback
+          ? '3D浮标兜底·玩家附近'
+          : !isLoc ? '未精确定位' : (item as { boss_suspect?: unknown }).boss_suspect ? '临近Boss待复核' : '疑似待复核'
         const label = isUnknownFlash
-          ? `未知闪烁目标（已检测到闪烁但未识别出蛋/特殊）· 估计 (~${pos[0].toFixed(0)}, ${pos[1].toFixed(0)})${bearingPart} · ${item.observations} 次观测`
+          ? `未知闪烁目标（已检测到闪烁但未识别出蛋/特殊）· 估计 (~${pos[0].toFixed(0)}, ${pos[1].toFixed(0)})${bearingPart} · ${item.observations} 次观测${timePart}${runPart}`
           : isSuspected
-            ? `疑似${kindText}（${suspectTag}）${speciesPart} · 估计 (~${pos[0].toFixed(0)}, ${pos[1].toFixed(0)})${bearingPart} · ${item.observations} 次观测`
-            : `${kindText}${siteCount > 1 ? ` · 同站${siteCount}条记录` : ''}${speciesPart} · ${item.observations} 次观测`
+            ? `疑似${kindText}（${suspectTag}）${speciesPart}${distPart} · 估计 (~${pos[0].toFixed(0)}, ${pos[1].toFixed(0)})${bearingPart} · ${item.observations} 次观测${timePart}${runPart}`
+            : `${kindText}${siteCount > 1 ? ` · 同站${siteCount}条记录` : ''}${speciesPart}${distPart} · (${pos[0].toFixed(1)}, ${pos[1].toFixed(1)}) · ${item.observations} 次观测${timePart}${runPart}`
         const tipBox = document.createElement('div')
         tipBox.style.maxWidth = '220px'
         const tipText = document.createElement('div')
@@ -945,10 +1109,48 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
           tipBox.append(imgSlot)
         }
         const marker = L.marker(toLatLng(...pos), {
+          pane: 'discoveriesPane',
+          zIndexOffset: isSuspected ? 850 : 900,
           icon: L.divIcon({ html: el, className: '', iconSize: [32, 32], iconAnchor: [16, 16] }),
         })
           .bindTooltip(tipBox, { direction: 'top', opacity: 0.96 })
           .on('click', () => useUi.getState().selectDiscovery(`${key}:${item.group_id ?? item.ref}`))
+        if (key === 'sightings' && !isUnknownFlash) {
+          let activeTimer: number | null = null
+          let avatarIdx = 0
+          const showAvatarAt = (idx: number) => {
+            if (!hoverAvatarEl || !baseImgEl || !portraitUrls.length) return
+            hoverAvatarEl.src = portraitUrls[idx % portraitUrls.length]
+            baseImgEl.style.opacity = '0'
+            hoverAvatarEl.style.opacity = '1'
+          }
+          marker.on('mouseover', () => {
+            if (!portraitUrls.length || !hoverAvatarEl || !baseImgEl) return
+            avatarIdx = 0
+            showAvatarAt(0)
+            if (portraitUrls.length > 1 && activeTimer === null) {
+              activeTimer = window.setInterval(() => {
+                if (cancelledIcons || !hoverAvatarEl) return
+                avatarIdx = (avatarIdx + 1) % portraitUrls.length
+                hoverAvatarEl.style.opacity = '0'
+                window.setTimeout(() => {
+                  if (cancelledIcons || activeTimer === null || !hoverAvatarEl) return
+                  hoverAvatarEl.src = portraitUrls[avatarIdx]
+                  hoverAvatarEl.style.opacity = '1'
+                }, 160)
+              }, 1250)
+              hoverTimers.push(activeTimer)
+            }
+          })
+          marker.on('mouseout', () => {
+            if (activeTimer !== null) {
+              window.clearInterval(activeTimer)
+              activeTimer = null
+            }
+            if (hoverAvatarEl) hoverAvatarEl.style.opacity = '0'
+            if (baseImgEl) baseImgEl.style.opacity = '1'
+          })
+        }
         if (evId && evRunId && imgSlot) {
           const slot = imgSlot
           marker.on('tooltipopen', () => {
@@ -977,12 +1179,50 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
         marker.addTo(g[key])
       }
     }
+    // 候选弱信号（最低档置信度 >= 0.45）：淡色小圆点，默认图层关闭；跳过已存在正式/疑似发现 12m 内的重叠点
+    const weakList = sightings.data?.weak_signals ?? []
+    if (weakList.length && g.weakSignals) {
+      const drawnPositions: [number, number][] = []
+      for (const ds of [sightings.data, eggs.data]) {
+        for (const item of ds?.groups ?? []) {
+          const p = located(item) ? item.position : roughPosition(item)
+          if (p) drawnPositions.push(p)
+        }
+      }
+      const skipDist = 12 * upmPlan
+      for (const ws of weakList) {
+        const pos = ws.position
+        if (!Array.isArray(pos) || pos.length !== 2) continue
+        if (drawnPositions.some((dp) => Math.hypot(dp[0] - pos[0], dp[1] - pos[1]) <= skipDist)) continue
+        const isEgg = ws.label === 'egg'
+        const stroke = isEgg ? '#eab308' : '#a855f7'
+        const pct = Math.round((ws.confidence ?? 0) * 100)
+        const runPart = ws.run_id ? ` · 任务 #${ws.run_id.slice(0, 8)}` : ''
+        L.circleMarker(toLatLng(pos[0], pos[1]), {
+          radius: 4.5,
+          color: stroke,
+          weight: 1.5,
+          opacity: 0.72,
+          fillColor: stroke,
+          fillOpacity: 0.25,
+          dashArray: '2 2',
+        })
+          .bindTooltip(
+            `弱信号（${isEgg ? '疑似蛋倾向' : '疑似特殊倾向'} · 置信度 ${pct}%）· 估计 (~${pos[0].toFixed(0)}, ${pos[1].toFixed(0)}) · ${ws.observations} 次${runPart}`,
+            { direction: 'top', opacity: 0.92 },
+          )
+          .addTo(g.weakSignals)
+      }
+    }
     // 目录点位应可点击，不能被仅用于说明的航线宽线遮挡命中区域。
     for (const key of ['spawns', 'visited', 'tp'])
       g[key].eachLayer((layer) => {
         if (layer instanceof L.Path) layer.bringToFront()
       })
-    return () => { cancelledIcons = true }
+    return () => {
+      cancelledIcons = true
+      hoverTimers.forEach((id) => window.clearInterval(id))
+    }
   }, [
     geometry,
     viewer.data?.coverage.radius_units,
@@ -1002,6 +1242,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     refreshCycle,
     eggs.data,
     discoveryReviews.data,
+    onPatrolPage,
     editing,
     recording,
     draftRoute,
@@ -1078,11 +1319,25 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
   const selectedName = useUi((state) =>
     state.mapPoint?.kind === 'spawn' && state.mapPoint.mapId === geometry.id ? state.mapPoint.id : null,
   )
+  const labeledSpawns = useMemo(
+    () =>
+      displaySpawns(geometry).map((p) => {
+        const hab = habitatForSpawn(p, geometry)
+        const spNames = hab ? [...new Set(hab.species.map((s) => s.name).filter(Boolean))] : []
+        const cleanName = spNames.length
+          ? spNames.join('·')
+          : p.name && !p.name.startsWith('未知种类')
+            ? p.name
+            : '奇波点'
+        return { ...p, name: cleanName }
+      }),
+    [geometry],
+  )
   useEffect(() => {
     const names = groups.current.names as NameLabelLayer | undefined
-    names?.setPoints(geometry.spawns)
+    names?.setPoints(labeledSpawns)
     names?.setDisplay(layers.names ?? false, selectedName)
-  }, [geometry.spawns, layers.names, selectedName])
+  }, [labeledSpawns, layers.names, selectedName])
 
   useEffect(() => {
     const map = mapRef.current
@@ -1097,6 +1352,9 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     }
     const visible = draftRoute.input_track ? new Set(draftPaths?.flat()) : null
     const markers = draftPaths && isRecordedRoute(draftRoute) ? recordedMarkers(draftRoute, draftPaths) : null
+    if (!isRecordedRoute(draftRoute)) {
+      addSmoothEndMarkers(group, draftRoute)
+    }
     for (const [index, p] of draftRoute.waypoints.entries()) {
       if (visible && !p.departure_ref && !visible.has(p)) continue
       const role = markers?.get(p)
@@ -1114,7 +1372,16 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       const hint = document.createElement('span')
       const action = draftRoute.actions_version === 1 ? null : altitudeAction(p)
       const explicitActions = p.actions?.map(actionDescription).join(' → ')
-      if (selectedWaypoint !== p.id) addAltitudeBadges(el, action)
+      const nextWp = draftRoute.waypoints[index + 1]
+      const legacyTakeoff = draftRoute.actions_version !== 1 && Boolean(nextWp && !nextWp.ground_arrival && (index === 0 || p.ground_arrival))
+      const legacyLand = draftRoute.actions_version !== 1 && Boolean(nextWp?.ground_arrival && !p.ground_arrival) ? (nextWp.landing_seconds ?? 0) : null
+      const gatherBadge = isGather ? `采集${p.gather_item ? `·${p.gather_item}` : ''} ${p.gather_seconds}s` : undefined
+      addAltitudeBadges(
+        el,
+        action,
+        draftRoute.actions_version === 1 ? p.actions : undefined,
+        { takeoff: legacyTakeoff, landSeconds: legacyLand, gatherLabel: gatherBadge, sprint: Boolean(p.sprint_intervals?.length) },
+      )
       const gatherHint = isGather ? ` · 采集${p.gather_item ? `·${p.gather_item}` : ''} ${p.gather_seconds}s` : ''
       hint.textContent = `${index + 1} · ${p.name || '航点'} · ${role ? `${role} · ` : ''}${p.ground_arrival ? '陆行' : '飞行'}${p.must_reach ? ' · 必达' : ''}${gatherHint}${explicitActions ? ` · ${explicitActions}` : action ? ` · ${action.description}` : ''}`
       marker.bindTooltip(hint)

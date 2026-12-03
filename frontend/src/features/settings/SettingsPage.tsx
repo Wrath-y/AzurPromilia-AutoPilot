@@ -1,4 +1,5 @@
 import { AboutPage } from './AboutPage'
+import { SpecialKiboAlarmSettings } from './SpecialKiboAlarmSettings'
 import { ResourceSetupPanel } from '@/features/setup/ResourceSetupPanel'
 import { OptimizationModules } from './OptimizationModules'
 import { TriangleAlert } from 'lucide-react'
@@ -199,9 +200,9 @@ export function SettingsPage() {
                 {schema.data?.readonly && <Badge tone="warning">演示模式 · 修改不写盘</Badge>}
               </header>
               <p className="text-sm leading-relaxed text-muted-foreground">{current.desc}</p>
-              {current.key === 'localization' && (
+              {current.key === 'patrol' && (
                 <p className="mt-3 rounded-lg bg-muted px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground">
-                  小地图持续定位，证据不足时用大地图复核；地图和航线在巡航页选择
+                  小地图持续定位，证据不足时用大地图复核；地图和航线在巡航页选择。
                 </p>
               )}
               {experimental && (
@@ -237,10 +238,30 @@ export function SettingsPage() {
               <fieldset disabled={locked} className={cn('mt-3', locked && 'opacity-60')}>
                 {perceptionMode && <PerceptionModeControl item={perceptionMode} scheme={patrolScheme} locked={locked} />}
                 {perceptionModel && <PerceptionModelControl item={perceptionModel} locked={locked} />}
-                {commonItems.filter((item) => item !== perceptionModel).map((item) => (
-                  <ConfigRow key={item.key} item={item} />
-                ))}
+                {!experimental && current.subgroups && current.subgroups.length > 1 ? (
+                  <div className="space-y-6 pt-2">
+                    {current.subgroups.map((sg) => {
+                      const sgCommon = sg.items.filter((item) => !isAdvancedConfig(item.key))
+                      if (!sgCommon.length) return null
+                      return (
+                        <div key={sg.title}>
+                          <h3 className="mb-1 border-b border-border/60 pb-1.5 text-xs font-semibold tracking-wide text-muted-foreground">
+                            {sg.title}
+                          </h3>
+                          {sgCommon.map((item) => (
+                            <ConfigRow key={item.key} item={item} />
+                          ))}
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  commonItems.filter((item) => item !== perceptionModel).map((item) => (
+                    <ConfigRow key={item.key} item={item} />
+                  ))
+                )}
               </fieldset>
+              {current.key === 'patrol' && <SpecialKiboAlarmSettings locked={locked} />}
               {advancedItems.length > 0 && (
                 <details className="mt-4 border-t border-border/60 pt-3">
                   <summary className="cursor-pointer rounded-lg px-2 py-2 text-sm font-medium outline-none marker:text-muted-foreground focus-visible:ring-[3px] focus-visible:ring-ring">

@@ -74,6 +74,17 @@ class DiscoveryJournal:
         self.boss_sites = list(boss_sites) if boss_sites is not None else known_boss_sites(map_id)
         self.fixed_catalog = fixed_catalog
         self.sightings = sightings
+        # 提取所有已知 3D 刷新点（含 Boss 刷新点）用于 3D 浮标距离投影
+        pts_3d = []
+        for cand in (getattr(sightings, 'candidates', None) or ()):
+            cz = getattr(cand, 'z', None)
+            cpos = getattr(cand, 'position', None)
+            if cz is not None and cpos is not None and len(cpos) == 2:
+                try:
+                    pts_3d.append((float(cpos[0]), float(cpos[1]), float(cz)))
+                except (TypeError, ValueError):
+                    pass
+        self._spawn_points_3d = tuple(pts_3d)
         self.egg_path = egg_path
         self.map_id = map_id
         self.units = units_per_meter
@@ -87,6 +98,8 @@ class DiscoveryJournal:
         self._clock = clock
         self.eggs = []
         self._egg_dirty = False
+        self._weak_signals = []
+        self._weak_signals_dirty = False
         self._egg_pending_evidence = []
         self._egg_notify_last = 0.
         self._egg_notified_ids = set()
@@ -308,20 +321,69 @@ class DiscoveryJournal:
             state.range_results[result.captured_at] = result
             while len(state.range_results) > 4:
                 state.range_results.popitem(last=False)
-            probe_snapshot = dict(
-                frame_id=result.frame_id,
-                captured_at=result.captured_at,
-                status=result.status,
-                icon_counts=dict(getattr(result, 'icon_counts', None) or {}),
-                readings=[dict(
+            reading_dicts = []
+            saved_buoy_fids = getattr(self, '_saved_buoy_crop_fids', None)
+            if saved_buoy_fids is None:
+                saved_buoy_fids = self._saved_buoy_crop_fids = set()
+            buoy_dir = getattr(self.sightings, 'directory', None) if self.sightings is not None else None
+            for idx_r, r in enumerate(result.readings or ()):
+                rd_dict = dict(
                     category=r.category,
                     icon_center=[round(float(r.icon_center[0]), 1), round(float(r.icon_center[1]), 1)],
                     text_box=[round(float(v), 1) for v in r.text_box],
                     text=r.text,
                     distance_m=int(r.distance_m),
                     confidence=round(float(r.confidence), 4),
-                ) for r in (result.readings or ())],
+                )
+                crop_bgr = getattr(r, 'crop_bgr', None)
+                crop_key = (str(result.frame_id), idx_r)
+                if crop_bgr is not None and buoy_dir is not None and crop_key not in saved_buoy_fids:
+                    try:
+                        from src.image.detection_assets import write_image
+                        safe_fid = ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in str(result.frame_id))[:32]
+                        fname = f"world_buoy_{safe_fid}_{idx_r}.jpg"
+                        if write_image(buoy_dir / fname, crop_bgr):
+                            saved_buoy_fids.add(crop_key)
+                            if len(saved_buoy_fids) > 256:
+                                saved_buoy_fids.clear()
+                            rd_dict['crop'] = fname
+                    except Exception:
+                        pass
+                reading_dicts.append(rd_dict)
+            probe_snapshot = dict(
+                frame_id=result.frame_id,
+                captured_at=result.captured_at,
+                status=result.status,
+                icon_counts=dict(getattr(result, 'icon_counts', None) or {}),
+                readings=reading_dicts,
             )
+            try:
+                from src.perception.debug_overlay import COLOR_CYAN, COLOR_RED, COLOR_YELLOW, OverlayBox, get_debug_overlay
+                ov = get_debug_overlay()
+                if ov.is_enabled():
+                    ov_boxes = []
+                    covered_centers = []
+                    for r in (result.readings or ()):
+                        cx, cy = float(r.icon_center[0]), float(r.icon_center[1])
+                        covered_centers.append((r.category, cx, cy))
+                        tx, ty, tw, th = (float(v) for v in r.text_box)
+                        bx1 = min(cx - 24.0, tx - 4.0)
+                        by1 = min(cy - 24.0, ty - 4.0)
+                        bx2 = max(cx + 24.0, tx + tw + 4.0)
+                        by2 = max(cy + 24.0, ty + th + 4.0)
+                        is_sp = (r.category == 'special')
+                        lbl = f"3D特殊浮标 {r.confidence:.2f} · {int(r.distance_m)}m" if is_sp else f"3D奇波蛋 {r.confidence:.2f} · {int(r.distance_m)}m"
+                        ov_boxes.append(OverlayBox(bx1, by1, bx2 - bx1, by2 - by1, lbl, COLOR_RED if is_sp else COLOR_YELLOW))
+                    for kind, (ix, iy) in (getattr(result, 'raw_icons', None) or ()):
+                        cx, cy = float(ix), float(iy)
+                        if any(ck == kind and math.hypot(cx - ox, cy - oy) <= 42.0 for ck, ox, oy in covered_centers):
+                            continue
+                        is_sp = (kind == 'special')
+                        lbl = "3D特殊浮标" if is_sp else "3D奇波蛋"
+                        ov_boxes.append(OverlayBox(cx - 24.0, cy - 24.0, 48.0, 48.0, lbl, COLOR_RED if is_sp else COLOR_YELLOW))
+                    ov.update_layer("world_buoy", ov_boxes)
+            except Exception:
+                pass
             prev_recent = list((self.report.get('world_range_enhancement') or {}).get('recent') or [])
             if probe_snapshot['readings'] or any(probe_snapshot['icon_counts'].values()):
                 prev_recent.append(probe_snapshot)
@@ -360,13 +422,17 @@ class DiscoveryJournal:
                     if d3 is None and isinstance(ev, dict):
                         d3 = ev.get('distance_m')
                     pxy = pose.get('position') if isinstance(pose, dict) else getattr(pose, 'position', None)
-                    off = (row.get('icon') or {}).get('offset_px') or row.get('pixel_offset')
+                    off = ((row.get('icon') or {}).get('pixel_offset')
+                           or (row.get('icon') or {}).get('offset_px')
+                           or row.get('pixel_offset'))
                     if d3 is not None and pxy is not None and off is not None and len(off) == 2:
                         dx_px, dy_px = float(off[0]), float(off[1])
                         if math.hypot(dx_px, dy_px) > 1.0:
                             # 小地图 +x=东, -y=北 -> APAP 世界航向 0°=东, 90°=北
                             brg = math.degrees(math.atan2(-dy_px, dx_px)) % 360.0
-                            est_z = getattr(terrain_alt, 'est_z', None) if terrain_alt is not None else None
+                            obs_t = float(row.get('capture_timestamp') or row.get('last_seen') or self._clock.time())
+                            est_z = (terrain_alt.live_est_z(obs_t) if hasattr(terrain_alt, 'live_est_z')
+                                     else getattr(terrain_alt, 'est_z', None)) if terrain_alt is not None else None
                             gfn = getattr(terrain_alt, 'ground_z', None) if terrain_alt is not None else None
                             if est_z is None and callable(gfn):
                                 gz0 = gfn((float(pxy[0]), float(pxy[1])))
@@ -374,16 +440,204 @@ class DiscoveryJournal:
                             dh, (tx, ty) = project_3d_distance_to_horizontal(
                                 float(d3), float(est_z or 0.0), gfn,
                                 (float(pxy[0]), float(pxy[1])), brg, upm=self.units,
+                                candidate_points_3d=self._spawn_points_3d if label == 'special' else None,
                             )
-                            row['position'] = [round(tx, 1), round(ty, 1)]
+                            proj_xy = [round(tx, 1), round(ty, 1)]
+                            row['position'] = proj_xy
+                            row['estimated_world'] = proj_xy
                             row['edge_clamped'] = False
-                            row['world_3d_range'] = dict(
+                            row['world_buoy_confirmed'] = True
+                            if label == 'special':
+                                row['suspected'] = False
+                                row['classification'] = 'special_kibo'
+                            w3_entry = dict(
+                                t=round(float(row.get('last_seen') or self._clock.time()), 3),
                                 d_3d_m=int(d3), d_horiz_m=round(dh, 1),
                                 bearing_deg=round(brg, 1),
+                                player_pose=[round(float(pxy[0]), 1), round(float(pxy[1]), 1)],
                                 player_z=round(float(est_z), 1) if est_z is not None else None,
+                                target_xy=proj_xy,
                             )
+                            row['world_3d_range'] = w3_entry
+                            hist = row.setdefault('world_3d_history', [])
+                            if isinstance(hist, list) and len(hist) < 48:
+                                hist.append(w3_entry)
                             if label == 'egg':
                                 self._egg_dirty = True
+            # v78：3D 浮标双轨兜底（小地图疑似转正 + 小地图完全漏检时在玩家当前位置建档显示半透明虚线问号）
+            if result.status == 'ok' and result.readings:
+                pose_ev = state.fixes.get(result.captured_at)
+                if pose_ev is None and state.fixes:
+                    pose_ev = next(reversed(state.fixes.values()))
+                pxy = (pose_ev.get('position') if isinstance(pose_ev, dict)
+                       else getattr(pose_ev, 'position', None)) if pose_ev is not None else None
+                now_ts = float(result.captured_at)
+                fbuf = getattr(self, '_world_buoy_fallback_buf', None)
+                if fbuf is None:
+                    fbuf = self._world_buoy_fallback_buf = []
+                fbuf[:] = [b for b in fbuf if now_ts - b['last_t'] <= 3.5]
+                for idx_rd, rd in enumerate(result.readings):
+                    cat = rd.category
+                    dm = int(rd.distance_m)
+                    if cat not in ('special', 'egg') or not (1 <= dm <= 200):
+                        continue
+                    rd_crop_fname = reading_dicts[idx_rd].get('crop') if idx_rd < len(reading_dicts) else None
+                    rd_crop_bgr = getattr(rd, 'crop_bgr', None)
+                    target_rows = self.eggs if cat == 'egg' else getattr(self.sightings, 'records', ())
+                    # P3: 优先匹配时间相近且距离物理一致的跟踪记录，避免把远处(如109m)真目标的3D浮标误贴到近处(10m)瞬时假点上
+                    def _buoy_row_compatible(rr):
+                        if abs(float(rr.get('capture_timestamp') or rr.get('last_seen') or 0.0) - now_ts) > 4.0:
+                            return False
+                        bt = rr.get('bearing_track') or ()
+                        last_bt = bt[-1] if bt and isinstance(bt[-1], dict) else {}
+                        edge = bool(rr.get('edge_clamped') or last_bt.get('edge_clamped'))
+                        app_m = last_bt.get('apparent_m')
+                        if (not edge and isinstance(app_m, (int, float))
+                                and float(app_m) < 42.0 and dm > float(app_m) + 38.0):
+                            return False
+                        return True
+
+                    compat_rows = [rr for rr in reversed(target_rows) if _buoy_row_compatible(rr)]
+                    recent_row = (max(compat_rows, key=lambda rr: (
+                        bool(rr.get('edge_clamped')) if dm >= 48 else (not bool(rr.get('edge_clamped'))),
+                        int(rr.get('observations') or 1),
+                    )) if compat_rows else None)
+                    if recent_row is not None:
+                        recent_row['ocr_distance_m'] = dm
+                        recent_row['world_buoy_confirmed'] = True
+                        if rd_crop_fname and cat == 'special':
+                            recent_row.setdefault('images', {})['world_buoy'] = rd_crop_fname
+                        if cat == 'special' and dm <= 120 and (
+                            recent_row.get('suspected')
+                            or recent_row.get('classification') in ('special_kibo_candidate', 'special_kibo_suspected', 'unknown_flashing')
+                        ):
+                            recent_row['suspected'] = False
+                            recent_row['classification'] = 'special_kibo'
+                            self._log(f"3D 浮标复核通过（约 {dm}m），已将疑似特殊奇波转正确认", notify=True)
+                        # 仅当小地图方位角新鲜（<=1.2s）时才做 3D 浮标方位投影，避免飞行中复用过期方位角导致平行漂移射线
+                        off2 = ((recent_row.get('icon') or {}).get('pixel_offset')
+                                or (recent_row.get('icon') or {}).get('offset_px')
+                                or recent_row.get('pixel_offset'))
+                        row_ts = float(recent_row.get('capture_timestamp') or recent_row.get('last_seen') or 0.0)
+                        bearing_fresh = (row_ts > 0.0 and abs(now_ts - row_ts) <= 1.2)
+                        if bearing_fresh and pxy is not None and off2 is not None and len(off2) == 2 and math.hypot(float(off2[0]), float(off2[1])) > 1.0:
+                            brg2 = math.degrees(math.atan2(-float(off2[1]), float(off2[0]))) % 360.0
+                            est_z2 = (terrain_alt.live_est_z(now_ts) if hasattr(terrain_alt, 'live_est_z')
+                                      else getattr(terrain_alt, 'est_z', None)) if terrain_alt is not None else None
+                            gfn2 = getattr(terrain_alt, 'ground_z', None) if terrain_alt is not None else None
+                            if est_z2 is None and callable(gfn2):
+                                gz2 = gfn2((float(pxy[0]), float(pxy[1])))
+                                est_z2 = (gz2 + 35.0) if gz2 is not None else 0.0
+                            dh2, (tx2, ty2) = project_3d_distance_to_horizontal(
+                                float(dm), float(est_z2 or 0.0), gfn2,
+                                (float(pxy[0]), float(pxy[1])), brg2, upm=self.units,
+                                candidate_points_3d=self._spawn_points_3d if cat == 'special' else None,
+                            )
+                            proj2 = [round(tx2, 1), round(ty2, 1)]
+                            w3_entry2 = dict(
+                                t=round(now_ts, 3),
+                                d_3d_m=int(dm), d_horiz_m=round(dh2, 1),
+                                bearing_deg=round(brg2, 1),
+                                player_pose=[round(float(pxy[0]), 1), round(float(pxy[1]), 1)],
+                                player_z=round(float(est_z2), 1) if est_z2 is not None else None,
+                                target_xy=proj2,
+                            )
+                            hist2 = recent_row.setdefault('world_3d_history', [])
+                            if isinstance(hist2, list) and len(hist2) < 48:
+                                hist2.append(w3_entry2)
+                            if recent_row.get('edge_clamped') and not recent_row.get('world_3d_range'):
+                                recent_row['position'] = proj2
+                                recent_row['estimated_world'] = proj2
+                                recent_row['edge_clamped'] = False
+                                recent_row['world_3d_range'] = w3_entry2
+                        if cat == 'egg':
+                            self._egg_dirty = True
+                        continue
+                    # 小地图完全漏检：首现 <= 110m 直接触发，或 3.5s 内连续 2 帧 <= 200m 触发
+                    hit = next((b for b in fbuf if b['cat'] == cat and abs(b['dist'] - dm) <= 45), None)
+                    if hit is None:
+                        hit = dict(cat=cat, dist=dm, first_t=now_ts, last_t=now_ts, count=1, emitted=False)
+                        fbuf.append(hit)
+                    else:
+                        hit['dist'] = dm
+                        hit['last_t'] = now_ts
+                        hit['count'] += 1
+                    if hit['emitted'] or not (dm <= 110 or hit['count'] >= 2):
+                        continue
+                    hit['emitted'] = True
+                    if pxy is None or len(pxy) != 2:
+                        continue
+                    px, py = float(pxy[0]), float(pxy[1])
+                    # 防重复建档（同类别 10s 内或 80m 内已有兜底记录则仅更新观测次数）
+                    dup = next(
+                        (rr for rr in reversed(target_rows)
+                         if rr.get('source') == 'world_marker_fallback'
+                         and (abs(float(rr.get('last_seen') or 0.0) - now_ts) <= 10.0
+                              or (isinstance(rr.get('player_pose'), (list, tuple)) and len(rr['player_pose']) == 2
+                                  and math.hypot(rr['player_pose'][0] - px, rr['player_pose'][1] - py) <= 80.0 * self.units))),
+                        None,
+                    )
+                    if dup is not None:
+                        dup['last_seen'] = now_ts
+                        dup['observations'] = int(dup.get('observations') or 1) + 1
+                        dup['ocr_distance_m'] = dm
+                        if cat == 'egg':
+                            self._egg_dirty = True
+                        continue
+                    if cat == 'special' and self.sightings is not None:
+                        rid = f"world_sp_{len(self.sightings.records) + 1:04d}"
+                        rec = dict(
+                            id=rid,
+                            run_id=source.get('run_id'),
+                            route_id=source.get('route_id'),
+                            map_id=str(self.map_id),
+                            first_seen=now_ts,
+                            last_seen=now_ts,
+                            capture_timestamp=now_ts,
+                            frame_id=result.frame_id,
+                            observations=1,
+                            source='world_marker_fallback',
+                            classification='world_buoy_fallback',
+                            suspected=True,
+                            suspected_reason='world_buoy_only',
+                            ocr_distance_m=dm,
+                            player_pose=[round(px, 1), round(py, 1)],
+                            estimated_position=[round(px, 1), round(py, 1)],
+                            world_3d_range_probe=probe_snapshot,
+                        )
+                        if rd_crop_fname:
+                            rec['images'] = {'minimap': rd_crop_fname, 'world_buoy': rd_crop_fname}
+                            rec['image'] = f"special_icons/{rd_crop_fname}"
+                        self.sightings.records.append(rec)
+                        self._log(f"3D 浮标兜底发现疑似特殊奇波（距约 {dm}m，玩家位置 x {px:.1f} · y {py:.1f}）", notify=True)
+                    elif cat == 'egg':
+                        eid = f"world_egg_{len(self.eggs) + 1:04d}"
+                        rec = dict(
+                            id=eid,
+                            run_id=source.get('run_id'),
+                            route_id=source.get('route_id'),
+                            map_id=str(self.map_id),
+                            first_seen=now_ts,
+                            last_seen=now_ts,
+                            capture_timestamp=now_ts,
+                            frame_id=result.frame_id,
+                            observations=1,
+                            source='world_marker_fallback',
+                            classification='world_buoy_fallback',
+                            suspected=True,
+                            suspected_reason='world_buoy_only',
+                            ocr_distance_m=dm,
+                            player_pose=[round(px, 1), round(py, 1)],
+                            estimated_position=[round(px, 1), round(py, 1)],
+                            world_3d_range_probe=probe_snapshot,
+                        )
+                        if rd_crop_bgr is not None and getattr(rd_crop_bgr, 'size', 0) > 0:
+                            rel_egg_img = f"egg_evidence/{eid}.jpg"
+                            rec['image'] = rel_egg_img
+                            self._egg_pending_evidence.append((rel_egg_img, rd_crop_bgr.copy()))
+                        self.eggs.append(rec)
+                        self._egg_dirty = True
+                        self._log(f"3D 浮标兜底发现疑似奇波蛋（距约 {dm}m，玩家位置 x {px:.1f} · y {py:.1f}）", notify=True)
             self._publish_live_snapshot()
 
     def _inherit_seed_binding(self, label, record, track_id):
@@ -580,11 +834,37 @@ class DiscoveryJournal:
             self.report['special_icon_detector'] = dict(detector_status,
                 last_frame=dict(getattr(self.detector, 'cnn_diagnostics', {})),
                 frame_id=frame_id, captured_at=frame_stamp)
+        # 记录低置信度候选弱信号（>= 0.45 但未通过正式确认阈值），供地图「候选弱信号」可选图层排查漏检
+        if cnn_selected and pose is not None and len(pose) == 2:
+            raw_props = (getattr(self.detector, 'cnn_diagnostics', {}) or {}).get('proposals') or ()
+            for prop in raw_props:
+                if not isinstance(prop, dict) or prop.get('special_qualified'):
+                    continue
+                lbl = prop.get('central_label')
+                prob = prop.get('central_probability')
+                ctr = prop.get('center')
+                if (lbl in ('special_kibo', 'egg') and isinstance(prob, (int, float))
+                        and 0.45 <= float(prob) < 0.90 and isinstance(ctr, (list, tuple)) and len(ctr) == 2):
+                    dx_px = float(ctr[0]) - float(map_center[0])
+                    dy_px = float(ctr[1]) - float(map_center[1])
+                    dist_px = math.hypot(dx_px, dy_px)
+                    if dist_px > 1.0 and pixel_radius > 0:
+                        est_m = min(float(self.radius_m), dist_px / float(pixel_radius) * float(self.radius_m))
+                        est_x = float(pose[0]) + (dx_px / dist_px) * est_m * float(self.units)
+                        est_y = float(pose[1]) + (-dy_px / dist_px) * est_m * float(self.units)
+                        self._record_weak_signal(
+                            label=lbl, confidence=float(prob),
+                            position=(round(est_x, 1), round(est_y, 1)),
+                            timestamp=float(self._clock.time()),
+                            run_id=run_id, proposal=str(prop.get('proposal') or ''),
+                        )
         for icon in special_icons:
             reason = minimap_icon_rejection(icon.center, frame.shape)
             if reason is None and not cnn_selected and can_exclude_special_minimap(frame, icon.center, world_visible=True):
                 reason = 'excluded'
-            if reason is None and self.boss_sites:
+            if reason is None and not cnn_selected and self.boss_sites:
+                # 仅旧规则检测器保留 boss 位置屏蔽；新版 CNN 已按 Boss 框样本视觉区分，
+                # 且 Boss 本身也是奇波有概率刷成特殊奇波，不再按位置屏蔽或降级。
                 offset = (icon.center[0] - map_center[0], icon.center[1] - map_center[1])
                 # 位姿可以是未验证估计（屏蔽只会少报，不会造坐标），但误差必须 <=15m。
                 boss = boss_rejection(offset, pixel_radius=pixel_radius, radius_m=self.radius_m,
@@ -895,15 +1175,81 @@ class DiscoveryJournal:
                 )
                 continue
             kept_eggs.append(egg_item)
-        # 低置信度特殊奇波候选（CNN 处于疑似区间）：同位置出现 >=2 次（0.3s~4.0s）或伴随中性光斑闪烁时，记为疑似特殊奇波（地图半透明+右上角小问号，避免漏检）
+        # 低置信度特殊奇波候选（CNN 处于疑似区间）：
+        # 必须满足：同位置 >=2 次观测（0.3s~4.0s）、局部确有紫色图标像素（过滤纯金白奇波蛋闪光）、
+        # 且当前帧及近 4s 内同方位/同位置无已识别奇波蛋，才记为疑似特殊奇波。
         unmatched_glares = [
             row for row in (result.diagnostics.get('neutral_pending') or ())
             if isinstance(row, dict) and row.get('status') != 'existing_identity_supported'
             and isinstance(row.get('center'), (list, tuple)) and len(row['center']) == 2
         ]
-        glare_centers = [(float(g['center'][0]), float(g['center'][1])) for g in unmatched_glares]
-        near_confirmed = [self._shared_center(x) for x in kept_specials] + [self._shared_center(x) for x in kept_eggs]
+        near_confirmed = (
+            [self._shared_center(x) for x in kept_specials]
+            + [self._shared_center(x) for x in kept_eggs]
+            + [self._shared_center(x) for x in eggs]
+        )
+        recent_egg_bearings = [
+            float((e.get('icon') or {}).get('bearing_deg'))
+            for e in self.eggs[-16:]
+            if abs(stamp - float(e.get('last_seen') or 0.0)) <= 4.5
+            and (e.get('icon') or {}).get('bearing_deg') is not None
+        ]
+        recent_egg_centers = [
+            tuple(map(float, (e.get('icon') or {}).get('center')))
+            for e in self.eggs[-16:]
+            if abs(stamp - float(e.get('last_seen') or 0.0)) <= 4.5
+            and isinstance((e.get('icon') or {}).get('center'), (list, tuple))
+            and len((e.get('icon') or {}).get('center')) == 2
+        ]
+        def _near_recent_egg(pt):
+            if any(math.dist(pt, oc) <= 28.0 for oc in near_confirmed) or any(math.dist(pt, ec) <= 28.0 for ec in recent_egg_centers):
+                return True
+            if recent_egg_bearings:
+                from src.image.minimap_special_icon import minimap_icon_geometry
+                mc0, _ = minimap_icon_geometry(frame.shape[1], frame.shape[0])
+                brg0 = math.degrees(math.atan2(pt[0] - mc0[0], -(pt[1] - mc0[1]))) % 360.0
+                if any(abs((brg0 - eb + 180.0) % 360.0 - 180.0) <= 22.0 for eb in recent_egg_bearings):
+                    return True
+            return False
+        def _has_purple_core(pt):
+            try:
+                import cv2 as _cv2
+                from src.image.minimap_special_icon import _purple_mask
+                cx0, cy0 = int(round(pt[0])), int(round(pt[1]))
+                r0 = max(8, int(round(12 * frame.shape[0] / 1080.0)))
+                y0, y1 = max(0, cy0 - r0), min(frame.shape[0], cy0 + r0)
+                x0, x1 = max(0, cx0 - r0), min(frame.shape[1], cx0 + r0)
+                roi0 = frame[y0:y1, x0:x1, :3]
+                if roi0.size == 0:
+                    return False
+                hsv0 = _cv2.cvtColor(roi0, _cv2.COLOR_BGR2HSV)
+                return int(_purple_mask(roi0, hsv0).sum()) >= 8
+            except Exception:
+                return False
         suspected_cnn = (getattr(self.detector, 'cnn_diagnostics', None) or {}).get('suspected_specials') or ()
+        try:
+            from src.perception.debug_overlay import COLOR_ORANGE, COLOR_RED, COLOR_YELLOW, OverlayBox, get_debug_overlay
+            ov = get_debug_overlay()
+            if ov.is_enabled():
+                scale_ov = frame.shape[0] / 1080.0
+                half_ov = 16.0 * scale_ov
+                mm_boxes = []
+                for sp_item in kept_specials:
+                    sc_pt = self._shared_center(sp_item)
+                    conf = float(getattr(sp_item, 'confidence', 0.0) or 0.0)
+                    mm_boxes.append(OverlayBox(sc_pt[0] - half_ov, sc_pt[1] - half_ov, 2 * half_ov, 2 * half_ov, f"特殊奇波 {conf:.2f}", COLOR_RED))
+                for cand in suspected_cnn:
+                    if isinstance(cand, dict) and isinstance(cand.get('center'), (list, tuple)) and len(cand['center']) == 2:
+                        sc_pt = (float(cand['center'][0]), float(cand['center'][1]))
+                        conf = float(cand.get('confidence', 0.0) or 0.0)
+                        mm_boxes.append(OverlayBox(sc_pt[0] - half_ov, sc_pt[1] - half_ov, 2 * half_ov, 2 * half_ov, f"疑似奇波 {conf:.2f}", COLOR_ORANGE))
+                for eg_item in kept_eggs:
+                    ec_pt = self._shared_center(eg_item)
+                    conf = float(getattr(eg_item, 'confidence', 0.0) or 0.0)
+                    mm_boxes.append(OverlayBox(ec_pt[0] - half_ov, ec_pt[1] - half_ov, 2 * half_ov, 2 * half_ov, f"奇波蛋 {conf:.2f}", COLOR_YELLOW))
+                ov.update_layer("minimap", mm_boxes, frame_size=(frame.shape[1], frame.shape[0]))
+        except Exception:
+            pass
         emitted_suspected_centers = []
         if suspected_cnn and self.sightings is not None:
             sbuf = getattr(self, '_suspected_special_buf', None)
@@ -914,25 +1260,19 @@ class DiscoveryJournal:
                 if not isinstance(cand, dict) or not isinstance(cand.get('center'), (list, tuple)) or len(cand['center']) != 2:
                     continue
                 sc = (float(cand['center'][0]), float(cand['center'][1]))
-                if any(math.dist(sc, oc) <= 24.0 for oc in near_confirmed):
+                if _near_recent_egg(sc) or not _has_purple_core(sc):
                     continue
-                near_glare = any(math.dist(sc, gc) <= 24.0 for gc in glare_centers)
                 hit = next((b for b in sbuf if math.dist(sc, b['center']) <= 22.0), None)
                 if hit is None:
                     hit = dict(center=sc, first_t=stamp, last_t=stamp, count=1,
-                               max_conf=float(cand.get('confidence', 0.0)),
-                               glare_seen=near_glare, emitted=False)
+                               max_conf=float(cand.get('confidence', 0.0)), emitted=False)
                     sbuf.append(hit)
                 else:
                     hit['center'] = sc
                     hit['last_t'] = stamp
                     hit['count'] += 1
                     hit['max_conf'] = max(hit['max_conf'], float(cand.get('confidence', 0.0)))
-                    hit['glare_seen'] = hit['glare_seen'] or near_glare
-                if not hit['emitted'] and (
-                    (hit['count'] >= 2 and (stamp - hit['first_t']) >= 0.3)
-                    or (hit['glare_seen'] and hit['max_conf'] >= 0.50)
-                ):
+                if not hit['emitted'] and hit['count'] >= 2 and (stamp - hit['first_t']) >= 0.3:
                     hit['emitted'] = True
                     emitted_suspected_centers.append(sc)
                     try:
@@ -958,7 +1298,7 @@ class DiscoveryJournal:
                                 rec['suspected_reason'] = 'cnn_borderline'
                     except Exception:
                         pass
-        # 闪烁但未被 CNN 归类为蛋/特殊的中性光斑：同位置出现 >=2 次（0.3s~3.5s）且附近无已确认/疑似目标时，记为 unknown_flashing（地图显示圈+问号）
+        # 闪烁但未被 CNN 归类为蛋/特殊的中性光斑：同位置出现 >=2 次（0.3s~3.5s）且附近无已确认/疑似/近期蛋目标时，记为 unknown_flashing（地图显示圈+问号）
         if unmatched_glares and self.sightings is not None:
             buf = getattr(self, '_unknown_flash_buf', None)
             if buf is None:
@@ -967,7 +1307,7 @@ class DiscoveryJournal:
             near_any = near_confirmed + emitted_suspected_centers
             for g in unmatched_glares:
                 gc = (float(g['center'][0]), float(g['center'][1]))
-                if any(math.dist(gc, oc) <= 24.0 for oc in near_any):
+                if _near_recent_egg(gc) or any(math.dist(gc, oc) <= 24.0 for oc in near_any):
                     continue
                 hit = next((b for b in buf if math.dist(gc, b['center']) <= 22.0), None)
                 if hit is None:
@@ -1079,16 +1419,24 @@ class DiscoveryJournal:
             record['bearing_track'] = history
             record['track_ids'] = sorted({*record.get('track_ids', []), track.track_id})
             spawns = getattr(self.sightings, 'candidates', None) or ()
-            fix = estimate_bearing_fix(history, spawns, self.units, bosses=self.boss_sites)
+            cnn_selected = (getattr(self.detector, 'cnn_enabled', False) is True
+                            or getattr(self.detector, 'cnn_selected', False) is True)
+            fix = estimate_bearing_fix(history, spawns, self.units,
+                                       bosses=() if cnn_selected else self.boss_sites)
             record['bearing_fix'] = fix
-            verdict = self._boss_verdict(fix, record, self._boss_suspect_hits.get(center))
-            if verdict is not None:
-                # 每次有判断依据就以最新结论为准；没有依据（无方位线、无坐标锚）保留上次结论。
-                key, info = verdict
+            if cnn_selected or record.get('world_buoy_confirmed'):
+                # 新版 CNN 与 3D 浮标确认不再因附近有 Boss/解密点而排除或降级为疑似
                 record.pop('boss_site', None)
                 record.pop('boss_suspect', None)
-                if key is not None:
-                    record[key] = info
+            else:
+                verdict = self._boss_verdict(fix, record, self._boss_suspect_hits.get(center))
+                if verdict is not None:
+                    # 每次有判断依据就以最新结论为准；没有依据（无方位线、无坐标锚）保留上次结论。
+                    key, info = verdict
+                    record.pop('boss_site', None)
+                    record.pop('boss_suspect', None)
+                    if key is not None:
+                        record[key] = info
 
     def _plain_spawns(self):
         """特殊奇波候选刷新点 [(id, pos)]，去掉与 boss 同坐标的条目；按候选列表对象缓存。"""
@@ -1254,9 +1602,55 @@ class DiscoveryJournal:
 
     # ── 落盘 ────────────────────────────────────────────────
 
+    def _record_weak_signal(self, *, label, confidence, position, timestamp, run_id=None, proposal=""):
+        """空间去重（同类别 15m 内保留最高置信度）记录低置信度弱信号，上限 300 条。"""
+        merge_u = 15.0 * float(self.units)
+        for existing in self._weak_signals:
+            if existing['label'] == label and math.dist(existing['position'], position) <= merge_u:
+                existing['observations'] = int(existing.get('observations', 1)) + 1
+                existing['last_seen'] = timestamp
+                if confidence > existing['confidence']:
+                    existing['confidence'] = round(confidence, 3)
+                    existing['position'] = [position[0], position[1]]
+                self._weak_signals_dirty = True
+                return
+        if len(self._weak_signals) >= 300:
+            return
+        self._weak_signals.append({
+            'map_id': self.map_id,
+            'run_id': run_id,
+            'label': label,
+            'confidence': round(confidence, 3),
+            'position': [position[0], position[1]],
+            'first_seen': timestamp,
+            'last_seen': timestamp,
+            'observations': 1,
+            'proposal': proposal,
+        })
+        self._weak_signals_dirty = True
+
+    def flush_weak_signals(self):
+        if not self._weak_signals_dirty or self.egg_path is None:
+            return
+        path = Path(self.egg_path).parent / 'weak_signals.json'
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix('.json.tmp')
+            tmp.write_text(json.dumps({
+                'schema': 1,
+                'map_id': self.map_id,
+                'units_per_meter': self.units,
+                'weak_signals': self._weak_signals,
+            }, ensure_ascii=False, indent=2), encoding='utf-8')
+            tmp.replace(path)
+            self._weak_signals_dirty = False
+        except OSError:
+            pass
+
     def flush(self):
         """通知新发现、做一次 OCR 距离复核，并把特殊奇波、奇波蛋和候选快照写盘。"""
         self.flush_eggs()
+        self.flush_weak_signals()
         if not self.snapshots.flush():
             self._log(f"candidate snapshot write deferred: {self.snapshots.write_error}")
         store = self.sightings

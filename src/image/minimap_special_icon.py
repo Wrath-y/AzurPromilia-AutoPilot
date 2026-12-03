@@ -497,73 +497,165 @@ def detect_special_minimap(frame, *, world_visible=True, rejected=None):
     return out
 
 
-def detect_world_marker(frame, *, world_visible=True):
-    """世界画面紫奇波浮标检测（75m 距离标签那种 3D 追踪图标）。
+_SPECIAL_WORLD_TEMPLATES: dict[float, tuple[np.ndarray, np.ndarray]] = {}
 
-    结构判定（用户素材两帧标定,背景蓝紫所以紫色在全屏不可作主判据）:
-    暖橙垫小簇(40..200px,近圆) → 垫上方 56px 内紫体≥120px 且下缘与垫相接
-    （间距≤14px）→ 紫体右侧白色三角箭头 25..200px → UI 区排除（F 键带/
-    队伍头像/底部按钮/左上任务提示）。~30ms/帧（1080p）,比小地图 ROI 贵
-    一个量级,由调用方限流（建议 ≥2s 间隔,复用已有截图,不新增 capture）。
+
+def _get_special_world_template(scale: float):
+    key = round(scale, 3)
+    if key in _SPECIAL_WORLD_TEMPLATES:
+        return _SPECIAL_WORLD_TEMPLATES[key]
+    from pathlib import Path
+    candidates = [
+        Path(__file__).resolve().parents[2] / "assets" / "map" / "special_world_buoy_rgba.png",
+        Path.cwd() / "assets" / "map" / "special_world_buoy_rgba.png",
+    ]
+    path = next((p for p in candidates if p.is_file()), None)
+    if path is None:
+        return None
+    raw = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+    if raw is None or raw.ndim != 3 or raw.shape[2] < 4:
+        return None
+    th = max(12, round(raw.shape[0] * scale))
+    tw = max(10, round(raw.shape[1] * scale))
+    resized = cv2.resize(raw, (tw, th), interpolation=cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR)
+    bgr = resized[:, :, :3]
+    mask = (resized[:, :, 3] >= 200).astype(np.uint8) * 255
+    _SPECIAL_WORLD_TEMPLATES[key] = (bgr, mask)
+    return _SPECIAL_WORLD_TEMPLATES[key]
+
+
+def detect_world_marker(frame, *, world_visible=True):
+    """世界画面紫奇波浮标检测（两阶段极速检索：半分辨率颜色连通域初筛 + 原分辨率多尺度带掩码高清模板匹配）。
 
     Returns:
-        [(center_xy, pad_area)] —— 浮标是屏幕空间 3D 指示器,不映射世界
-        坐标；只用于"附近存在特殊奇波"的证据与发现提示。
+        [(center_xy, score_or_area)] —— 浮标是屏幕空间 3D 指示器；下游由 OCR 距离严格复核。
     """
     if not world_visible or frame is None or getattr(frame, "ndim", 0) != 3:
         return []
     height, width = frame.shape[:2]
     if height < 400 or width < 400:
         return []
-    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    warm = (((hsv[:, :, 0] <= 25) | (hsv[:, :, 0] >= 170)) &
-            (hsv[:, :, 1] >= 90) & (hsv[:, :, 2] >= 120))
-    purple = ((hsv[:, :, 0] >= 96) & (hsv[:, :, 0] <= 130) &
-              (hsv[:, :, 1] >= 80) & (hsv[:, :, 2] >= 110))
-    white = (hsv[:, :, 2] >= 235) & (hsv[:, :, 1] <= 60)
-    n, _, stats, cents = cv2.connectedComponentsWithStats(
-        warm.astype(np.uint8), connectivity=8)
+    sy, sx = height / 1080.0, width / 1920.0
+    rx0, ry0 = max(0, int(40 * sx)), max(0, int(70 * sy))
+    rx1, ry1 = min(width, int(1890 * sx)), min(height, int(960 * sy))
+
+    def _in_ui_excl(cx: float, cy: float) -> bool:
+        if cy < 245 * sy and cx < 275 * sx:
+            return True
+        if cy < 115 * sy and cx > 1280 * sx:
+            return True
+        if 200 * sy < cy < 470 * sy and cx > 1700 * sx:
+            return True
+        if cy > 940 * sy or (cy > 630 * sy and cx > 1440 * sx):
+            return True
+        return False
+
+    raw_hits = []
+    tpls = []
+    if rx1 - rx0 >= 40 and ry1 - ry0 >= 40:
+        roi_full = frame[ry0:ry1, rx0:rx1, :3]
+        fh, fw = roi_full.shape[:2]
+        roi = cv2.resize(roi_full, (fw // 2, fh // 2), interpolation=cv2.INTER_AREA)
+        rh, rw = roi.shape[:2]
+        # 阶段一：半分辨率紫/洋红连通域快速初筛（H>=115 避开 H=92~114 蓝天/远山，避免浮标与天空融成大块被过滤）
+        hsv_half = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        purple_h = ((hsv_half[:, :, 0] >= 115) & (hsv_half[:, :, 0] <= 158) &
+                    (hsv_half[:, :, 1] >= 50) & (hsv_half[:, :, 2] >= 90))
+        n_c, _, stats_c, cents_c = cv2.connectedComponentsWithStats(purple_h.astype(np.uint8), connectivity=8)
+        cands = []
+        for idx in range(1, n_c):
+            area_c = int(stats_c[idx, cv2.CC_STAT_AREA])
+            bw_c = int(stats_c[idx, cv2.CC_STAT_WIDTH])
+            bh_c = int(stats_c[idx, cv2.CC_STAT_HEIGHT])
+            if not (4 <= area_c <= 420 and bw_c <= 36 and bh_c <= 40):
+                continue
+            gx_h, gy_h = float(cents_c[idx][0]), float(cents_c[idx][1])
+            cx_f, cy_f = gx_h * 2.0 + rx0, gy_h * 2.0 + ry0
+            if _in_ui_excl(cx_f, cy_f):
+                continue
+            cands.append((abs(area_c - 65), gx_h, gy_h))
+        cands.sort(key=lambda t: t[0])
+        uniq_cands = []
+        for _d, gx_h, gy_h in cands:
+            if all(math.hypot(gx_h - ox, gy_h - oy) > 16.0 for ox, oy in uniq_cands):
+                uniq_cands.append((gx_h, gy_h))
+            if len(uniq_cands) >= 24:
+                break
+        # 阶段二：在原分辨率（1:1 1080p）局部小块上做带掩码多尺度高清模板匹配（新模板已去半透明边缘，实测正样本 0.91~0.98）
+        patch_r = max(32, int(round(40 * sy)))
+        tpls = [t for t in (_get_special_world_template(sy * s) for s in (0.92, 1.00, 1.08)) if t is not None]
+        for gx_h, gy_h in uniq_cands:
+            gx_f, gy_f = gx_h * 2.0, gy_h * 2.0
+            px0 = max(0, int(round(gx_f)) - patch_r)
+            py0 = max(0, int(round(gy_f)) - patch_r)
+            px1 = min(fw, int(round(gx_f)) + patch_r)
+            py1 = min(fh, int(round(gy_f)) + patch_r)
+            patch = roi_full[py0:py1, px0:px1]
+            best_score, best_xy = -1.0, None
+            for tpl_bgr, tpl_mask in tpls:
+                th, tw = tpl_bgr.shape[:2]
+                if patch.shape[0] < th + 1 or patch.shape[1] < tw + 1:
+                    continue
+                res = cv2.matchTemplate(patch, tpl_bgr, cv2.TM_CCOEFF_NORMED, mask=tpl_mask)
+                res = np.where(np.isfinite(res), res, -1.0)
+                _, mx, _, loc = cv2.minMaxLoc(res)
+                if np.isfinite(mx) and mx > best_score:
+                    best_score = float(mx)
+                    best_xy = (float(px0 + loc[0] + tw / 2.0 + rx0),
+                               float(py0 + loc[1] + th / 2.0 + ry0))
+            if best_xy is not None and best_score >= 0.68 and not _in_ui_excl(best_xy[0], best_xy[1]):
+                raw_hits.append((best_xy, round(best_score, 4)))
+    if raw_hits:
+        raw_hits.sort(key=lambda item: item[1], reverse=True)
+        out = []
+        dedup_r = max(20.0, 28.0 * sy)
+        for center, score in raw_hits:
+            if all(math.hypot(center[0] - oc[0], center[1] - oc[1]) > dedup_r for oc, _ in out):
+                out.append((center, score))
+            if len(out) >= 4:
+                break
+        return out
+    # 仅在模板资源缺失时才启用旧纯颜色结构兜底，避免正常情况下背景误报漏入
+    if tpls or rx1 - rx0 < 40 or ry1 - ry0 < 40:
+        return []
+    purple_strict = ((hsv_half[:, :, 0] >= 108) & (hsv_half[:, :, 0] <= 142) &
+                     (hsv_half[:, :, 1] >= 75) & (hsv_half[:, :, 2] >= 100))
+    warm_h = (((hsv_half[:, :, 0] <= 26) | (hsv_half[:, :, 0] >= 168)) &
+              (hsv_half[:, :, 1] >= 75) & (hsv_half[:, :, 2] >= 115))
+    white_h = (hsv_half[:, :, 2] >= 235) & (hsv_half[:, :, 1] <= 60)
+    n, _, stats, cents = cv2.connectedComponentsWithStats(warm_h.astype(np.uint8), connectivity=8)
     out = []
     for i in range(1, n):
         area = int(stats[i, cv2.CC_STAT_AREA])
         bw = int(stats[i, cv2.CC_STAT_WIDTH])
         bh = int(stats[i, cv2.CC_STAT_HEIGHT])
-        gx, gy = float(cents[i][0]), float(cents[i][1])
-        bx = int(stats[i, cv2.CC_STAT_LEFT])
-        by = int(stats[i, cv2.CC_STAT_TOP])
-        # UI 区排除（1080p 基准,按比例缩放）
-        sy, sx = height / 1080.0, width / 1920.0
-        if by < 330 * sy and bx < 220 * sx:      # 左上任务提示（星星/图钉）
+        gx_h, gy_h = float(cents[i][0]), float(cents[i][1])
+        bx_h = int(stats[i, cv2.CC_STAT_LEFT])
+        by_h = int(stats[i, cv2.CC_STAT_TOP])
+        cx_f, cy_f = gx_h * 2.0 + rx0, gy_h * 2.0 + ry0
+        if _in_ui_excl(cx_f, cy_f):
             continue
-        if by < 115 * sy and bx > 1280 * sx:     # F 键图标带
+        if not (10 * sy * sx <= area <= 65 * sy * sx and 0.5 <= bw / max(1, bh) <= 2.5):
             continue
-        if 200 * sy < by < 470 * sy and bx > 1700 * sx:  # 队伍头像
-            continue
-        if by > 940 * sy or (by > 630 * sy and bx > 1440 * sx):  # 底部按钮
-            continue
-        if not 40 * sy * sx <= area <= 200 * sy * sx:
-            continue
-        if not 0.5 <= bw / max(1, bh) <= 2.5:
-            continue
-        # 紫体相接：垫 bbox 上方 56px 内紫≥120px 且最下紫行距垫 ≤14px
-        y0 = max(0, by - int(56 * sy))
-        xa = max(0, bx - 8)
-        xb = min(width, bx + bw + 8)
-        win = purple[y0:by, xa:xb]
-        if int(win.sum()) < 120 * sy * sx:
+        y0 = max(0, by_h - int(28 * sy))
+        xa = max(0, bx_h - 4)
+        xb = min(rw, bx_h + bw + 4)
+        win = purple_strict[y0:by_h, xa:xb]
+        if int(win.sum()) < 26 * sy * sx:
             continue
         rows = win.sum(axis=1)
-        nz = np.nonzero(rows > 2)[0]
-        if len(nz) == 0 or (by - (y0 + int(nz[-1]))) > 14 * sy:
+        nz = np.nonzero(rows > 1)[0]
+        if len(nz) == 0 or (by_h - (y0 + int(nz[-1]))) > 8 * sy:
             continue
-        # 白箭头：紫体右侧 42px、垂直 ±30px 内白色 25..200px
-        ax0 = min(width, bx + bw)
-        ax1 = min(width, bx + bw + int(42 * sx))
-        wv = white[max(0, by - int(30 * sy)):by + bh + int(30 * sy), ax0:ax1]
-        if not 25 <= int(wv.sum()) <= 200:
+        ax0 = min(rw, bx_h + bw)
+        ax1 = min(rw, bx_h + bw + int(22 * sx))
+        wv = white_h[max(0, by_h - int(15 * sy)):by_h + bh + int(15 * sy), ax0:ax1]
+        has_arrow = 6 * sy * sx <= int(wv.sum()) <= 70 * sy * sx
+        if not has_arrow:
             continue
-        out.append(((round(gx), round(gy)), area))
-    return out
+        out.append(((round(cx_f), round(cy_f)), area * 4))
+    out.sort(key=lambda item: item[1], reverse=True)
+    return out[:2]
 
 
 _DISTANCE_RE = re.compile(r"^(\d{1,3})\s*m$")
@@ -706,8 +798,33 @@ def detect_egg_minimap(frame, *, world_visible=True):
     return out
 
 
+_EGG_WORLD_TEMPLATES: dict[float, tuple[np.ndarray, np.ndarray]] = {}
+
+
+def _get_egg_world_template(scale: float):
+    from pathlib import Path
+    key = round(scale, 3)
+    if key in _EGG_WORLD_TEMPLATES:
+        return _EGG_WORLD_TEMPLATES[key]
+    for path in (
+        Path(__file__).resolve().parents[2] / "assets" / "map" / "egg_world_buoy_rgba.png",
+        Path.cwd() / "assets" / "map" / "egg_world_buoy_rgba.png",
+    ):
+        if path.is_file():
+            raw = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+            if raw is not None and raw.ndim == 3 and raw.shape[2] == 4:
+                nw = max(10, int(round(raw.shape[1] * scale)))
+                nh = max(12, int(round(raw.shape[0] * scale)))
+                resized = cv2.resize(raw, (nw, nh), interpolation=cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR)
+                bgr = resized[:, :, :3]
+                mask = (resized[:, :, 3] >= 200).astype(np.uint8) * 255
+                _EGG_WORLD_TEMPLATES[key] = (bgr, mask)
+                return _EGG_WORLD_TEMPLATES[key]
+    return None
+
+
 def detect_egg_world(frame, *, world_visible=True):
-    """World egg marker: the same enclosed shell/gold geometry plus a label band.
+    """World egg marker: multi-scale full-res crisp template matching + enclosed shell/gold structure.
 
     Returns [(absolute center, white area, interior gold area)], as before.
     The text band is supporting evidence, not OCR or a measured distance.
@@ -719,9 +836,81 @@ def detect_egg_world(frame, *, world_visible=True):
     if height < 400 or width < 400:
         return []
     scale = height / 1080.0
+    sy, sx = scale, width / 1920.0
     hsv = cv2.cvtColor(frame[:, :, :3], cv2.COLOR_BGR2HSV)
     white = (hsv[:, :, 2] >= 225) & (hsv[:, :, 1] <= 70)
     out = []
+    # 1. 两阶段极速蛋浮标模板匹配（半分辨率白+金连通域按接近真实尺寸初筛 <2ms + 原分辨率局部多尺度带掩码高清匹配）
+    rx0, ry0 = max(0, int(40 * sx)), max(0, int(100 * sy))
+    rx1, ry1 = min(width, int(1890 * sx)), min(height, int(940 * sy))
+    if rx1 - rx0 >= 40 and ry1 - ry0 >= 40:
+        roi_full = frame[ry0:ry1, rx0:rx1, :3]
+        fh, fw = roi_full.shape[:2]
+        roi = cv2.resize(roi_full, (fw // 2, fh // 2), interpolation=cv2.INTER_AREA)
+        hsv_h = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        gold_h = ((hsv_h[:, :, 0] >= 10) & (hsv_h[:, :, 0] <= 42) &
+                  (hsv_h[:, :, 1] >= 40) & (hsv_h[:, :, 2] >= 100))
+        white_h = (hsv_h[:, :, 2] >= 200) & (hsv_h[:, :, 1] <= 85)
+        egg_seed = white_h & (cv2.dilate(gold_h.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0)
+        n_e, _, stats_e, cents_e = cv2.connectedComponentsWithStats(egg_seed.astype(np.uint8), connectivity=8)
+        e_cands = []
+        for idx in range(1, n_e):
+            area_e = int(stats_e[idx, cv2.CC_STAT_AREA])
+            bw_e = int(stats_e[idx, cv2.CC_STAT_WIDTH])
+            bh_e = int(stats_e[idx, cv2.CC_STAT_HEIGHT])
+            if not (5 <= area_e <= 450 and bw_e <= 36 and bh_e <= 40):
+                continue
+            gx_h, gy_h = float(cents_e[idx][0]), float(cents_e[idx][1])
+            cx_f, cy_f = gx_h * 2.0 + rx0, gy_h * 2.0 + ry0
+            if (cy_f < 245 * sy and cx_f < 275 * sx) or (cy_f < 115 * sy and cx_f > 1280 * sx):
+                continue
+            if (200 * sy < cy_f < 470 * sy and cx_f > 1700 * sx) or cy_f > 940 * sy or (cy_f > 630 * sy and cx_f > 1440 * sx):
+                continue
+            e_cands.append((abs(area_e - 85), gx_h, gy_h))
+        e_cands.sort(key=lambda t: t[0])
+        uniq_ec = []
+        for _d, gx_h, gy_h in e_cands:
+            if all(math.hypot(gx_h - ox, gy_h - oy) > 16.0 for ox, oy in uniq_ec):
+                uniq_ec.append((gx_h, gy_h))
+            if len(uniq_ec) >= 24:
+                break
+        patch_r = max(32, int(round(40 * sy)))
+        etpls = [t for t in (_get_egg_world_template(sy * s) for s in (0.92, 1.00, 1.08)) if t is not None]
+        tpl_hits = []
+        for gx_h, gy_h in uniq_ec:
+            gx_f, gy_f = gx_h * 2.0, gy_h * 2.0
+            px0 = max(0, int(round(gx_f)) - patch_r)
+            py0 = max(0, int(round(gy_f)) - patch_r)
+            px1 = min(fw, int(round(gx_f)) + patch_r)
+            py1 = min(fh, int(round(gy_f)) + patch_r)
+            patch = roi_full[py0:py1, px0:px1]
+            best_score, best_xy, best_th, best_tw = -1.0, None, 31, 25
+            for tb, tm in etpls:
+                th, tw = tb.shape[:2]
+                if patch.shape[0] < th + 1 or patch.shape[1] < tw + 1:
+                    continue
+                res = cv2.matchTemplate(patch, tb, cv2.TM_CCOEFF_NORMED, mask=tm)
+                res = np.where(np.isfinite(res), res, -1.0)
+                _, mx, _, loc = cv2.minMaxLoc(res)
+                if np.isfinite(mx) and mx > best_score:
+                    best_score = float(mx)
+                    best_xy = (float(px0 + loc[0] + tw / 2.0 + rx0),
+                               float(py0 + loc[1] + th / 2.0 + ry0))
+                    best_th, best_tw = th, tw
+            if best_xy is not None and best_score >= 0.64:
+                cx, cy = best_xy
+                if best_score >= 0.74:
+                    tpl_hits.append(((round(cx), round(cy)), round(best_score, 4)))
+                else:
+                    band = white[min(height, int(cy + best_th * 0.5) + int(4 * sy)):min(height, int(cy + best_th * 0.5) + int(48 * sy)),
+                                 max(0, int(cx - best_tw * 0.6) - int(12 * sx)):min(width, int(cx + best_tw * 0.6) + int(12 * sx))]
+                    if int(band.sum()) >= 20 * sy * sx:
+                        tpl_hits.append(((round(cx), round(cy)), round(best_score, 4)))
+        tpl_hits.sort(key=lambda item: item[1], reverse=True)
+        for center, _score in tpl_hits:
+            if all(math.hypot(center[0] - oc[0], center[1] - oc[1]) > 24.0 * sy for oc, _, _ in out):
+                out.append((center, int(180 * sy * sx), int(60 * sy * sx)))
+    # 2. 形态学白壳+金核+下方文字带结构兜底（尺度不变，去重补充）
     for (gx, gy), area, inner, (bx, by, bw, bh) in _egg_shells(frame, scale, world=True):
         if by < 150 * scale or by > 940 * scale:
             continue
@@ -732,5 +921,7 @@ def detect_egg_world(frame, *, world_visible=True):
                      max(0, bx - round(12 * scale)):min(width, bx + bw + round(12 * scale))]
         if int(band.sum()) < 30 * scale * scale:
             continue
-        out.append(((round(gx), round(gy)), area, inner))
+        c_pt = (round(gx), round(gy))
+        if all(math.hypot(c_pt[0] - oc[0], c_pt[1] - oc[1]) > 24.0 * sy for oc, _, _ in out):
+            out.append((c_pt, area, inner))
     return out

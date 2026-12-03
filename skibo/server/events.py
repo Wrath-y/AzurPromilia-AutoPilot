@@ -17,8 +17,9 @@ from skibo.server.contract import jsonable
 
 
 class EventHub:
-    def __init__(self, runtime, poll_interval: float = 0.5, queue_size: int = 200):
+    def __init__(self, runtime, poll_interval: float = 0.5, queue_size: int = 200, *, on_poll=None):
         self.runtime = runtime
+        self._on_poll = on_poll
         self.poll_interval = poll_interval
         self.queue_size = queue_size
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -26,6 +27,8 @@ class EventHub:
         self._lock = threading.Lock()
         self._last_snapshot = ''
         self._poll_task: asyncio.Task | None = None
+        self._callback_task: asyncio.Task | None = None
+        self._callback_at = 0.
 
     # ── 生命周期（在 FastAPI lifespan 内调用）──────────────
 
@@ -45,6 +48,10 @@ class EventHub:
         if self._poll_task is not None:
             self._poll_task.cancel()
             self._poll_task = None
+
+        if self._callback_task is not None:
+            self._callback_task.cancel()
+            self._callback_task = None
 
     # ── 订阅 ────────────────────────────────────────────────
 
@@ -102,6 +109,13 @@ class EventHub:
         self._last_snapshot = key
         self.publish({'type': 'state', 'data': snapshot})
 
+    async def _poll_session_callback(self, snapshot):
+        try:
+            await asyncio.to_thread(self._on_poll, snapshot)
+        except Exception as exc:
+            # 可选提醒失败不能中断状态流或游戏任务。
+            print(f'[events] 发现提醒更新失败：{type(exc).__name__}')
+
     async def _poll(self) -> None:
         interval = self.poll_interval
         while True:
@@ -115,3 +129,9 @@ class EventHub:
                 interval = min(.12, self.poll_interval) if (self.clients and snap.get('running')
                     and 'input_track_pose' in snap) else self.poll_interval
                 self._publish_snapshot(snap)
+                if self._on_poll is not None:
+                    loop = asyncio.get_running_loop()
+                    now = loop.time()
+                    if now >= self._callback_at and (self._callback_task is None or self._callback_task.done()):
+                        self._callback_at = now + self.poll_interval
+                        self._callback_task = loop.create_task(self._poll_session_callback(snap))

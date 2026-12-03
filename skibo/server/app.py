@@ -16,15 +16,25 @@ import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+import mimetypes
 from fastapi.staticfiles import StaticFiles
+
+# Windows ?????? .js ??? text/plain??? WebView2 ?? ES module ???GitHub Issue #3?
+mimetypes.add_type('application/javascript', '.js')
+mimetypes.add_type('application/javascript', '.mjs')
+mimetypes.add_type('text/css', '.css')
+mimetypes.add_type('image/svg+xml', '.svg')
+mimetypes.add_type('application/wasm', '.wasm')
 from pydantic import BaseModel, StrictBool, StrictInt, StrictStr, model_validator
 
 from skibo.server.events import EventHub
 from skibo.server.api import DESKTOP_LAYERS, RAINBOW, Api
 from skibo.server.contract import COMMANDS, jsonable
+from skibo.special_kibo_alarm import AlarmError, MAX_MP3_BYTES
 from src.map.patrol_routes import MAX_ROUTE_DOCUMENT_BYTES, RouteError
 from src.map.map_upload import MAX_MAP_REQUEST
 
@@ -91,6 +101,10 @@ class ResourceSetupBody(BaseModel):
 class UpdateDownloadBody(BaseModel):
     url: StrictStr
     file_name: StrictStr = ''
+
+
+class SpecialKiboAlarmBody(BaseModel):
+    enabled: StrictBool
 
 
 class ConfigSetBody(BaseModel):
@@ -244,7 +258,8 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
     api = Api(runtime, root, readonly=readonly)
     api.resource_install_enabled = allow_resource_install
     api.frontend_dir = Path(static_dir).resolve() if static_dir is not None else None
-    hub = EventHub(runtime)
+    hub = EventHub(runtime, on_poll=api.poll_special_kibo_alarm
+                   if not api.readonly and getattr(runtime, 'simulate', True) is False else None)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -253,13 +268,14 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
         try:
             yield
         finally:
+            api.special_kibo_alarm.close()
             api.close_recording()
             api.close_manual_observation()
             api.close_resource_setup()
             api.close_map_display()
             hub.stop()
 
-    app = FastAPI(title='AzurPromilia-AutoPilot API', version='v0.2.3-78', lifespan=lifespan)
+    app = FastAPI(title='AzurPromilia-AutoPilot API', version='v0.2.4-79', lifespan=lifespan)
     app.state.api = api
     app.state.hub = hub
     from skibo.github_update import CURRENT_VERSION, UpdateDownloader, check_github_updates
@@ -276,7 +292,7 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
         read_path = request.url.path.rstrip('/')
         protected_read = (read_path.startswith('/api/map-icons/')
                           or read_path in ('/api/environment', '/api/perception/models', '/api/setup/resources',
-                                           '/api/recording', '/api/manual-observation',
+                                           '/api/recording', '/api/manual-observation', '/api/special-kibo-alarm',
                                            '/api/updates/check', '/api/updates/download/status')
                           or (read_path.startswith('/api/maps/') and
                               (read_path.endswith(('/trial-discoveries', '/observations')) or '/discovery-images/' in read_path)))
@@ -412,6 +428,34 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
         result = api.set_ui_preferences(body)
         return JSONResponse(result, status_code=200 if result.get('ok') else 400,
                             headers={'Cache-Control': 'no-store'})
+
+    @app.get('/api/special-kibo-alarm')
+    def read_special_kibo_alarm():
+        try:
+            return JSONResponse(api.special_kibo_alarm.read(), headers={'Cache-Control': 'no-store'})
+        except AlarmError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post('/api/special-kibo-alarm')
+    def save_special_kibo_alarm(body: SpecialKiboAlarmBody):
+        return _ok(api.change_special_kibo_alarm(enabled=body.enabled))
+
+    @app.post('/api/special-kibo-alarm/sound')
+    async def save_special_kibo_alarm_sound(request: Request):
+        content = bytearray()
+        async for chunk in request.stream():
+            if len(content) + len(chunk) > MAX_MP3_BYTES:
+                raise HTTPException(413, '请选择不超过 5 MB 的 MP3 文件。')
+            content.extend(chunk)
+        try:
+            filename = unquote(request.headers.get('x-alarm-filename', ''), errors='strict')
+        except UnicodeError as exc:
+            raise HTTPException(400, '无效的 MP3 文件名。') from exc
+        return _ok(await asyncio.to_thread(api.change_special_kibo_alarm, filename=filename, audio=content))
+
+    @app.delete('/api/special-kibo-alarm/sound')
+    def reset_special_kibo_alarm_sound():
+        return _ok(api.change_special_kibo_alarm(reset=True))
 
     @app.get('/api/config/schema')
     def config_schema():
@@ -647,10 +691,16 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
 
     @app.get('/api/maps/{mid}/sightings')
     def sightings(mid: str):
+        raw = api.sightings_json_bytes(mid)
+        if raw is not None:
+            return Response(raw, media_type='application/json')
         return _ok(api.sightings(mid))
 
     @app.get('/api/maps/{mid}/eggs')
     def eggs(mid: str):
+        raw = api.eggs_json_bytes(mid)
+        if raw is not None:
+            return Response(raw, media_type='application/json')
         return _ok(api.eggs(mid))
 
     @app.get('/api/maps/{mid}/official-points')
@@ -691,6 +741,9 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
 
     @app.get('/api/maps/{mid}/last-result')
     def last_result(mid: str):
+        raw = api.last_result_json_bytes(mid)
+        if raw is not None:
+            return Response(raw, media_type='application/json', headers={'Cache-Control': 'no-store'})
         response = _ok(api.last_result(mid))
         response.headers['Cache-Control'] = 'no-store'
         return response

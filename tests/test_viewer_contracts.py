@@ -406,7 +406,7 @@ class ViewerContracts(unittest.TestCase):
             self.viewer.all_sightings(mid)
         self.assertEqual(self.viewer.json_cache.info()['parses'], parsed + 1)  # 首次选中另一地图。
         self.assertEqual(self.viewer._report_cache.info()['parses'], 126)
-        self.assertEqual(self.viewer._report_cache.info()['hits'], 7 * 126)
+        self.assertEqual(self.viewer._report_cache.info()['hits'], 5 * 126)
 
     def test_report_history_larger_than_cache_keeps_live_track_and_result_fresh(self):
         # 历史体积超过完整JSON缓存，不能每秒循环逐出再解析所有报告。

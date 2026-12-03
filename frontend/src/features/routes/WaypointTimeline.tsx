@@ -96,8 +96,17 @@ export function WaypointTimeline({
                     {selected !== point.id && !!point.actions?.length && <span className="mt-1 flex flex-wrap gap-1 text-[10px]">{point.actions.map(item => <span key={item.id} className="rounded-full bg-accent px-1.5 text-accent-foreground">{actionDescription(item)}</span>)}</span>}
                     {action && (
                       <span className="mt-1 flex flex-wrap gap-1 text-[10px]" data-altitude-badges>
-                        <span className="rounded-full bg-accent px-1.5 text-accent-foreground">{action.secondsLabel}</span>
-                        <span className="rounded-full border px-1.5 text-muted-foreground">{action.movement}</span>
+                        <span
+                          className={cn(
+                            'rounded-full px-1.5 font-medium',
+                            action.mode === 'smooth'
+                              ? 'border border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                              : 'bg-accent text-accent-foreground',
+                          )}
+                          title={action.description}
+                        >
+                          {action.tagLabel}
+                        </span>
                       </span>
                     )}
                   </span>

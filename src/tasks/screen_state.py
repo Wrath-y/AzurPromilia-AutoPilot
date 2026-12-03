@@ -164,6 +164,30 @@ def _adventure_title(ocr, frame) -> tuple[str, bool]:
     return (matches[0], False) if len(matches) == 1 else ('', len(matches) > 1)
 
 
+#: 无传送点但会直接印在大地图地面的区域与子区域地名补充表（来源：素素地图 places，仍受跨图唯一性去重约束）。
+_EXTRA_GROUND_LANDMARKS: dict[str, frozenset[str]] = {
+    '新芽山谷': frozenset({
+        # 5 大主要区域
+        '倚风林地', '雾叶密林', '缘岩山地', '狼嚎平原', '迹影崖谷',
+        # 28 个子区域地名
+        '狼行野径', '残迹深涧', '猎影丘陵', '灰石遗迹', '卡拉玛娜之畔',
+        '沐风小径', '风林遗迹', '鸣风森林', '木扎卡台地', '水瀑林壑',
+        '常青之庭', '河间廊桥', '雾梦幽境', '屹湖湾地', '飞翼高台',
+        '泪焰山麓', '日渡塔遗迹', '坚岩隧洞', '风障山坞', '岩崖云峰',
+        '断风磐外崖', '源流之地', '帝那图姆', '幽湾白陵', '唤雷遗迹',
+        '隐翳废墟', '群鹰险崖', '羽落峡坪',
+    }),
+    '弗利斯城邦': frozenset({
+        # 4 大主要区域
+        '丰饶谷地', '融冬湖', '迷迹森林', '终战之痕',
+        # 14 个子区域地名
+        '缤纷巡游团', '奥察杜庄园', '伊欧力克大风车', '护林员之家', '繁卉之冠',
+        '执言者祭坛', '灯炭镇', '贡多洛镇', '乡思泽', '壬阳关',
+        '试炼之石', '花林幽境', '追忆原野', '先行者哨站',
+    }),
+}
+
+
 def unique_ground_landmarks(rows_by_map: dict) -> dict[str, frozenset[str]]:
     """网站点位目录的地面地标；两张图都必须有数据，重名不能证实地图。"""
     seen, eligible = {}, {}
@@ -189,6 +213,10 @@ def unique_ground_landmarks(rows_by_map: dict) -> dict[str, frozenset[str]]:
                     ground.add(cand)
         if not ground:
             return {}
+        for extra in _EXTRA_GROUND_LANDMARKS.get(name, ()):
+            if extra not in _NON_LANDMARK_NAMES:
+                labels.add(extra)
+                ground.add(extra)
         seen[name], eligible[name] = labels, ground
     return {name: frozenset(words.difference(*(v for k, v in seen.items() if k != name)))
             for name, words in eligible.items()}

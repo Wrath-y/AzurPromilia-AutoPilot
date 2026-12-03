@@ -61,6 +61,10 @@ class PersistentScanner:
         self._discoveries = None
         self._init_discoveries()
 
+    @property
+    def discovery_snapshot(self):
+        return getattr(self._discoveries, 'live_snapshot', None)
+
     def _init_discoveries(self) -> None:
         try:
             from src.image.actual_special_kibo import ActualSpecialKiboDetector

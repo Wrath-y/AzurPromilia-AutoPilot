@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 import threading
 import time
-from typing import Callable
+from typing import Callable, Sequence
 
 SCAN_SPHERE_RADIUS_M = 100.0
 QUICK_SCAN_RADIUS_M = 78.0       # 激进实测走廊半宽（全宽 156m）
@@ -68,22 +68,61 @@ def project_3d_distance_to_horizontal(
     bearing_deg: float,
     *,
     upm: float = 3.2768,
+    candidate_points_3d: Sequence[tuple[float, float, float]] | None = None,
 ) -> tuple[float, tuple[float, float]]:
-    """用 3D 浮标精确距离 + 贴边方位角 + 玩家高度 Z + 3D 地形高程场，2 步迭代反算水平距离与目标坐标。
+    """用 3D 浮标精确距离 + 方位角 + 玩家高度 Z 反算水平距离与目标 2D 坐标。
 
+    优先匹配方位射线附近（<=18°）已知刷新点/Boss 的真实 3D 坐标 Z（含空中/洞穴/高台分布），
+    用玩家当前 Z 与目标刷新点 Z 的实际高度差反算水平距离；
+    若射线上无匹配目录点，再回退到目标落点地表高程迭代估算（避免直接拿玩家脚下离地高度硬减）。
     bearing_deg 沿用 APAP 世界航向约定（0°=东/+x，90°=北/+y，逆时针递增）。
     """
     d3 = max(0.0, float(d_3d_m))
     rad = math.radians(float(bearing_deg))
     ux, uy = math.cos(rad), math.sin(rad)
     px, py = float(player_xy[0]), float(player_xy[1])
+    pz = float(player_z)
 
-    # 初值用玩家脚下地表高度估算垂直落差，再用落点地表高度迭代精修 2 次
+    # 1. 优先用方位射线附近已知 3D 刷新点（含 Boss）自身的 Z 坐标匹配
+    # 按距离动态收窄扇区半角：近处兜住游走与位姿抖动（上限 16°），远处自动收窄到 10°~12°
+    if candidate_points_3d and d3 > 0.5:
+        best_score = float("inf")
+        best_tz: float | None = None
+        tol_m = max(14.0, 0.25 * d3)
+        max_ang_deg = max(10.0, min(16.0, math.degrees(math.atan2(10.0, d3)) + 4.5))
+        for cx, cy, cz in candidate_points_3d:
+            dx_m = (float(cx) - px) / upm
+            dy_m = (float(cy) - py) / upm
+            horiz_c = math.hypot(dx_m, dy_m)
+            if horiz_c < 1.0 or horiz_c > d3 + tol_m:
+                continue
+            cand_brg = math.degrees(math.atan2(dy_m, dx_m)) % 360.0
+            ang_err = abs((cand_brg - float(bearing_deg) + 180.0) % 360.0 - 180.0)
+            if ang_err > max_ang_deg:
+                continue
+            cand_d3 = math.hypot(horiz_c, pz - float(cz))
+            dist_err = abs(cand_d3 - d3)
+            if dist_err > tol_m:
+                continue
+            score = dist_err + 0.6 * ang_err
+            if score < best_score:
+                best_score = score
+                best_tz = float(cz)
+        if best_tz is not None:
+            dz = pz - best_tz
+            d_horiz = math.sqrt(max(0.0, d3 * d3 - dz * dz))
+            tx = px + ux * d_horiz * upm
+            ty = py + uy * d_horiz * upm
+            return d_horiz, (tx, ty)
+
+    # 2. 回退：用目标落点位置的地表高程 3 步迭代估算目标 Z（限制地面回退最大倾角，防止高空或高度漂移把水平距离钳为 0）
     gz = ground_z_fn((px, py)) if callable(ground_z_fn) else None
     d_horiz = d3
     tx, ty = px, py
     for _ in range(3):
-        dz = (float(player_z) - float(gz)) if gz is not None else 0.0
+        dz = (pz - float(gz)) if gz is not None else 0.0
+        if abs(dz) > 0.85 * d3:
+            dz = math.copysign(0.85 * d3, dz)
         d_horiz = math.sqrt(max(0.0, d3 * d3 - dz * dz))
         tx = px + ux * d_horiz * upm
         ty = py + uy * d_horiz * upm

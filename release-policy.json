@@ -1525,6 +1525,13 @@
       "size": 111
     },
     {
+      "path": "frontend/dist/sounds/dudu.mp3",
+      "category": "audio-asset",
+      "license": "User-Provided-Approved",
+      "sha256": "410da185edd446373c64acb5c413f3f4e326817698e7de7ea5283b2024dcb608",
+      "size": 50991
+    },
+    {
       "path": "frontend/eslint.config.mjs",
       "category": "engineering",
       "license": "NOASSERTION; engineering inventory only, source rights review pending",
@@ -1551,6 +1558,13 @@
       "license": "NOASSERTION; engineering inventory only, source rights review pending",
       "sha256": "4fbde108f1e62e21191e61604959b7419d6e0efb942bad0e2c197ccaec2ffaa3",
       "size": 2855
+    },
+    {
+      "path": "frontend/public/sounds/dudu.mp3",
+      "category": "audio-asset",
+      "license": "User-Provided-Approved",
+      "sha256": "410da185edd446373c64acb5c413f3f4e326817698e7de7ea5283b2024dcb608",
+      "size": 50991
     },
     {
       "path": "frontend/scripts/check-config-writes.mjs",

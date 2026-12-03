@@ -27,6 +27,7 @@ const base: LayerFlags = {
   planned: false,
   sightings: false,
   eggs: false,
+  weakSignals: false,
   macroPlan: false,
   officialEggs: false,
   colTrees: false,
@@ -83,28 +84,55 @@ export function migrateLayers(value: unknown) {
   const profiles = state.layerProfiles ? cleanProfiles(state.layerProfiles) : { [page]: boolFlags(state.layers) }
   return { ...state, layerProfilePage: page, layerProfiles: profiles }
 }
-export type LayerGroupDef = { title: string; keys: string[]; collapsible?: boolean; bulkToggle?: boolean }
-const shared: LayerGroupDef = { title: '地图辅助', keys: ['tp', 'bounds', 'origin', 'grid', 'names'] }
-const kiboPoints: LayerGroupDef = { title: '奇波点位', keys: ['spawns', 'visited', 'officialEggs'], collapsible: true }
+export type LayerGroupDef = {
+  title: string
+  keys: string[]
+  collapsible?: boolean
+  defaultOpen?: boolean
+  bulkToggle?: boolean
+}
+const evidence: LayerGroupDef = {
+  title: '发现与标记',
+  keys: ['sightings', 'eggs', 'weakSignals'],
+  collapsible: true,
+  defaultOpen: true,
+}
+const kiboPoints: LayerGroupDef = {
+  title: '奇波与蛋巢',
+  keys: ['spawns', 'visited', 'officialEggs'],
+  collapsible: true,
+  defaultOpen: true,
+}
+const flight: LayerGroupDef = {
+  title: '航线与飞行',
+  keys: ['planned', 'target', 'coverage', 'estimated', 'estCoverage', 'otherRoutes', 'macroPlan', 'diagnostics'],
+  collapsible: true,
+  defaultOpen: true,
+}
 const collectibles: LayerGroupDef = {
   title: '采集材料',
   keys: ['colBerry', 'colHerb', 'colFlower', 'colFood', 'colBuild', 'colTrees', 'colOther'],
   collapsible: true,
+  defaultOpen: false,
   bulkToggle: true,
 }
 const exploration: LayerGroupDef = {
   title: '探索与宝箱',
   keys: ['colChest', 'colDailyChest', 'colCollection', 'colPuzzle', 'colChallenge'],
   collapsible: true,
+  defaultOpen: false,
   bulkToggle: true,
 }
-const evidence: LayerGroupDef = { title: '发现证据', keys: ['sightings', 'eggs'] }
-const live: LayerGroupDef = { title: '航线与覆盖', keys: ['planned', 'target', 'coverage', 'otherRoutes', 'macroPlan'] }
-const actual: LayerGroupDef = { title: '轨迹与诊断', keys: ['estimated', 'estCoverage', 'diagnostics'] }
+const shared: LayerGroupDef = {
+  title: '地图辅助',
+  keys: ['tp', 'names', 'bounds', 'origin', 'grid'],
+  collapsible: true,
+  defaultOpen: false,
+}
 export const LAYER_GROUPS: Record<MapViewPage, LayerGroupDef[]> = {
-  patrol: [live, kiboPoints, collectibles, exploration, actual, evidence, shared],
-  discoveries: [evidence, kiboPoints, collectibles, exploration, shared, actual, live],
-  gathering: [{ ...live, title: '采集航线' }, collectibles, exploration, kiboPoints, shared, actual, evidence],
-  routes: [{ ...live, title: '编辑与参考' }, kiboPoints, collectibles, exploration, shared, evidence, actual],
-  history: [{ ...actual, title: '本次实际记录' }, { ...live, title: '规划航线与覆盖' }, kiboPoints, collectibles, exploration, shared, evidence],
+  patrol: [evidence, kiboPoints, flight, collectibles, exploration, shared],
+  discoveries: [evidence, kiboPoints, { ...flight, defaultOpen: false }, collectibles, exploration, shared],
+  gathering: [{ ...collectibles, defaultOpen: true }, exploration, { ...flight, title: '采集航线' }, kiboPoints, evidence, shared],
+  routes: [{ ...flight, title: '编辑与航线' }, kiboPoints, evidence, collectibles, exploration, shared],
+  history: [{ ...flight, title: '飞行记录与覆盖' }, evidence, kiboPoints, collectibles, exploration, shared],
 }

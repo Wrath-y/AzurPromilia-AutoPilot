@@ -188,7 +188,7 @@ class BackgroundInteraction:
                 return self._deny("window_class_changed", invalidate=True)
             name, created = self._api.GetProcessIdentity(pid)
             identity = (ntpath.basename(name).casefold(), created)
-            if (identity[0] != "azurpromilia.exe" or not math.isfinite(created)
+            if (identity[0] not in ("azurpromilia.exe", "azurpromiliajp.exe") or not math.isfinite(created)
                     or created <= 0 or (self._process_identity is not None
                                        and identity != self._process_identity)):
                 return self._deny("process_identity_changed", invalidate=True)

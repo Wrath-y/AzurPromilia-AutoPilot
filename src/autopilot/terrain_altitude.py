@@ -105,6 +105,7 @@ class TerrainAltitudeLoop:
         self.upm = 3.2768
         self.ceiling_z = 9999.0
         self.est_z: float | None = None
+        self._active_vertical: tuple[float, float, str] | None = None  # (sign, started_at, mode)
         self.boosts = 0
         self.trims = 0
         self.resets = 0
@@ -152,7 +153,27 @@ class TerrainAltitudeLoop:
         lo = (g + 2.0) if g is not None else -1000.0
         return max(lo, min(self.ceiling_z, z))
 
+    def begin_vertical(self, sign: float, started_at: float, mode: str = 'smooth'):
+        """记录正在进行中的平滑/原地升降起点，供实时高度查询连续插值。"""
+        if sign != 0 and math.isfinite(started_at):
+            self._active_vertical = (1.0 if sign > 0 else -1.0, float(started_at), mode)
+
+    def end_vertical(self):
+        self._active_vertical = None
+
+    def live_est_z(self, now: float | None = None) -> float | None:
+        """返回含进行中升降实时插值的瞬时高度 Z，消除爬升期间高度冻结与结束跳变。"""
+        if self.est_z is None:
+            return None
+        act = self._active_vertical
+        if act is None or now is None:
+            return self.est_z
+        sign, started_at, mode = act
+        elapsed = max(0.0, min(16.0, float(now) - started_at))
+        return self._clamp_z(self.est_z + vertical_delta_m(sign * elapsed, mode), None)
+
     def on_stationary_vertical(self, signed_held_seconds: float, xy: tuple[float, float] | None = None):
+        self._active_vertical = None
         if not self.enabled or not math.isfinite(signed_held_seconds):
             return
         if self.est_z is None and xy is not None:
@@ -162,6 +183,7 @@ class TerrainAltitudeLoop:
         self.est_z = self._clamp_z(self.est_z + vertical_delta_m(signed_held_seconds, 'stop'), xy)
 
     def on_smooth_vertical(self, signed_held_seconds: float, xy: tuple[float, float] | None = None):
+        self._active_vertical = None
         if not self.enabled or not math.isfinite(signed_held_seconds):
             return
         if self.est_z is None and xy is not None:

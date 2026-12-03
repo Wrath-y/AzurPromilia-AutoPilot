@@ -8,7 +8,7 @@ import win32gui
 import win32process
 
 DEFAULT_WINDOW_CONFIG = {
-    "exe": ["AzurPromilia.exe"],
+    "exe": ["AzurPromilia.exe", "AzurPromiliaJP.exe"],
     "hwnd_class": "UnityWndClass",
 }
 _LOOKUP_ERRORS = (OSError, psutil.Error, pywintypes.error)

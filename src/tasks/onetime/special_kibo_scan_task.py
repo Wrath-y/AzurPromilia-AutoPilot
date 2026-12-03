@@ -51,7 +51,7 @@ from src.map.geometry import Point
 from src.map.localization_quality import minimap_localization_quality
 from src.map.camera_steering import CameraSteeringController
 from src.map.wasd_navigation import (
-    Context, Measurement, NavigationError, CruiseTestController,
+    Context, Measurement, NavigationError, CruiseTestController, SmoothAltitudeInterrupted,
 )
 
 import cv2
@@ -399,6 +399,7 @@ class SpecialKiboScanTask(BaseGameTask):
             "快速扫描刷新": True,
             "快速扫描间隔(秒)": 4.5,
             "快速扫描角色键": "1,2,3",
+            "识别框叠加显示": False,
             "直线冲刺加速（实验）": False,
             "_配准置信度阈值": 0.5,
             "_配准重试时限(秒)": 10.0,
@@ -412,7 +413,7 @@ class SpecialKiboScanTask(BaseGameTask):
             "_转向校正间隔(秒)": 1.5,
             "_单次转向限幅(像素)": 20,
             "_单次运行时长上限(秒)": 7200,
-            "_检测间隔(秒)": 0.2,
+            "_检测间隔(秒)": 0.12,
             "巡航航线": [],
             "_全图巡航时长上限(秒)": 3600,
             "急停热键": "",
@@ -479,6 +480,7 @@ class SpecialKiboScanTask(BaseGameTask):
             "快速扫描刷新": 'v77 实验特性：纯水平巡航期间按间隔轮切角色（1/2/3）重置15秒扫描CD，将有效扫描走廊半宽拉宽至75~80m；升降期间自动挂起绝不打断边飞边调。',
             "快速扫描间隔(秒)": '快速扫描轮切角色间隔（默认4.5秒，最低1.8秒以避开1.5秒切人CD，同时为黄色光圈散开留足清晰识别窗口）。',
             "快速扫描角色键": '快速扫描轮切的角色按键列表（默认 1,2，可改为 1,2,3）。',
+            "识别框叠加显示": '排查模式开关（默认关闭）：开启后在游戏画面顶层以透明鼠标穿透红框实时标注小地图与3D浮标命中位置及置信度（已启用防截屏排除，不污染识别与训练图），并在软件发现截图预览同步叠加命中框。',
             "_配准置信度阈值": '历史兼容参数，当前巡航不使用。',
             "_配准重试时限(秒)": '历史兼容参数，当前巡航不使用。',
             "_图标聚类距离(米)": "连续检测到多个图标时，判断属于同一个目标的距离合并阈值（米）。",
@@ -540,6 +542,7 @@ class SpecialKiboScanTask(BaseGameTask):
             "巡航测试按键时长(秒)": {"min": 0.05, "max": 2.0, "step": 0.05},
             "冲刺时长(秒)": {"min": 0.05, "max": 1.5, "step": 0.05},
             "冲刺冷却(秒)": {"min": 8.0, "step": 0.5},
+            "快速扫描间隔(秒)": {"type": "float", "min": 1.8, "max": 12.0, "step": 0.1},
         }
 
         experiment_desc, experiment_types = experiment_registry.config_metadata()
@@ -6924,20 +6927,41 @@ class SpecialKiboScanTask(BaseGameTask):
             from src.image.actual_special_kibo import ActualSpecialKiboDetector
             from src.map.discovery_journal import DiscoveryJournal
             from src.map.special_kibo_sightings import SpecialKiboSightings
-            from src.map.boss_sites import boss_sites, spawns_without_bosses
+            from src.map.boss_sites import boss_sites
+            from src.map.daily_patrol import PatrolCatalog, PatrolPoint
             from src.map.fixed_sites import load_fixed_sites, merge_boss_sites
             fixed_catalog = load_fixed_sites(self.storage_root, self._patrol_map_id)
             report['fixed_site_catalog'] = {key: fixed_catalog.get(key)
                 for key in ('status', 'reason', 'fingerprint', 'coverage')}
-            # 只给发现模块加载目录；不修改导航、比例尺、航线或TP标记。
+            # Boss 本身也是奇波，有概率刷成特殊奇波：保留全部刷新点，并将大/小 Boss 纳入后台检测与覆盖列表
+            # （前端地图仍只显示大 Boss 图标，不额外叠加小蓝点）。
             bosses = merge_boss_sites(boss_sites(self._patrol_map_id, world_map), fixed_catalog)
-            kept = {pid for pid, _ in spawns_without_bosses(
-                [(p.point_id, tuple(p.position)) for p in self._patrol_catalog.points],
-                bosses, self._patrol_units)}
+            boss_patrol_pts = []
+            existing_ids = {p.point_id for p in self._patrol_catalog.points}
+            for b in bosses:
+                bkind = str(b.get('kind') or '')
+                if bkind not in ('teleport', 'minor'):
+                    continue
+                bx, by = b.get('x'), b.get('y')
+                if bx is None or by is None:
+                    continue
+                bname = str(b.get('name') or 'boss')
+                pid = f"boss:{bkind}:{bname}:{round(float(bx), 1)}_{round(float(by), 1)}"
+                if pid in existing_ids:
+                    continue
+                existing_ids.add(pid)
+                boss_patrol_pts.append(PatrolPoint(
+                    pid, (float(bx), float(by)), source_id=bname, category="boss_kibo", z=b.get('z')
+                ))
+            if boss_patrol_pts:
+                self._patrol_catalog = PatrolCatalog(
+                    self._patrol_catalog.points + tuple(boss_patrol_pts),
+                    self._patrol_catalog.excluded,
+                )
             sightings = SpecialKiboSightings(self._first_out / "special_icons",
                 map_id=self._patrol_map_id, units_per_meter=self._patrol_units,
                 radius_m=self._patrol_minimap_radius_m,
-                candidates=[p for p in self._patrol_catalog.points if p.point_id in kept])
+                candidates=list(self._patrol_catalog.points))
             self._discoveries = DiscoveryJournal(
                 detector=ActualSpecialKiboDetector(self.storage_root / 'assets/map/special_kibo_core8_source.png'),
                 sightings=sightings, egg_path=self._first_out / "eggs.json", boss_sites=bosses,
@@ -7299,6 +7323,8 @@ class SpecialKiboScanTask(BaseGameTask):
                                                                start_counter=self._patrol_run_pulses)
                             if result.get('status') != 'complete':
                                 route_err = str(result.get('status') or '未完成')
+                        except SmoothAltitudeInterrupted:
+                            raise  # 可能已有辅助键派发，禁止自动回传送点重放。
                         except NavigationError as nav_exc:
                             route_err = str(nav_exc)
                             result = None
@@ -7919,14 +7945,23 @@ class SpecialKiboScanTask(BaseGameTask):
                                   f"{': ' + '、'.join(identity.landmarks) if identity.landmarks else ''})")
                     return True
                 if not current:
-                    # 地图名读出来是空：不是"进错地图"，是"还没读出来"。
-                    # 2026-10-27 实机 204：开图后横幅 OCR 偶发读空，旧逻辑
-                    # 立刻去点"世界地图"按钮，世界地图上自然也找不到目标区域，
-                    # 3 次重试全空后整轮停止。正确做法是等横幅渲染完再读。
+                    # 地图名读出来是空：可能是顶部横幅与地面区域名重叠导致 OCR 失读。
+                    # 绝不盲目切世界地图；若仍在重试预算内，轻拖一下大地图把重叠地名挪开顶部横幅再读。
                     failures += 1
-                    self.log_info(f"adventure map identity unresolved ({identity.source}; "
-                                  f"attempt {failures}/{max_attempts}); waiting for redraw")
-                    self.sleep(1.0)
+                    drag_fn = getattr(self, '_patrol_map_drag', None)
+                    if identity.source == 'unreadable' and failures < max_attempts and callable(drag_fn):
+                        dx, dy = (0, 140) if failures == 1 else (160, -140)
+                        self.log_info(f"adventure map identity unresolved ({identity.source}; "
+                                      f"attempt {failures}/{max_attempts}); nudging bigmap ({dx},{dy}) to clear overlapping label")
+                        try:
+                            drag_fn(dx, dy, steps=6)
+                        except Exception:
+                            pass
+                        self.sleep(0.6)
+                    else:
+                        self.log_info(f"adventure map identity unresolved ({identity.source}; "
+                                      f"attempt {failures}/{max_attempts}); waiting for redraw")
+                        self.sleep(1.0)
                     continue
                 if trust_current_view:
                     # TP 拖拽循环内：进循环前已确认过目标地图。横幅读出的

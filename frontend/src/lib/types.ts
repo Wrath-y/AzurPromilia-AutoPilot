@@ -446,6 +446,14 @@ export interface ManualObservationResponse {
   }
 }
 
+export interface SpecialKiboAlarmSettings {
+  ok: true
+  readonly: boolean
+  enabled: boolean
+  filename: string | null
+  default_name: string
+}
+
 export interface UiPreferencesResponse {
   ok: true
   readonly: boolean
@@ -984,6 +992,10 @@ export interface Discovery {
   evidence_image?: DiscoveryImage
   evidence_run_id?: string | null
   evidence_image_kind?: 'egg' | 'special' | null
+  world_3d_range?: { d_3d_m?: number; d_horiz_m?: number; bearing_deg?: number; player_z?: number | null; player_pose?: [number, number]; target_xy?: [number, number]; t?: number | null } | null
+  world_3d_history?: { t?: number | null; d_3d_m?: number; d_horiz_m?: number; bearing_deg?: number; player_pose?: [number, number]; player_z?: number | null; target_xy?: [number, number]; run_id?: string | null }[]
+  triangulated_position?: [number, number] | null
+  bearing_track?: { t?: number | null; pose?: [number, number]; bearing_deg?: number; run_id?: string | null }[]
   raw_record?: Record<string, unknown>
   dismissed?: boolean
   [key: string]: unknown
@@ -1011,6 +1023,14 @@ export interface DiscoveryData {
   located_count: number
   unlocated_count: number
   groups: Discovery[]
+  weak_signals?: {
+    label: string
+    confidence: number
+    position: [number, number]
+    observations: number
+    run_id?: string | null
+    last_seen?: number | null
+  }[]
   pending?: Discovery[]
   pending_count?: number
   /** 类别确认且未隐藏/分类排除的来源记录数，不等于个体数。 */

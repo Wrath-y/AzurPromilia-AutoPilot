@@ -44,7 +44,7 @@ export { glass, pill } from './overlay-style'
 
 export function MapOverlay() {
   return (
-    <div className="pointer-events-none absolute inset-0 z-[500] [&>*]:pointer-events-auto">
+    <div className="pointer-events-none absolute inset-0 z-[800] [&>*]:pointer-events-auto">
       <div data-map-name-occluder className="absolute top-3 left-3 flex items-center gap-2">
         <MapSwitcher />
         <ReadonlyBadge />
@@ -349,7 +349,8 @@ function LayersButton() {
       ? { patrol: '巡航航线', discoveries: '参考航线', gathering: '采集航线', routes: '当前编辑航线', history: '规划航线' }[layerProfilePage]
       : fallback.split(' · ')[0]
   const on = (defs.data?.layers ?? []).filter((l) => locked(l.key) || (layers[l.key] ?? l.default)).length
-  const toggleGroup = (title: string) => setExpanded((prev) => ({ ...prev, [title]: !prev[title] }))
+  const toggleGroup = (title: string, defaultOpen = false) =>
+    setExpanded((prev) => ({ ...prev, [title]: !(prev[title] ?? defaultOpen) }))
   const toggleCat = (key: string) => setExpandedCats((prev) => ({ ...prev, [key]: !prev[key] }))
   return (
     <Popover>
@@ -384,10 +385,12 @@ function LayersButton() {
           </div>
         ) : (
           <>
-            <div className="flex items-center justify-between px-2.5 pt-3 pb-2 text-xs text-muted-foreground">
-              <span>{PAGE_TITLES[layerProfilePage]}页图层 · 独立记忆</span>
+            <div className="flex items-center justify-between px-2.5 pt-2.5 pb-1.5 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5 font-medium text-foreground/80">
+                当前视图：{PAGE_TITLES[layerProfilePage]}
+              </span>
               <Button variant="ghost" size="sm" className="h-6 text-[11px]" onClick={resetPageLayers}>
-                恢复本页
+                恢复默认
               </Button>
             </div>
             <div className="min-h-0 overflow-y-auto">
@@ -396,12 +399,13 @@ function LayersButton() {
                   .map((key) => defs.data?.layers.find((layer) => layer.key === key))
                   .filter((layer) => layer !== undefined)
                 if (!items.length) return null
-                const isOpen = !group.collapsible || expanded[group.title] === true
+                const defaultOpen = group.defaultOpen ?? false
+                const isOpen = !group.collapsible || (expanded[group.title] ?? defaultOpen)
                 const activeCount = items.filter((l) => locked(l.key) || (layers[l.key] ?? l.default)).length
                 const allOn = activeCount === items.length
                 const isCollectibleGroup = group.title === '采集材料'
                 const isExploreGroup = group.title === '探索与宝箱'
-                const isKiboGroup = group.title === '奇波点位'
+                const isKiboGroup = group.title === '奇波与蛋巢'
                 const groupIconToggle = isKiboGroup
                   ? { on: anyKiboIconsOn, toggle: toggleAllKiboIcons, available: allSpeciesIds.length > 0 || true }
                   : isCollectibleGroup
@@ -415,7 +419,7 @@ function LayersButton() {
                       <div className="flex items-center justify-between gap-1 px-2 py-2">
                         <button
                           type="button"
-                          onClick={() => toggleGroup(group.title)}
+                          onClick={() => toggleGroup(group.title, defaultOpen)}
                           className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-[12px] font-medium text-foreground/90 hover:bg-muted"
                         >
                           {isOpen ? (
@@ -753,12 +757,17 @@ function CursorReadout() {
     () =>
       mapController.onCursor((c) => {
         if (!ref.current) return
-        if (!c) {
+        if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y)) {
           ref.current.textContent = '—'
           return
         }
-        const z = sampleElevation(geometry.data?.elevation, c.x, c.y) ?? sampleTerrain(terrain, c.x, c.y)
-        ref.current.textContent = z !== null ? `${c.x.toFixed(0)}, ${c.y.toFixed(0)} · 地面 ${z.toFixed(1)}` : `${c.x.toFixed(0)}, ${c.y.toFixed(0)}`
+        let z: number | null = null
+        try {
+          z = sampleElevation(geometry.data?.elevation, c.x, c.y) ?? sampleTerrain(terrain, c.x, c.y)
+        } catch {
+          z = null
+        }
+        ref.current.textContent = z !== null && Number.isFinite(z) ? `${c.x.toFixed(0)}, ${c.y.toFixed(0)} · 地面 ${z.toFixed(1)}` : `${c.x.toFixed(0)}, ${c.y.toFixed(0)}`
       }),
     [geometry.data?.elevation, terrain],
   )

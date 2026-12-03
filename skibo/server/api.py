@@ -46,7 +46,7 @@ CATEGORIES = [
                               '速度采样间隔(秒)', '饱食度采样间隔(秒)']),
     ('minimap', '小地图识别', ['小地图可信分数', '小地图警戒分数', '小地图watch融合权重',
                                '小地图低分连击上限', '小地图图标遮挡掩膜', '盲推额度倍率', '小地图朝向算法']),
-    ('test', '测试与诊断', ['巡航测试按键时长(秒)', '失败截图调试', '诊断模式', '超级诊断模式', '快速扫描刷新', '快速扫描间隔(秒)', '快速扫描角色键']),
+    ('test', '测试与诊断', ['巡航测试按键时长(秒)', '失败截图调试', '诊断模式', '超级诊断模式', '识别框叠加显示', '快速扫描刷新', '快速扫描间隔(秒)', '快速扫描角色键']),
     ('safety', '安全', ['急停热键', POLICY_KEY]),
     ('output', '输出与航线', ['输出坐标清单', '输出标注图', '巡航航线']),
 ]
@@ -74,6 +74,7 @@ DESKTOP_LAYERS = [
     ('grid', '坐标网格 · 世界单位（非米）', '#94a3b8', False, 'solid'),
     ('origin', '世界原点 · 底图中心(0,0)', '#e2e8f0', True, 'solid'),
     *LAYERS,
+    ('weakSignals', '候选弱信号 · 低置信度小点（默认关）', '#a1a1aa', False, 'solid'),
     ('macroPlan', '录制参考线（奇波与蛋短段）', '#38bdf8', False, 'rainbow'),
     ('officialEggs', '奇波蛋点位', '#fbbf24', False, 'solid'),
     ('colBerry', '浆果', '#fb7185', False, 'solid'),
@@ -151,7 +152,11 @@ class Api:
         self.desktop_chrome = None
         from skibo.desktop import resource_root
         from skibo.runtime_identity import RuntimeIdentity
+        from skibo.special_kibo_alarm import ConfirmedSightingGate, SpecialKiboAlarm
         self.identity = RuntimeIdentity(resource_root())
+        self.special_kibo_alarm = SpecialKiboAlarm(self.root, resource_root(), readonly=self.readonly)
+        self._alarm_gate = ConfirmedSightingGate()
+        self._alarm_source = None
         self.frontend_dir = None
         self._resource_setup = None
         self.resource_install_enabled = False
@@ -191,6 +196,63 @@ class Api:
             return {'ok': True, 'readonly': self.readonly, 'preferences': preferences}
         except PreferencesError as exc:
             return {'ok': False, 'readonly': self.readonly, 'error': str(exc)}
+
+    def change_special_kibo_alarm(self, *, enabled=None, filename=None, audio=None, reset=False):
+        from skibo.special_kibo_alarm import AlarmError
+        with self._lock:
+            try:
+                if self.readonly:
+                    raise AlarmError('只读模式不能修改提示音。')
+                if error := self._config_write_error():
+                    raise AlarmError(error)
+                if reset:
+                    return self.special_kibo_alarm.reset_sound()
+                if audio is not None:
+                    return self.special_kibo_alarm.set_sound(filename, audio)
+                return self.special_kibo_alarm.set_enabled(enabled)
+            except AlarmError as exc:
+                return {'ok': False, 'error': str(exc)}
+
+    def _alarm_discovery_source(self, state):
+        if state.get('paused') or state.get('preparing') or state.get('recording_active'):
+            return None
+        if state.get('running'):
+            task = getattr(self.runtime, 'task', None)
+            if getattr(task, 'paused', False) or getattr(task, 'metadata_only', False):
+                return None
+            if getattr(getattr(self.runtime, 'runner', None), 'stopping', False):
+                return None
+            return self._live_discovery_snapshot()
+        if not state.get('enabled'):
+            return self._manual.scan_discovery_snapshot()
+        return None
+
+    def poll_special_kibo_alarm(self, state):
+        """独立于发现页 GET；只读实时提交，识别与飞行线程不负责播放。"""
+        if getattr(self.runtime, 'simulate', True) is not False:
+            return
+        armed_at = self.special_kibo_alarm.armed_at()
+        if armed_at is None:
+            self._alarm_source = None
+            return
+        source = self._alarm_discovery_source(state)
+        if source is None or not source.sightings:
+            return
+        identity = (source.run_id, source.map_id, source.route_id)
+        signature = (armed_at, identity, source.sightings)
+        if signature == self._alarm_source:
+            return  # 快照可反复发布，但原始成员证据未变不重新分组。
+        from viewer.data import kibo_cycle_start
+        mid, _ = self._resolve_task_map(source.map_id)
+        data = self._vd().all_sightings(mid, snapshot=source)
+        reviews = self.discovery_reviews(mid)['reviews']
+        current = self._alarm_discovery_source(state)
+        if (current is None or (current.run_id, current.map_id, current.route_id) != identity
+                or self.special_kibo_alarm.armed_at() != armed_at):
+            return
+        self._alarm_source = signature
+        if self._alarm_gate.receive(source, data, reviews, cycle=kibo_cycle_start(time.time()), armed_at=armed_at):
+            self.special_kibo_alarm.notify(armed_at)
 
     def manual_observation_status(self):
         service = getattr(self, '_manual', None)
@@ -823,6 +885,7 @@ class Api:
             '快速扫描刷新': '纯水平巡航轮切角色重置 15s 扫描 CD（升降期间自动挂起）',
             '快速扫描间隔(秒)': '快速扫描轮切角色时间间隔（默认 4.5s，最低 1.8s）',
             '快速扫描角色键': '快速扫描轮切的角色键位（默认 1,2，可设 1,2,3）',
+            '识别框叠加显示': '游戏画面防截屏透明识别框叠加 + 软件发现截图预览叠加框（排查用）',
         }
         if key in common:
             return projection(True, common[key], '当前巡航共享；开关关闭时不执行对应可选动作')
@@ -1376,11 +1439,29 @@ class Api:
         except Exception as exc:
             return {'ok': False, 'error': f'{type(exc).__name__}: {exc}'}
 
+    def sightings_json_bytes(self, mid: str) -> bytes | None:
+        try:
+            return self._vd().cached_http_json_bytes('sightings', mid)
+        except Exception:
+            return None
+
     def eggs(self, mid: str) -> dict:
         try:
             return {'ok': True, 'data': jsonable(self._vd().all_eggs(mid))}
         except Exception as exc:
             return {'ok': False, 'error': f'{type(exc).__name__}: {exc}'}
+
+    def eggs_json_bytes(self, mid: str) -> bytes | None:
+        try:
+            return self._vd().cached_http_json_bytes('eggs', mid)
+        except Exception:
+            return None
+
+    def last_result_json_bytes(self, mid: str) -> bytes | None:
+        try:
+            return self._vd().cached_http_json_bytes('last_result', mid)
+        except Exception:
+            return None
 
     def official_points(self, mid: str) -> dict:
         """读取官方数据表提取的奇波蛋（不含装饰蛋）与全分类采集物点位，供前端按类别图层渲染。"""
@@ -1401,12 +1482,34 @@ class Api:
             )}
             base = Path(self.root) / 'assets' / 'map' / 'official_tables'
             eggs_file = base / 'kibo_eggs.json'
+            seen_egg_xy = set()
             if eggs_file.is_file():
                 edoc = json.loads(eggs_file.read_text(encoding='utf-8')).get('maps', {}).get(mid, {})
                 for item in edoc.get('fixed_kibo_eggs', []):
-                    layers['officialEggs'].append([item['map_x'], item['map_y'], item.get('name') or '固定奇波蛋', item.get('world_y_alt')])
+                    ex, ey = float(item['map_x']), float(item['map_y'])
+                    seen_egg_xy.add((round(ex, 1), round(ey, 1)))
+                    layers['officialEggs'].append([ex, ey, item.get('name') or '固定奇波蛋', item.get('world_y_alt')])
                 for item in edoc.get('wild_egg_nests', []):
-                    layers['officialEggs'].append([item['map_x'], item['map_y'], '野外奇波蛋巢', item.get('world_y_alt')])
+                    ex, ey = float(item['map_x']), float(item['map_y'])
+                    seen_egg_xy.add((round(ex, 1), round(ey, 1)))
+                    layers['officialEggs'].append([ex, ey, '野外奇波蛋巢', item.get('world_y_alt')])
+            fixed_sites_file = Path(self.root) / 'assets' / 'map' / 'fixed_sites' / f'{mid}.json'
+            if fixed_sites_file.is_file():
+                fdoc = json.loads(fixed_sites_file.read_text(encoding='utf-8'))
+                for site in fdoc.get('sites', []):
+                    if site.get('kind') != 'egg':
+                        continue
+                    pos = site.get('position')
+                    if not isinstance(pos, list) or len(pos) < 2:
+                        continue
+                    ex, ey = float(pos[0]), float(pos[1])
+                    key_xy = (round(ex, 1), round(ey, 1))
+                    if key_xy in seen_egg_xy:
+                        continue
+                    seen_egg_xy.add(key_xy)
+                    sw = site.get('source_world')
+                    alt = float(sw[1]) if isinstance(sw, list) and len(sw) >= 2 and isinstance(sw[1], (int, float)) else None
+                    layers['officialEggs'].append([ex, ey, site.get('name') or '奇波蛋刷新点', alt])
             exp_file = base / 'exploration_points.json'
             if exp_file.is_file():
                 xdoc = json.loads(exp_file.read_text(encoding='utf-8')).get('maps', {}).get(mid, {})

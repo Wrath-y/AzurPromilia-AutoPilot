@@ -17,6 +17,8 @@ class WorldRangeReading:
     text: str
     distance_m: int
     confidence: float
+    # 轻量 160x120 局部裁剪图（浮标图标 + 下方距离数字），仅用于落盘复盘，不参与相等比较
+    crop_bgr: object = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -29,15 +31,19 @@ class WorldRangeResult:
     status: str
     # 记录OCR/冲突过滤前的全部同类图标；旧构造缺失计数时只走方位路径。
     icon_counts: dict[str, int] = field(default_factory=dict)
+    # 图标命中中心点（含 OCR 未读出距离的帧），仅供调试叠加层稳定画框
+    raw_icons: tuple[tuple[str, tuple[float, float]], ...] = ()
 
 
-def read_world_ranges(frame, ocr, *, max_candidates=4, budget_seconds=.4, clock=time,
-                      icon_counts=None):
+def read_world_ranges(frame, ocr, *, max_candidates=4, budget_seconds=.8, clock=time,
+                      icon_counts=None, raw_icons_out=None):
     """图标下方局部OCR；可选输出原始图标计数，保持二元返回值兼容。"""
     from src.image.minimap_special_icon import detect_egg_world, detect_world_marker
     started = clock.perf_counter()
     if icon_counts is not None:
         icon_counts.clear()
+    if raw_icons_out is not None:
+        raw_icons_out.clear()
     try:
         if frame is None or getattr(frame, 'ndim', 0) != 3:
             return (), 'invalid_frame'
@@ -48,6 +54,8 @@ def read_world_ranges(frame, ocr, *, max_candidates=4, budget_seconds=.4, clock=
         if icon_counts is not None:
             icon_counts.update({kind: sum(category == kind for category, _ in icons)
                                 for kind in ('egg', 'special')})
+        if raw_icons_out is not None:
+            raw_icons_out.extend((kind, (float(c[0]), float(c[1]))) for kind, c in icons[:8])
         # 大量近邻/冲突不挑首条当正确目标。
         icons = [(kind, center) for kind, center in icons if all(
             other_kind == kind or math.dist(center, other) > 32*scale
@@ -65,25 +73,41 @@ def read_world_ranges(frame, ocr, *, max_candidates=4, budget_seconds=.4, clock=
             if clock.perf_counter()-started > budget_seconds:
                 return (), 'processing_budget'
             cx, cy = center
-            x, y = max(0, int(cx-42*scale)), max(0, int(cy+12*scale))
-            w, h = min(width-x, round(84*scale)), min(height-y, round(48*scale))
+            x, y = max(0, int(cx-58*scale)), max(0, int(cy+8*scale))
+            w, h = min(width-x, round(116*scale)), min(height-y, round(64*scale))
             if w <= 0 or h <= 0:
                 continue
             labels = []
-            for box in ocr(frame=frame, box=(x, y, w, h), threshold=.85, log=False):
+            for box in ocr(frame=frame, box=(x, y, w, h), threshold=.70, log=False):
                 text = str(getattr(box, 'name', '')).strip()
                 match = _DISTANCE.fullmatch(text)
                 confidence = float(getattr(box, 'confidence', 0.))
                 values = tuple(float(getattr(box, key, 0.)) for key in ('x','y','width','height'))
-                if (match is None or not math.isfinite(confidence) or not .85 <= confidence <= 1
+                if (match is None or not math.isfinite(confidence) or not .70 <= confidence <= 1
                         or not all(math.isfinite(v) for v in values)):
                     continue
-                bx, by, bw, bh = values
-                if (not 6*scale <= bh <= 40*scale or not 0 < bw <= 100*scale
-                        or not y <= by < by+bh <= y+h or not x <= bx < bx+bw <= x+w
-                        or abs(bx+bw/2-cx) > 32*scale):
+                dm = int(match[1])
+                if not 1 <= dm <= 200:
                     continue
-                labels.append(WorldRangeReading(kind, center, values, text, int(match[1]), confidence))
+                bx, by, bw, bh = values
+                if (not 6*scale <= bh <= 42*scale or not 0 < bw <= 112*scale
+                        or not y <= by < by+bh <= y+h or not x <= bx < bx+bw <= x+w
+                        or abs(bx+bw/2-cx) > 46*scale):
+                    continue
+                crop_bgr = None
+                try:
+                    import cv2
+                    cy_mid = cy + 22.0 * scale
+                    rx0 = max(0, int(round(cx - 80.0 * scale)))
+                    ry0 = max(0, int(round(cy_mid - 60.0 * scale)))
+                    rx1 = min(width, int(round(cx + 80.0 * scale)))
+                    ry1 = min(height, int(round(cy_mid + 60.0 * scale)))
+                    raw_c = frame[ry0:ry1, rx0:rx1, :3]
+                    if raw_c.size > 0:
+                        crop_bgr = cv2.resize(raw_c, (160, 120), interpolation=cv2.INTER_AREA) if raw_c.shape[:2] != (120, 160) else raw_c.copy()
+                except Exception:
+                    crop_bgr = None
+                labels.append(WorldRangeReading(kind, center, values, text, dm, confidence, crop_bgr=crop_bgr))
             if len(labels) == 1:
                 candidates.append(labels[0])
         # 一个文字框不得被多个图标借用。
@@ -122,7 +146,7 @@ def unique_range_evidence(result, *, label, frame_id, captured_at, context, same
 
 class WorldRangeProbe:
     """一在途、无等待队列；用已有帧，只读局部OCR，不触发截图或输入。"""
-    INTERVAL = 2.
+    INTERVAL = 0.5
     MAX_AGE = .75
 
     def __init__(self, ocr, *, clock=time):
@@ -162,10 +186,13 @@ class WorldRangeProbe:
         if self.clock.perf_counter()-stamp > self.MAX_AGE:
             return None  # 初次模型载入不把旧帧结果伪装成新鲜证据。
         icon_counts = {}
-        readings, status = read_world_ranges(frame, self.ocr, clock=self.clock, icon_counts=icon_counts)
+        raw_icons = []
+        readings, status = read_world_ranges(frame, self.ocr, clock=self.clock,
+                                             icon_counts=icon_counts, raw_icons_out=raw_icons)
         if self.closed or generation != self._generation:
             return None
-        return WorldRangeResult(identity, stamp, context, epoch, readings, status, icon_counts=icon_counts)
+        return WorldRangeResult(identity, stamp, context, epoch, readings, status,
+                                icon_counts=icon_counts, raw_icons=tuple(raw_icons))
 
     def take(self):
         try:

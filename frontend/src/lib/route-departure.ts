@@ -22,9 +22,16 @@ export function upgradeRouteActions(route: Route): Route {
 }
 
 export function actionDescription(action: WaypointAction) {
-  const time = action.seconds === undefined ? '' : ` ${action.seconds} 秒`
-  const mode = action.kind === 'ascend' || action.kind === 'descend' ? ` · ${(action.mode ?? ((action.seconds ?? 0) <= 3 ? 'smooth' : 'stop')) === 'smooth' ? '边飞边调' : '悬停调整'}` : ''
-  return `${actionNames[action.kind]}${time}${mode}`
+  const sec = action.seconds
+  const secText = sec === undefined ? '' : `${Number.isInteger(sec) ? sec.toFixed(1) : sec}秒`
+  if (action.kind === 'ascend' || action.kind === 'descend') {
+    const modeLabel = (action.mode ?? ((sec ?? 0) <= 3 ? 'smooth' : 'stop')) === 'smooth' ? '边飞边调' : '悬停调整'
+    return `${actionNames[action.kind]}(${modeLabel})${secText ? ` ${secText}` : ''}`
+  }
+  if (action.kind === 'land') {
+    return sec && sec > 0 ? `${actionNames.land} ${secText}` : actionNames.land
+  }
+  return actionNames[action.kind]
 }
 
 export function routeKind(route: Pick<Route, 'id' | 'follow_mode' | 'input_track' | 'recorded_edit'>) {
@@ -60,10 +67,13 @@ export function altitudeAction(point: Pick<PlannedWaypoint, 'altitude_seconds' |
   const duration = Math.abs(seconds)
   const mode: AltitudeMode = point.altitude_mode ?? (duration <= 3 ? 'smooth' : 'stop')
   const direction = seconds > 0 ? '上升' : '下降'
-  const movement = `${point.altitude_mode ? '手动' : '按时长'}：${mode === 'smooth' ? '边飞边调' : '悬停调整'}`
+  const modeLabel = mode === 'smooth' ? '边飞边调' : '悬停调整'
+  const movement = `${point.altitude_mode ? '手动' : '按时长'}：${modeLabel}`
   // 整秒标出十分位；旧航线更精细的时长原样显示，不能把 3.01 秒标成 3.0 秒。
-  const secondsLabel = `${direction} ${Number.isInteger(duration) ? duration.toFixed(1) : duration} 秒`
-  return { direction, duration, mode, movement, secondsLabel, description: `${secondsLabel} · ${movement}` }
+  const numText = `${Number.isInteger(duration) ? duration.toFixed(1) : duration}秒`
+  const secondsLabel = `${direction}${numText}`
+  const tagLabel = `${direction}(${modeLabel}) ${numText}`
+  return { direction, duration, mode, modeLabel, movement, secondsLabel, tagLabel, description: `${tagLabel}（${point.altitude_mode ? '手动' : '按时长'}）` }
 }
 
 /** TP 落地只起飞不爬升，爬升高度由起飞点的升降秒数决定。 */

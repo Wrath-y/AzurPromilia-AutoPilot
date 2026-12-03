@@ -50,14 +50,14 @@ def aa_stationary_evidence(now, since, arrows, fixes, units, *, diagnostics=None
 
 
 class CameraCourseObserver:
-    WINDOW = 1.15
-    HOLD_SETTLE = .45
-    MOUSE_QUIET = .25
-    MAX_MOUSE_DEG = 3.
+    WINDOW = 0.90
+    HOLD_SETTLE = .35
+    MOUSE_QUIET = .15
+    MAX_MOUSE_DEG = 5.5
     MAX_ARROW_SIGMA = 8.5
-    MAX_ARROW_SPREAD = 10.
-    COURSE_AGREEMENT = 12.
-    COOLDOWN = 2.5
+    MAX_ARROW_SPREAD = 12.5
+    COURSE_AGREEMENT = 15.
+    COOLDOWN = 1.8
 
     def __init__(self, units, speed):
         self.units, self.speed = units, speed
@@ -110,7 +110,7 @@ class CameraCourseObserver:
         fixes = [r for r in self.fixes if cutoff <= r[0] <= now]
         if len(fixes) < 3:
             return None
-        if (fixes[-1][0]-fixes[0][0] < .65 or now-fixes[-1][0] > .65
+        if (fixes[-1][0]-fixes[0][0] < .50 or now-fixes[-1][0] > .65
                 or self.last_mouse > fixes[-1][0]
                 or max(b[0]-a[0] for a,b in zip(fixes,fixes[1:])) > .65):
             return None
@@ -122,7 +122,7 @@ class CameraCourseObserver:
         distance = math.hypot(dx,dy)
         sigma = max(r[2] for r in fixes)
         duration = last[0]-first[0]
-        if (sigma > 3.5*self.units or distance < max(5.5*self.units, 3.5*sigma)
+        if (sigma > 3.5*self.units or distance < max(4.5*self.units, 3.5*sigma)
                 or not .35*self.speed <= distance/duration <= 1.8*self.speed):
             return None
         course = bearing(dx,dy)
@@ -147,7 +147,7 @@ class CameraCourseObserver:
                 return None
             heading = wrap360(sum(unwrapped)/len(unwrapped))
             innovation = angle_diff(heading,camera)
-            if abs(innovation) < max(8., min(10., 2.*max(r[2] for r in arrows))):
+            if abs(innovation) < max(6., min(9., 1.8*max(r[2] for r in arrows))):
                 return None
             if abs(angle_diff(course,heading)) > self.COURSE_AGREEMENT:
                 return None
@@ -161,7 +161,7 @@ class CameraCourseObserver:
                         mouse_degrees=motion, sigma_deg=max(3.,min(6.,max(r[2] for r in arrows))))
         # 黄色路面/黄岛遮挡黄色箭头时，直接用连续直飞的 SIFT 航迹位移方向校正镜头偏置。
         innovation = angle_diff(course, camera)
-        if abs(innovation) < 8.:
+        if abs(innovation) < 6.:
             return None
         stamp = (last[0], last[0])
         if stamp == self.last_stamp:

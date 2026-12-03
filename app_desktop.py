@@ -64,7 +64,15 @@ def _parse_args():
     return args
 
 
-def _free_port() -> int:
+def _free_port(preferred: int = 18765) -> int:
+    # 优先绑定固定本地端口，使 WebView2 内嵌线路库 iframe 的存储分区与登录态可跨重启持久保留；冲突时回退随机端口。
+    if preferred:
+        try:
+            with socket.socket() as s:
+                s.bind(('127.0.0.1', preferred))
+                return s.getsockname()[1]
+        except OSError:
+            pass
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))
         return s.getsockname()[1]
@@ -533,9 +541,16 @@ def main(args, startup):
 
                 threading.Thread(target=timeout, daemon=True).start()
             icon = ROOT / 'assets/brand/apap.ico'
+            webview_storage = root / 'desktop-profile' / 'webview2'
+            webview_storage.mkdir(parents=True, exist_ok=True)
             trace.event('webview_loop', 'begin')
-            webview.start(gui='edgechromium', debug=args.debug, private_mode=True,
-                          icon=str(icon) if icon.is_file() else None)
+            webview.start(
+                gui='edgechromium',
+                debug=args.debug,
+                private_mode=bool(args.smoke_test),
+                storage_path=str(webview_storage),
+                icon=str(icon) if icon.is_file() else None,
+            )
             trace.event('webview_loop', 'end')
     except KeyboardInterrupt:
         pass

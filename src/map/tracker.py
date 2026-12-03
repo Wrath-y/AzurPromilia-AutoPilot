@@ -22,10 +22,10 @@ from src.map.map_data import DEFAULT_MINIMAP_RADIUS_M, MinimapSpec
 from src.map.registration import DEFAULT_CONFIDENCE_THRESHOLD, PlayerPose
 
 # Both special-kibo and egg glyphs share display hysteresis. These distances are
-# NOT a range measurement: only the near-centre disc can project. 45m stays below
-# the ~47.3m rim-clamp detection threshold, so an unclamped 48m icon can never be
-# confused with a clamped 52m one: everything past 45m is bearing/sensing only.
-ICON_TRUSTED_RADIUS_M = 45.0
+# NOT a range measurement: only the near-centre disc can project. 47.0m stays
+# just below the ~47.3m rim-clamp detection threshold so linear interior frames
+# project cleanly while clamped rim frames stay bearing/3D-buoy only.
+ICON_TRUSTED_RADIUS_M = 47.0
 ICON_MAX_POSE_ERROR_M = 10.0
 ICON_DISCOVER_M = 50.0
 ICON_PERSISTENCE_M = 180.0

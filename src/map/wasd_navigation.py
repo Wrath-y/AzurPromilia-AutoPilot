@@ -19,6 +19,10 @@ class NavigationError(ValueError):
     """Invalid or unsafe navigation evidence; caller must stop, not fall back."""
 
 
+class SmoothAltitudeInterrupted(NavigationError):
+    """移动升降未确认完成，不能自动回传送点重放该航线。"""
+
+
 def _number(value: float, low: float, high: float) -> None:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
         raise NavigationError("数值不是有限数或超出范围")

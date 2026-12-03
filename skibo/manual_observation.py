@@ -31,11 +31,20 @@ class ManualObservationService:
         self.generation = 0
         self.suspended = False
         self._scan_enabled = False
+        self._scan_snapshot = None
         self._scan_stats = {'visited': 0, 'sightings': 0, 'eggs': 0, 'vanished_eggs': 0}
 
     def set_scan_enabled(self, enabled: bool):
         with self.lock:
             self._scan_enabled = bool(enabled)
+            if not self._scan_enabled:
+                self._scan_snapshot = None
+
+    def scan_discovery_snapshot(self):
+        with self.lock:
+            if self._scan_enabled and self.worker is not None and not self.done.is_set():
+                return self._scan_snapshot
+        return None
 
     def status(self):
         with self.lock:
@@ -67,6 +76,7 @@ class ManualObservationService:
             self.map_id, self.observation_id = map_id, uuid4().hex
             self.key, self.current, self.binding, self.seq = key, None, None, 0
             self._scan_enabled = bool(scan_enabled)
+            self._scan_snapshot = None
             self._scan_stats = {'visited': 0, 'sightings': 0, 'eggs': 0, 'vanished_eggs': 0}
             self.stage = '正在准备小地图坐标观察'
             self._last_stamp = -math.inf
@@ -99,7 +109,7 @@ class ManualObservationService:
     def stop(self, timeout=.75):
         with self.lock:
             self.done.set()
-            self.current = self.binding = None
+            self.current = self.binding = self._scan_snapshot = None
             worker = self.worker
         if worker is not None and worker is not threading.current_thread():
             worker.join(max(0., min(float(timeout), 1.)))
@@ -209,6 +219,8 @@ class ManualObservationService:
                                 scanner.observe(frame, stamp, result.position)
                                 with self.lock:
                                     self._scan_stats = scanner.stats()
+                                    if self._scan_enabled and not self.done.is_set():
+                                        self._scan_snapshot = getattr(scanner, 'discovery_snapshot', None)
                     del frame
                     checkpoint()
                     after = source.foreground(), getattr(source, 'context', None)

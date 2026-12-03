@@ -6,7 +6,7 @@
 
 import os
 
-version = "v0.2.3-78"
+version = "v0.2.4-79"
 
 # 左下角 UID 区域（相对坐标），截图进识别管线前打码
 _UID_REGION = (0.0859, 0.9778, 0.1297, 0.9981)
@@ -49,7 +49,7 @@ config = {
         'map_dir': os.path.join('assets', 'map'),
     },
     "windows": {
-        "exe": ["AzurPromilia.exe"],  # 蓝色星原：旅谣 (Azur Promilia)
+        "exe": ["AzurPromilia.exe", "AzurPromiliaJP.exe"],  # 蓝色星原：旅谣 (国服/日服)
         "args": ["-start=azurpromilia_launcher"],
         'hwnd_class': 'UnityWndClass',
         "capture_method": ["WGC", "ForegroundBitBlt", "BitBlt", "BitBlt_RenderFull"],

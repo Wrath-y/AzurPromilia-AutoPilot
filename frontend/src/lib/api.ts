@@ -1,5 +1,6 @@
 import type {
   HealthStatus,
+  SpecialKiboAlarmSettings,
   ManualRecording,
   ObservationDelta,
   RecordingPreview,
@@ -104,7 +105,7 @@ export const api = {
   resourceSetup: () => get<ResourceSetupStatus>('/api/setup/resources'),
   resourceSetupStart: (packageIds: string[], source?: string) => post<ResourceSetupStatus>('/api/setup/resources/start', source ? { package_ids: packageIds, source } : { package_ids: packageIds }),
   resourceSetupCancel: () => post<ResourceSetupStatus>('/api/setup/resources/cancel'),
-  windowCommand: (action: 'minimize' | 'maximize' | 'close') =>
+  windowCommand: (action: 'minimize' | 'maximize' | 'close' | 'drag') =>
     post<{ ok: boolean; maximized: boolean }>(`/api/native/window/${action}`),
   logs: () =>
     get<{ ok: boolean; data: { text: string; note?: string; truncated?: boolean } }>('/api/logs').then(
@@ -218,6 +219,15 @@ export const api = {
     }),
   manualObservation: (signal: AbortSignal) =>
     request<import('./types').ManualObservationResponse>('/api/manual-observation', { signal, cache: 'no-store' }),
+  specialKiboAlarm: () => request<SpecialKiboAlarmSettings>('/api/special-kibo-alarm', { cache: 'no-store' }),
+  setSpecialKiboAlarm: (enabled: boolean) => post<SpecialKiboAlarmSettings>('/api/special-kibo-alarm', { enabled }),
+  setSpecialKiboAlarmSound: async (file: File) => {
+    if (file.size > 5 * 1024 * 1024) throw new Error('请选择不超过 5 MB 的 MP3 文件。')
+    return request<SpecialKiboAlarmSettings>('/api/special-kibo-alarm/sound', {
+      method: 'POST', body: file, headers: { 'Content-Type': 'audio/mpeg', 'X-Alarm-Filename': encodeURIComponent(file.name) },
+    })
+  },
+  resetSpecialKiboAlarmSound: () => request<SpecialKiboAlarmSettings>('/api/special-kibo-alarm/sound', { method: 'DELETE' }),
   uiPreferences: () => request<import('./types').UiPreferencesResponse>('/api/ui-preferences', { cache: 'no-store' }),
   setUiPreferences: (patch: Partial<Pick<import('./types').UiPreferences, 'last_map_id' | 'persistent_coordinates' | 'persistent_scan'>>) =>
     post<import('./types').UiPreferencesResponse>('/api/ui-preferences', patch),

@@ -34,7 +34,7 @@ const hiddenConfigKeys = new Set([
   'A跟随宽容恢复',
   'B大角两阶段转向',
   'B预测偏航恢复',
-  // 模块卡单独展示；完整 categories 仍保留这些选择，供写队列与启动 token 使用。
+  // 模块卡单独展示及旧版 AA 开关；完整 categories 仍保留这些选择，供写队列与启动 token 使用。
   'AA报告发布',
   'AA持键续期',
   'AA转身控制',
@@ -46,61 +46,102 @@ const hiddenConfigKeys = new Set([
   'AA图标时序识别',
   'AA固定站点绑定',
   'AA平滑升降',
+  'AA普通升降准入',
+  'AA停车接回',
+  'AA尺度定位备用',
+  '_巡航航线选择',
+  // 不再使用或不应手动改动的底层/旧定位链实验项（仍保留后端默认值兼容）。
+  '米↔单位换算',
+  '小地图可信分数',
+  '小地图警戒分数',
+  '小地图watch融合权重',
+  '小地图低分连击上限',
+  '盲推额度倍率',
+  '小地图朝向算法',
+  '_特殊巡航校准间隔秒',
+  '_速度增益(实测)',
+  '速度采样间隔(秒)',
+  '饱食度采样间隔(秒)',
+  'TP落地朝向覆盖',
+  '固定镜头标识',
+  '巡航测试按键时长(秒)',
   // 首次真实起飞弹窗写入的确认标记，不进设置页。
   '_起飞方式已确认',
 ])
 
-/** 设置页独立的信息架构，不沿用后端兼容分类，也不按当前转向模式删减参数。 */
-export const settingsGroups = [
+export interface SettingsSubgroupDef {
+  title: string
+  keys: readonly string[]
+}
+
+/** 设置页独立的信息架构：将高频相关项按子分区合并，减少左侧导航碎片。 */
+export const settingsGroups: readonly {
+  key: string
+  title: string
+  desc: string
+  subgroups: readonly SettingsSubgroupDef[]
+}[] = [
   {
     key: 'flight',
-    title: '飞行与动作',
-    desc: '调整起飞、采集录制替代键与刹车动作。',
-    keys: [
-      '起飞方式',
-      'F替代键',
-      '飞行速度(单位)',
-      '地面速度(单位)',
-      '停键点按S刹车',
-      '刹车点按时长(秒)',
+    title: '飞行与控制',
+    desc: '统一管理起飞动作、速度刹车与镜头转向手感。',
+    subgroups: [
+      {
+        title: '起飞与动作',
+        keys: [
+          '起飞方式',
+          'F替代键',
+          '停键点按S刹车',
+          '飞行速度(单位)',
+          '地面速度(单位)',
+          '刹车点按时长(秒)',
+        ],
+      },
+      {
+        title: '转向与过点',
+        keys: [
+          '镜头转向灵敏度(像素/度)',
+          '镜头转向反向',
+          '终点允许小地图确认',
+          '镜头弧线过点',
+          '镜头灵敏度在线标定',
+          '镜头转向死区(度)',
+          '镜头单次转向上限(像素)',
+        ],
+      },
     ],
   },
   {
-    key: 'camera',
-    title: '转向与过点',
-    desc: '调整镜头转向手感、航点衔接与终点确认。',
-    keys: [
-      '镜头转向灵敏度(像素/度)',
-      '镜头转向反向',
-      '终点允许小地图确认',
-      '镜头弧线过点',
-      '镜头灵敏度在线标定',
-      '镜头转向死区(度)',
-      '镜头单次转向上限(像素)',
+    key: 'patrol',
+    title: '巡航与定位',
+    desc: '配置快速扫描切人刷新及小地图/大地图定位复核。',
+    subgroups: [
+      {
+        title: '快速扫描',
+        keys: ['快速扫描刷新', '快速扫描间隔(秒)', '快速扫描角色键'],
+      },
+      {
+        title: '定位与复核',
+        keys: ['小地图图标遮挡掩膜', '大地图校准间隔(秒)'],
+      },
     ],
-  },
-  {
-    key: 'localization',
-    title: '定位与恢复',
-    desc: '调整小地图识别与大地图复核条件。',
-    keys: [
-      '小地图图标遮挡掩膜',
-      '大地图校准间隔(秒)',
-    ],
-  },
-  {
-    key: 'quick_scan',
-    title: '快速扫描',
-    desc: '配置纯水平巡航时的自动切人刷新参数，扩大探测覆盖宽度。',
-    keys: ['快速扫描刷新', '快速扫描间隔(秒)', '快速扫描角色键'],
   },
   {
     key: 'safety',
     title: '安全与诊断',
-    desc: '设置截图方式、急停热键、巡航保护与调试图开关。',
-    keys: ['截图后端', '游戏内巡航HUD', '急停热键', '_全图巡航时长上限(秒)', '航线失败处理', '失败截图调试', '诊断模式', '超级诊断模式'],
+    desc: '设置截图方式、急停热键、巡航保护与排查调试开关。',
+    subgroups: [
+      {
+        title: '运行保护',
+        keys: ['截图后端', '游戏内巡航HUD', '急停热键', '_全图巡航时长上限(秒)', '航线失败处理'],
+      },
+      {
+        title: '调试与排查',
+        keys: ['识别框叠加显示', '失败截图调试', '诊断模式', '超级诊断模式'],
+      },
+    ],
   },
-] as const
+]
 
 const advancedConfigKeys = new Set([
   '飞行速度(单位)',
@@ -115,12 +156,11 @@ const advancedConfigKeys = new Set([
 export const isConfigVisible = (key: string) => !hiddenConfigKeys.has(key)
 export const isAdvancedConfig = (key: string) => advancedConfigKeys.has(key)
 const experimentalConfigKeys = new Set([
-  '发现识别模型', '后台运行（实验）', '直线冲刺加速（实验）',
-  '陆行镜头灵敏度自校准', 'B实测航迹镜头纠正',
-  '小地图可信分数', '小地图警戒分数', '小地图watch融合权重', '小地图低分连击上限',
-  '盲推额度倍率', '小地图朝向算法', '_特殊巡航校准间隔秒',
-  '米↔单位换算', '_速度增益(实测)', '速度采样间隔(秒)', '饱食度采样间隔(秒)',
-  'TP落地朝向覆盖', '固定镜头标识', '巡航测试按键时长(秒)',
+  '发现识别模型',
+  '后台运行（实验）',
+  '直线冲刺加速（实验）',
+  '陆行镜头灵敏度自校准',
+  'B实测航迹镜头纠正',
 ])
 export const isExperimentalConfig = (key: string) => experimentalConfigKeys.has(key)
 
@@ -138,6 +178,7 @@ export const applicabilityLabels = {
 
 // 普通页仅使用经核对的短文案，不透传后端开发说明；未知参数统一收进实验区。
 const productCopy: Record<string, [string, string]> = {
+  '识别框叠加显示': ['识别框叠加显示', '排查用（默认关闭）：开启后在游戏画面顶层以透明鼠标穿透红框实时标注小地图与3D浮标命中位置及置信度（已排除截屏、不污染识别与训练图），并在发现截图预览同步叠加命中框。'],
   '起飞方式': ['起飞方式', '连续跳跃（2次短按空格+1次0.5秒长按空格，默认）或长按跳跃（长按空格）。'],
   'F替代键': ['F替代键', '录制采集路线时替代 F 键的触发按键（默认 i）。按 F 或此键都会录为按 F 采集动作，方便不消耗采集物反复测试。'],
   '陆行镜头灵敏度自校准': ['陆行镜头灵敏度自校准', '实验项（默认关闭）：开启后陆行边走边转时根据小地图箭头实际转角在线微调镜头像素/度灵敏度。'],
@@ -194,11 +235,17 @@ function presentConfigItem(item: ConfigItem): ConfigItem {
     : { ...item, desc: experimentalCopy[item.key] ?? '开发参数，通常保持默认；停止巡航后调整。' }
 }
 
+export interface SettingsSubgroup {
+  title: string
+  items: ConfigItem[]
+}
+
 export interface SettingsCategory {
   key: string
   title: string
   desc: string
   items: ConfigItem[]
+  subgroups?: SettingsSubgroup[]
 }
 
 /** 新建展示容器，仅缓存标识复制显示名；配置值与查询缓存中的 schema 均保持原样。 */
@@ -230,16 +277,25 @@ export function visibleConfigCategories(
       return (left < 0 ? experimentalOrder.length : left) - (right < 0 ? experimentalOrder.length : right)
     })
   experimentalItems.forEach((item) => items.delete(item.key))
-  const result: SettingsCategory[] = settingsGroups.map(({ key, title, desc, keys }) => ({
-    key,
-    title,
-    desc,
-    items: keys.flatMap((itemKey) => {
-      const item = items.get(itemKey)
-      items.delete(itemKey)
-      return item ? [item] : []
-    }),
-  }))
+  const result: SettingsCategory[] = settingsGroups.map(({ key, title, desc, subgroups }) => {
+    const resolvedSubgroups: SettingsSubgroup[] = subgroups
+      .map((sg) => ({
+        title: sg.title,
+        items: sg.keys.flatMap((itemKey) => {
+          const item = items.get(itemKey)
+          items.delete(itemKey)
+          return item ? [item] : []
+        }),
+      }))
+      .filter((sg) => sg.items.length > 0)
+    return {
+      key,
+      title,
+      desc,
+      items: resolvedSubgroups.flatMap((sg) => sg.items),
+      subgroups: resolvedSubgroups,
+    }
+  })
   if (experimentalUnlocked) result.push({
     key: 'experimental',
     title: '实验性选项',

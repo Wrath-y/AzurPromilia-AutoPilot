@@ -71,16 +71,17 @@ export function MapLegend({ colors, rainbow }: { colors: Record<string, string>;
           蓝圈为传送点，红圈为可传送 Boss，黄点为不可传送小 Boss。
         </LegendRow>
         <LegendRow
-          title="奇波点位与头像"
+          title="奇波与奇波蛋点位"
           sample={
-            <span className="flex items-center gap-1">
+            <span className="grid grid-cols-2 gap-1">
               {dot(colors.spawns ?? '#00edff')}
               {dot(colors.visited ?? '#22c55e')}
               {dot(colors.officialEggs ?? '#fbbf24')}
+              {dot(colors.visitedEggs ?? '#a3e635')}
             </span>
           }
         >
-          青点待访问奇波、绿点今日已访问（04:00 刷新）、黄点奇波蛋与蛋巢；默认圆点，可在「奇波点位」切换头像/图标。
+          青点待访问奇波、绿点今日已访问奇波（04:00 刷新）；琥珀黄待访问蛋、黄绿今日已访问蛋（与 3D 地形配色完全一致）。
         </LegendRow>
         <LegendRow
           title="采集材料"

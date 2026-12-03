@@ -127,7 +127,7 @@ class PairedInput:
             self.late_key=None
             clock=self.task.clock
             old=clock.poll; clock.poll=None
-            try: clock.sleep(.20)
+            try: clock.sleep(.40)  # 超过本版 .35s 的原松键确认上限。
             finally: clock.poll=old
         assert self._pressed_keys.pop(key, None), key
         self.event('up', key)
@@ -279,7 +279,7 @@ def replay(*, panel=907, sign=1, fault=None, route_rows=PREFIX, dense=True, trac
                     elif fault=='late_up': io.late_key=f.vertical_hold_snapshot().key
                     elif fault=='deadline':
                         # 导航挂起，不提供新屏幕/箭头/定位；只调独立 watcher。
-                        clock.sleep(.4)
+                        clock.sleep(max(0., r._vertical['evidence_until'] - clock.perf_counter()) + .05)
                         waiting=dict(at=clock.monotonic(),keys=sorted(io._pressed_keys))
                     else: raise ValueError(fault)
                 if before_tick:

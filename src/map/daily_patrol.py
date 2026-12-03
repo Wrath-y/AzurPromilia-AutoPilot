@@ -76,10 +76,17 @@ class PatrolPoint:
     position: XY
     source_id: str = ""
     category: str = ""
+    z: float | None = None
 
     def __post_init__(self):
         _text(self.point_id)
         object.__setattr__(self, "position", _xy(self.position))
+        if self.z is not None:
+            try:
+                zv = float(self.z)
+                object.__setattr__(self, "z", zv if math.isfinite(zv) else None)
+            except (TypeError, ValueError):
+                object.__setattr__(self, "z", None)
 
 
 @dataclass(frozen=True)
@@ -172,7 +179,8 @@ def import_spawn_points(records: Iterable[dict], world_map: WorldMap, *,
             excluded.append({"reason": "missing_identity_or_coordinates", "source": record})
             continue
         identity = f"{quote(str(record['markType']), safe='')}:{quote(source_id, safe='')}"
-        point = PatrolPoint(identity, position, source_id, category)
+        raw_z = record.get("z")
+        point = PatrolPoint(identity, position, source_id, category, z=raw_z)
         if identity in points and points[identity] != point:
             raise PatrolError(f"来源标识 {identity} 的坐标冲突")
         if not _inside(position, world_map):

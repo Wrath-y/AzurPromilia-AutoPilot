@@ -511,3 +511,129 @@ export function suggestRouteAltitudes(route: Route, field: ElevationField): Sugg
   }
   return result
 }
+
+export interface SmoothAltitudeEndPoint {
+  waypointIndex: number
+  waypointId: string
+  direction: 'ascend' | 'descend'
+  seconds: number
+  deltaM: number
+  distanceM: number
+  x: number
+  y: number
+  path: { x: number; y: number }[]
+  exceedsRoute: boolean
+  delayedStart: boolean
+}
+
+/**
+ * 计算航线上所有「边飞边调」动作的理论水平结束落点（沿飞行航段折线投影）：
+ * - 水平推进速度采用 380 帧真机标定值（边飞边升 7.64 m/s，边飞边降 6.70 m/s）
+ * - 起点起飞或急弯（转角 > 35°）计入约 0.6s 起步稳态段（约 4.5m）
+ */
+export function computeSmoothAltitudeEndPoints(
+  route: Pick<Route, 'waypoints' | 'actions_version'>,
+  unitsPerMeter = DEFAULT_UNITS_PER_METER,
+): SmoothAltitudeEndPoint[] {
+  const wps = route.waypoints ?? []
+  if (wps.length < 2) return []
+  const upm = Number.isFinite(unitsPerMeter) && unitsPerMeter > 0 ? unitsPerMeter : DEFAULT_UNITS_PER_METER
+  const out: SmoothAltitudeEndPoint[] = []
+
+  for (let i = 0; i < wps.length - 1; i++) {
+    const wp = wps[i]
+    const next = wps[i + 1]
+    if (!wp || !next || next.ground_arrival) continue
+    if (typeof wp.x !== 'number' || typeof wp.y !== 'number') continue
+
+    const smoothSignedSecs: number[] = []
+    if (route.actions_version === 1) {
+      for (const act of wp.actions ?? []) {
+        if (act.kind !== 'ascend' && act.kind !== 'descend') continue
+        const sec = act.seconds ?? 0
+        if (!Number.isFinite(sec) || sec <= 0) continue
+        const resolvedMode = act.mode ?? (sec <= 3 ? 'smooth' : 'stop')
+        if (resolvedMode === 'smooth') {
+          smoothSignedSecs.push(act.kind === 'ascend' ? sec : -sec)
+        }
+      }
+    } else {
+      const raw = wp.altitude_seconds
+      if (typeof raw === 'number' && Number.isFinite(raw) && raw !== 0) {
+        const dur = Math.abs(raw)
+        const resolvedMode = wp.altitude_mode ?? (dur <= 3 ? 'smooth' : 'stop')
+        if (resolvedMode === 'smooth') {
+          smoothSignedSecs.push(raw)
+        }
+      }
+    }
+    if (!smoothSignedSecs.length) continue
+
+    const isTakeoff = i === 0 || Boolean(wp.ground_arrival)
+    let isSharpCorner = false
+    if (i > 0) {
+      const prev = wps[i - 1]
+      const ax = wp.x - prev.x
+      const ay = wp.y - prev.y
+      const bx = next.x - wp.x
+      const by = next.y - wp.y
+      const la = Math.hypot(ax, ay)
+      const lb = Math.hypot(bx, by)
+      if (la > 1e-3 && lb > 1e-3) {
+        const cos = Math.max(-1, Math.min(1, (ax * bx + ay * by) / (la * lb)))
+        const deg = (Math.acos(cos) * 180) / Math.PI
+        if (deg > 35) isSharpCorner = true
+      }
+    }
+    const delayedStart = isTakeoff || isSharpCorner
+    const settleDistM = delayedStart ? 4.5 : 0
+
+    for (const signedSec of smoothSignedSecs) {
+      const rampM = smoothRampDistanceM(signedSec)
+      const totalDistM = settleDistM + rampM
+      let remaining = totalDistM * upm
+      const path: { x: number; y: number }[] = [{ x: wp.x, y: wp.y }]
+      let endX = wp.x
+      let endY = wp.y
+      let exceedsRoute = true
+
+      for (let k = i; k < wps.length - 1; k++) {
+        const a = wps[k]
+        const b = wps[k + 1]
+        if (!a || !b || b.ground_arrival) break
+        const segLen = Math.hypot(b.x - a.x, b.y - a.y)
+        if (segLen <= 1e-4) continue
+        if (remaining <= segLen) {
+          const t = remaining / segLen
+          endX = a.x + (b.x - a.x) * t
+          endY = a.y + (b.y - a.y) * t
+          path.push({ x: endX, y: endY })
+          exceedsRoute = false
+          remaining = 0
+          break
+        }
+        path.push({ x: b.x, y: b.y })
+        endX = b.x
+        endY = b.y
+        remaining -= segLen
+      }
+
+      if (path.length >= 2) {
+        out.push({
+          waypointIndex: i,
+          waypointId: wp.id,
+          direction: signedSec > 0 ? 'ascend' : 'descend',
+          seconds: Math.abs(signedSec),
+          deltaM: verticalDeltaM(signedSec, 'smooth'),
+          distanceM: totalDistM,
+          x: endX,
+          y: endY,
+          path,
+          exceedsRoute,
+          delayedStart,
+        })
+      }
+    }
+  }
+  return out
+}

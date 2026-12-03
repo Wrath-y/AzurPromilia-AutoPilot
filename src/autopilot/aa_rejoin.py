@@ -318,13 +318,33 @@ def perform(r, base, reason, *, started_at=None):
         r._event(dict(event='aa_rejoin_ready',at=clock(),cursor=cursor,source_at=fix.stamp,
                       until=until,frame_seq=fix.frame_seq,needs_align=bool(row.get('needs_align'))))
     except Exception as exc:
-        # 优先“动一动”脱离黄色小路/黄岛遮挡区：若小地图定位本身正常，前飞 1.1s 脱离遮挡并用两点位移确认朝向，避免原地死等开大地图。
-        if observer.allowed() and not r.act.cancelled() and (observer.last_good_fix is not None or base is not None):
+        # 仅在真正因箭头/朝向读取超时（非持键续期或执行器确认异常）且未处于冷却/同航段重复触发时，
+        # 轻挪 0.4s（约 6~8m）脱离遮挡区并用两点位移确认朝向，彻底杜绝反复盲飞乱窜。
+        exc_msg = str(exc or '')
+        is_non_arrow_io_err = any(k in exc_msg for k in ('执行器确认', '续期', 'aa_renewal_stale', '松键'))
+        is_arrow_related = (not is_non_arrow_io_err) and (
+            'arrow_occluded_stationary' in exc_msg
+            or (getattr(observer, 'arrow_miss_since', None) is not None
+                and any(k in exc_msg.lower() for k in ('箭头', '朝向', 'heading', 'arrow', '遮挡', '超时', 'timeout')))
+        )
+        now_nudge = clock()
+        last_nudge_at = float(getattr(r, '_last_rejoin_nudge_at', -math.inf))
+        last_nudge_cursor = getattr(r, '_last_rejoin_nudge_cursor', None)
+        nudge_allowed = (
+            is_arrow_related
+            and (now_nudge - last_nudge_at) >= 15.0
+            and last_nudge_cursor != cursor
+        )
+        if not nudge_allowed:
+            r.task.log_info(f'停车接回异常（不触发前飞轻挪：{exc_msg[:120]}），尝试大地图重锚')
+        if nudge_allowed and observer.allowed() and not r.act.cancelled() and (observer.last_good_fix is not None or base is not None):
             try:
+                r._last_rejoin_nudge_at = now_nudge
+                r._last_rejoin_nudge_cursor = cursor
                 r.act.release()
                 p1 = observer.last_good_fix[0] if observer.last_good_fix is not None else tuple(base.xy)
-                r.task.log_info('停车接回箭头受黄色路面/图标遮挡，前飞 1.1s 脱离遮挡区并用两点位移确认朝向')
-                r.flight.hold(r.flight.forward_key, 1.1)
+                r.task.log_info('停车接回箭头受遮挡，轻挪前飞 0.4s 脱离遮挡区并用两点位移确认朝向')
+                r.flight.hold(r.flight.forward_key, 0.4)
                 r.clock.sleep(0.20)
                 f2, t2 = r._capture(clock())
                 if f2 is None or t2 is None:
@@ -335,7 +355,7 @@ def perform(r, base, reason, *, started_at=None):
                     if fix2.accepted and fix2.position is not None:
                         p2 = tuple(map(float, fix2.position))
                         dist_u = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
-                        if dist_u >= 3.0 * r.units:
+                        if dist_u >= 2.0 * r.units:
                             from .geometry import bearing as _bearing
                             from .arrow import ArrowReading as _ArrowReading
                             disp_hdg = _bearing(p2[0] - p1[0], p2[1] - p1[1])
@@ -365,14 +385,14 @@ def perform(r, base, reason, *, started_at=None):
                             row.update(state='nudge_recovered', heading=round(disp_hdg, 1),
                                        dist_m=round(dist_u / r.units, 1))
                             r.task.log_info(
-                                f'前飞脱离遮挡成功（位移 {dist_u / r.units:.1f}m，推算朝向 {disp_hdg:.1f}°），免开大地图继续巡航')
+                                f'轻挪脱离遮挡成功（位移 {dist_u / r.units:.1f}m，推算朝向 {disp_hdg:.1f}°），免开大地图继续巡航')
                             return
                         else:
-                            r.task.log_info(f'前飞脱离遮挡位移不足（{dist_u / r.units:.1f}m < 3.0m），回退大地图重锚')
+                            r.task.log_info(f'轻挪脱离遮挡位移不足（{dist_u / r.units:.1f}m < 2.0m），回退大地图重锚')
                     else:
-                        r.task.log_info(f'前飞脱离遮挡后 P2 小地图定位未命中（{getattr(fix2, "reason", "none")}），回退大地图重锚')
+                        r.task.log_info(f'轻挪脱离遮挡后 P2 小地图定位未命中（{getattr(fix2, "reason", "none")}），回退大地图重锚')
             except Exception as nudge_exc:
-                r.task.log_info(f'前飞脱离遮挡异常（{type(nudge_exc).__name__}: {nudge_exc}），回退大地图重锚')
+                r.task.log_info(f'轻挪脱离遮挡异常（{type(nudge_exc).__name__}: {nudge_exc}），回退大地图重锚')
         # 低纹理水面或局部遮挡导致小地图停车接回超时时，若允许大地图模式且未超重锚上限，回退到大地图全局重锚。
         can_bigmap = (getattr(r, 'strategy', '') != '仅小地图'
                       and getattr(r, '_reanchors', 0) < getattr(r, 'MAX_REANCHORS', 0)

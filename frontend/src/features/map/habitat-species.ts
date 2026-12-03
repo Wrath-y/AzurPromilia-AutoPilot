@@ -20,14 +20,18 @@ export function speciesForDiscovery(
   position?: [number, number] | null,
   fixedSiteLabel?: string | null,
 ): HabitatSpecies[] {
+  const isInternalTag = (name?: string | null) => {
+    const low = (name ?? '').trim().toLowerCase()
+    return !low || low === 'special' || low === 'special_kibo' || low === 'egg'
+  }
   const habitats = geometry?.habitat_catalog?.habitats ?? []
   const bySite = siteId ? habitats.find((site) => site.site_ids.includes(siteId)) : undefined
-  if (bySite && bySite.species.length > 0) return bySite.species
+  if (bySite && bySite.species.length > 0) return bySite.species.filter((s) => !isInternalTag(s.name))
 
   const result: HabitatSpecies[] = []
   const seen = new Set<string>()
   const label = fixedSiteLabel?.trim()
-  if (label) {
+  if (label && !isInternalTag(label)) {
     let matched: HabitatSpecies | undefined
     for (const h of habitats) {
       matched = h.species.find((s) => s.name === label)

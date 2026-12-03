@@ -2,6 +2,7 @@
   "schema_version": 1,
   "maps": {
     "sprout_valley": {
+      "active_route_id": null,
       "routes": {
         "qs-sv-001": {
           "id": "qs-sv-001",
@@ -14,6 +15,8 @@
               "name": "TP 起点 · 迹影崖谷",
               "must_reach": false,
               "altitude_seconds": 2.2,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
               "altitude_mode": "smooth"
             },
             {
@@ -22,7 +25,9 @@
               "y": 2165.0,
               "name": "快扫点 1",
               "must_reach": false,
-              "altitude_seconds": 0.0
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0
             },
             {
               "id": "qs-sv-001-w2",
@@ -31,15 +36,19 @@
               "name": "快扫点 2",
               "must_reach": false,
               "altitude_seconds": 12.1,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
               "altitude_mode": "smooth"
             },
             {
               "id": "qs-sv-001-w3",
-              "x": -7.9,
-              "y": 1448.3,
+              "x": 8.555480132913544,
+              "y": 1473.2252239450336,
               "name": "快扫点 3",
               "must_reach": false,
-              "altitude_seconds": 0.0
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0
             },
             {
               "id": "qs-sv-001-w4",
@@ -47,7 +56,9 @@
               "y": 1555.0,
               "name": "快扫点 4",
               "must_reach": false,
-              "altitude_seconds": 0.0
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0
             }
           ]
         },
@@ -363,7 +374,7 @@
                 {
                   "id": "action-bc2cbe77-cec4-4cc4-aeb5-d1f2188a8671",
                   "kind": "descend",
-                  "seconds": 3.0,
+                  "seconds": 4.0,
                   "mode": "smooth"
                 }
               ]
@@ -3261,10 +3272,10 @@
             }
           ]
         }
-      },
-      "active_route_id": null
+      }
     },
     "felis": {
+      "active_route_id": null,
       "routes": {
         "qs-felis-001": {
           "id": "qs-felis-001",

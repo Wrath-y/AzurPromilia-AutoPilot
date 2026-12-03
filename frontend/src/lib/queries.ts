@@ -112,6 +112,20 @@ export function useUiPreferencesSet() {
   })
 }
 
+const specialKiboAlarmKey = ['special-kibo-alarm']
+export const useSpecialKiboAlarm = () => useQuery({
+  queryKey: specialKiboAlarmKey, queryFn: api.specialKiboAlarm, retry: false,
+})
+
+export function useSpecialKiboAlarmSet() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (value: boolean | File | 'default') => typeof value === 'boolean' ? api.setSpecialKiboAlarm(value)
+      : value === 'default' ? api.resetSpecialKiboAlarmSound() : api.setSpecialKiboAlarmSound(value),
+    onSuccess: result => qc.setQueryData(specialKiboAlarmKey, result),
+  })
+}
+
 export function useManualObservation(mid: string) {
   const hudPref = useUi(s => s.persistentCoordinates)
   const scanPref = useUi(s => s.persistentScan)
@@ -687,7 +701,7 @@ export function useSightings(mid: string) {
     queryKey: ['sightings', mid, refreshCycle],
     queryFn: () => readReadyMap(context, () => api.sightings(mid)),
     enabled: context.ready,
-    refetchInterval: context.ready ? (active ? 1_000 : persistentScan ? 4_000 : 10_000) : false,
+    refetchInterval: context.ready ? (active ? 3_500 : persistentScan ? 4_000 : 10_000) : false,
   })
 }
 export function useEggs(mid: string) {
@@ -698,7 +712,7 @@ export function useEggs(mid: string) {
     queryKey: ['eggs', mid],
     queryFn: () => readReadyMap(context, () => api.eggs(mid)),
     enabled: context.ready,
-    refetchInterval: context.ready ? (active ? 1_000 : persistentScan ? 4_000 : 10_000) : false,
+    refetchInterval: context.ready ? (active ? 3_500 : persistentScan ? 4_000 : 10_000) : false,
   })
 }
 export function useTrialDiscoveries(mid: string, expanded: boolean) {

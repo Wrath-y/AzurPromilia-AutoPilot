@@ -111,7 +111,7 @@ class AutopilotPatrolRunner:
     VISIT_FLUSH_SECONDS = 3.0
     BUDGET_INTERVAL = 0.15
     PULSE_WINDOW = 0.35
-    GUARD_STALE_RELEASE = 0.9
+    GUARD_STALE_RELEASE = 1.2
     GUARD_STALE_ABORT = 2.0
     STARTUP_GRACE = 4.0
     FRAME_MISS_RELEASE = 0.5
@@ -1149,6 +1149,16 @@ class AutopilotPatrolRunner:
             stats["vo_reads"] += 1
             if odo.accepted:
                 stats["vo_accepted"] += 1
+                vel = getattr(odo, 'velocity', None)
+                dt_vo = float(getattr(odo, 'dt', 0.0) or 0.0)
+                if vel is not None and len(vel) == 2 and dt_vo > 0:
+                    vo_disp = float(math.hypot(float(vel[0]), float(vel[1])) * dt_vo)
+                    vbuf = getattr(self, '_vo_motion_buf', None)
+                    if vbuf is None:
+                        vbuf = self._vo_motion_buf = []
+                    vbuf.append((float(stamp), vo_disp))
+                    if len(vbuf) > 48:
+                        del vbuf[:-48]
             if self.est.observe_odometry(odo):
                 stats["vo_fused"] = stats.get("vo_fused", 0) + 1
         self._timing("perceive", self.clock.perf_counter() - started)
@@ -1399,6 +1409,18 @@ class AutopilotPatrolRunner:
         if screen == "world":
             task._patrol_last_world_frame = frame
             task._patrol_last_world_stamp = stamp
+            try:
+                from src.perception.debug_overlay import get_debug_overlay
+                ov_enabled = bool(getattr(task, 'config', {}).get('识别框叠加显示', False))
+                ov = get_debug_overlay()
+                ov.set_enabled(ov_enabled)
+                if ov_enabled:
+                    get_hwnd = getattr(task, 'get_game_hwnd', None)
+                    hwnd_val = get_hwnd() if callable(get_hwnd) else getattr(getattr(task, 'hwnd', None), 'hwnd', None)
+                    if hwnd_val:
+                        ov.update_layer("hwnd_sync", (), hwnd=int(hwnd_val), frame_size=(frame.shape[1], frame.shape[0]))
+            except Exception:
+                pass
             with self.pipeline.report_lock:
                 try:
                     journal = getattr(task, '_discoveries', None)
@@ -1422,7 +1444,7 @@ class AutopilotPatrolRunner:
                             pairing['skipped_stale'] += 1
                         elif ((source_context is not None
                                and source_context.get('discovery_sample') is False)
-                              or stamp-getattr(self, '_last_discovery_capture_stamp', -math.inf) < .25):
+                              or stamp-getattr(self, '_last_discovery_capture_stamp', -math.inf) < .12):
                             pairing['skipped_cadence'] += 1
                         else:
                             kwargs = {} if source_context is None else {'source_context': source_context}
@@ -1747,18 +1769,25 @@ class AutopilotPatrolRunner:
         return "uncertainty" if st.position_sigma > 1.5*anchored and fits(anchored) else "geometry"
 
     def _stuck(self, now, st):
-        """持 W ≥2s、估计应走 ≥8m，最近 ≥1.2s 内两次小地图定位却几乎不动（不经估计器门控）。"""
+        """持 W ≥2s、估计应走 ≥8m，最近 ≥1.2s 内小地图定位或视觉里程计却几乎不动（撞墙防盲推）。"""
         hold_since = self.est.heading.hold_since
         if not st.holding or hold_since is None or now - hold_since < self.STUCK_HOLD_S:
             return False
         since = max(hold_since + 0.5, now - self.STUCK_WINDOW_S)
-        recent = [f for f in self._raw_fixes if f[0] >= since]
-        if len(recent) < 2 or recent[-1][0] - recent[0][0] < self.STUCK_MIN_SPAN_S:
-            return False
         U = self.units
-        moved = math.dist(recent[0][1], recent[-1][1])
-        expected = self.speed * st.speed_gain * (recent[-1][0] - recent[0][0])
-        return expected >= self.STUCK_EXPECTED_M * U and moved <= self.STUCK_MOVED_M * U
+        # 1) 原始 SIFT 小地图定位存在时，以 SIFT 实测位移为准
+        recent = [f for f in self._raw_fixes if f[0] >= since]
+        if len(recent) >= 2 and recent[-1][0] - recent[0][0] >= self.STUCK_MIN_SPAN_S:
+            moved = math.dist(recent[0][1], recent[-1][1])
+            expected = self.speed * st.speed_gain * (recent[-1][0] - recent[0][0])
+            return expected >= self.STUCK_EXPECTED_M * U and moved <= self.STUCK_MOVED_M * U
+        # 2) 仅在撞墙飘窗导致无新 SIFT 定位时，才用小地图光流/VO 累计位移兜底抓撞墙
+        vo_recent = [v for v in (getattr(self, '_vo_motion_buf', None) or ()) if v[0] >= since]
+        if len(vo_recent) >= 5 and vo_recent[-1][0] - vo_recent[0][0] >= self.STUCK_MIN_SPAN_S:
+            vo_moved = sum(v[1] for v in vo_recent)
+            vo_expected = self.speed * st.speed_gain * (vo_recent[-1][0] - vo_recent[0][0])
+            return vo_expected >= self.STUCK_EXPECTED_M * U and vo_moved <= self.STUCK_MOVED_M * 1.25 * U
+        return False
 
     # ── 执行 ──
 

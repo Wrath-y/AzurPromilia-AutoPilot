@@ -8,7 +8,7 @@ import { useUi, type RouteHubIntent } from '@/stores/ui'
 
 export const ROUTE_HUB_URL = 'https://ap.88480721.xyz/'
 const ROUTE_HUB_ORIGIN = 'https://ap.88480721.xyz'
-const CLIENT_APP_VERSION = 'v0.2.3-78'
+const CLIENT_APP_VERSION = 'v0.2.4-79'
 
 async function collectAllLocalRoutes(extra?: { mapId: string; route: Route }) {
   const maps = await api.maps()

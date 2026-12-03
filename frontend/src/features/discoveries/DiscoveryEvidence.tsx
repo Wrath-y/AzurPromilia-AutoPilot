@@ -7,7 +7,7 @@ import { probabilityText, speciesForDiscovery } from '@/features/map/habitat-spe
 import { SpeciesPortrait } from '@/features/map/portraits'
 import { useGeometry } from '@/lib/queries'
 import type { Discovery, DiscoveryGate, DiscoverySourceStorage, RunSummary } from '@/lib/types'
-import { EvidenceImage } from './EvidenceImage'
+import { EvidenceImage, extractOverlayFromRecord } from './EvidenceImage'
 import { fixedSiteAssociationText } from './fixed-egg-catalog'
 import {
   canVisitEvidence,
@@ -370,7 +370,8 @@ export function DiscoveryEvidence({
                 runId={record.run_id}
                 kind={record.evidence_image_kind ?? (target.kind === 'eggs' ? 'egg' : 'special')}
                 image={record.evidence_image}
-                caption="此成员保存的小地图首帧截图 · 不叠加最新观测框"
+                overlay={extractOverlayFromRecord(record, target.kind)}
+                caption="此成员保存的小地图首帧截图 · 叠加框仅用于界面预览，不修改原图"
               />
             </Subsection>
           )}

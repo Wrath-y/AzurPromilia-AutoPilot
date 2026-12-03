@@ -23,7 +23,7 @@ REPO_URL = f'https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}'
 RELEASES_API_URL = f'https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases?per_page=15'
 RELEASES_PAGE_URL = f'{REPO_URL}/releases'
 OBT_MAP_RELEASE_URL = f'{REPO_URL}/releases/tag/obt'
-CURRENT_VERSION = 'v0.2.3-78'
+CURRENT_VERSION = 'v0.2.4-79'
 
 _ALLOWED_DOWNLOAD_HOSTS = frozenset({
     'github.com',

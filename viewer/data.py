@@ -13,6 +13,7 @@ from copy import deepcopy
 import hashlib
 import json
 import math
+import os
 import re
 from pathlib import Path
 from uuid import uuid4
@@ -467,7 +468,8 @@ def coordinate_view(record, units, *, egg=False, geometry=None, cycle=None, span
         snap = (record.get('bearing_fix') or {}).get('snap') or {}
         if snap.get('status') not in ('unique', 'ambiguous'):
             chosen = {}
-    if not chosen and record.get('triangulated_position'):
+    tri_choice = None
+    if record.get('triangulated_position'):
         if egg:
             from src.map.special_kibo_sightings import qualified_egg_triangulation
             tri = qualified_egg_triangulation(record, units) or {}
@@ -475,7 +477,7 @@ def coordinate_view(record, units, *, egg=False, geometry=None, cycle=None, span
             tri = record['triangulated_position']
         pos = xy(tri.get('position'))
         if pos is not None:
-            chosen = {
+            tri_choice = {
                 'position': pos,
                 'uncertainty_units': tri.get('uncertainty_units'),
                 'position_source': 'bearing_triangulation',
@@ -484,9 +486,79 @@ def coordinate_view(record, units, *, egg=False, geometry=None, cycle=None, span
                 'position_gate': {'eligible': True, 'reason': None, 'method': 'bearing_triangulation'},
                 'coordinate_status': 'bearing_triangulated',
             }
+    buoy_choice = None
+    if record.get('world_buoy_confirmed') and isinstance(record.get('world_3d_range'), dict):
+        buoy_pos = xy(record.get('position')) or xy(record.get('estimated_world'))
+        if buoy_pos is not None:
+            buoy_choice = {
+                'position': [round(float(buoy_pos[0]), 1), round(float(buoy_pos[1]), 1)],
+                'uncertainty_units': round(12.0 * float(units or 3.2768), 2),
+                'position_source': 'world_3d_buoy',
+                'coordinate_status': 'world_3d_projected',
+                'position_timestamp': record.get('last_seen') or record.get('first_seen'),
+                'position_provenance': {
+                    'source_field': 'world_3d_range',
+                    'measurement': True,
+                    'human_confirmed': False,
+                    'method': 'world_3d_buoy',
+                    'world_3d_range': record.get('world_3d_range'),
+                    'note': '3D 浮标距离与小地图方位角实测投影确认。',
+                },
+                'position_gate': {'eligible': True, 'reason': None, 'method': 'world_3d_buoy'},
+            }
+    if not chosen and (tri_choice is not None or buoy_choice is not None):
+        if buoy_choice is not None and tri_choice is not None:
+            u = float(units or 3.2768)
+            gap_m = math.dist(buoy_choice['position'], tri_choice['position']) / max(1e-6, u)
+            tri_meta = mapping(tri_choice['position_provenance'].get('triangulation'))
+            tri_unc = tri_choice.get('uncertainty_units')
+            angle_span = tri_meta.get('angle_span_deg') or tri_meta.get('parallax_deg')
+            baseline_m = tri_meta.get('baseline_m')
+            tri_strong = (
+                (finite_number(angle_span) and float(angle_span) >= 15.0
+                 and (not finite_number(baseline_m) or float(baseline_m) >= 30.0))
+                or (finite_number(tri_unc) and float(tri_unc) <= 12.0 * u
+                    and int(record.get('observations') or 1) >= 2)
+            )
+            if gap_m <= 20.0:
+                chosen = buoy_choice
+                chosen['position_provenance'] = {
+                    **chosen['position_provenance'],
+                    'arbitration': 'dual_consistent',
+                    'triangulation_gap_m': round(gap_m, 1),
+                    'note': f'3D 浮标与 2D 方位交会一致（偏差 {gap_m:.1f}m），双源交叉确认。',
+                }
+            elif tri_strong:
+                chosen = tri_choice
+                chosen['position_provenance'] = {
+                    **chosen['position_provenance'],
+                    'arbitration': '2d_geometry_rescue',
+                    'buoy_gap_m': round(gap_m, 1),
+                    'note': f'2D 多帧方位交会几何稳定（与 3D 浮标偏差 {gap_m:.1f}m），自动由 2D 交会兜底接管。',
+                }
+            else:
+                chosen = buoy_choice
+                chosen['position_provenance'] = {
+                    **chosen['position_provenance'],
+                    'arbitration': '3d_buoy_preferred',
+                    'triangulation_gap_m': round(gap_m, 1),
+                    'note': f'2D 交会张角不足，采用游戏实测 3D 浮标投影（偏差 {gap_m:.1f}m）。',
+                }
+        elif buoy_choice is not None:
+            chosen = buoy_choice
+        else:
+            chosen = tri_choice
     # 目录位置独立于测量anchor；仅在服务器重放两原帧唯一候选后用于显示。
     from src.map.site_binding import qualified_site_binding
     fixed = qualified_site_binding(record, units)
+    # P3: 防止单次观测瞬时误报借远处真目标的 3D 浮标距离矛盾绑定到近处目录点（例如 apparent<=25m 却配了 >=75m 浮标）
+    if fixed and not egg and int(record.get('observations') or 1) <= 1:
+        ocr_d = record.get('ocr_distance_m')
+        raw_proj = mapping(mapping(record.get('fixed_site_binding')).get('projection'))
+        app_m = raw_proj.get('apparent_distance_m')
+        if (finite_number(ocr_d) and float(ocr_d) >= 75.0
+                and finite_number(app_m) and float(app_m) <= 25.0):
+            fixed = None
     if fixed and (not spans_refresh or kibo_cycle_start(fixed['timestamp']) == cycle):
         chosen = {
             'position': fixed['position'], 'uncertainty_units': None,
@@ -514,7 +586,7 @@ def coordinate_view(record, units, *, egg=False, geometry=None, cycle=None, span
         if (proj.get('mode') == 'near_center'
                 and proj.get('edge_clamped') is False
                 and proj_pos is not None
-                and finite_number(apparent_m) and 0.0 <= float(apparent_m) <= 38.0
+                and finite_number(apparent_m) and 0.0 <= float(apparent_m) <= 46.5
                 and finite_number(pose_allow_m) and 0.0 <= float(pose_allow_m) <= 10.0):
             chosen = {
                 'position': [round(float(proj_pos[0]), 1), round(float(proj_pos[1]), 1)],
@@ -567,9 +639,29 @@ def _rough_estimate(record, units):
         pos = xy(record.get(key))
         if pos is not None:
             return pos, 'unverified_estimate', pose
-    # 2. 仅有玩家位姿 + 方位角时，按测距或默认小地图边缘典型半径(60m)推算粗估点
+    # 2. 仅有玩家位姿 + 方位角时，优先用 3D 浮标测距 / 圈内表观距离，最后才退回小地图边缘典型半径(60m)
     if pose is not None and finite_number(bearing):
-        dist_m = record.get('ocr_distance_m')
+        w3 = record.get('world_3d_range')
+        dist_m = w3.get('distance_m') if isinstance(w3, dict) else None
+        if not (finite_number(dist_m) and 1.0 <= dist_m <= 400.0):
+            dist_m = record.get('ocr_distance_m')
+        if not (finite_number(dist_m) and 1.0 <= dist_m <= 400.0):
+            is_edge = bool(record.get('edge_clamped', icon.get('edge_clamped')))
+            app_m = record.get('apparent_distance_m')
+            if not is_edge and finite_number(app_m) and 1.0 <= float(app_m) <= 60.0:
+                dist_m = float(app_m)
+            elif not is_edge:
+                off = icon.get('pixel_offset')
+                if isinstance(off, (list, tuple)) and len(off) == 2 and all(finite_number(v) for v in off):
+                    scale_info = mapping(record.get('scale_assumption'))
+                    eff_r = scale_info.get('effective_radius_px')
+                    rad_m = scale_info.get('radius_m')
+                    eff_r = float(eff_r) if finite_number(eff_r) and float(eff_r) > 0 else 84.8
+                    rad_m = float(rad_m) if finite_number(rad_m) and float(rad_m) > 0 else 60.0
+                    d_px = math.hypot(float(off[0]), float(off[1]))
+                    cand_m = d_px * rad_m / eff_r
+                    if 1.0 <= cand_m <= 60.0:
+                        dist_m = cand_m
         if not (finite_number(dist_m) and 1.0 <= dist_m <= 400.0):
             dist_m = 60.0
         rad = math.radians(float(bearing))
@@ -597,6 +689,44 @@ def sighting_view(record, run_id, index, mid, units, *, egg=False, geometry=None
     observations = observations if isinstance(observations, int) and not isinstance(observations, bool) and observations > 0 else 1
     ref = f'{run_id}:egg:{index}' if egg else f'{run_id}:{index}:{record.get("id", "")}'
     est_pos, est_src, est_pose = _rough_estimate(record, units)
+    raw_bt = record.get('bearing_track')
+    compact_bt = []
+    if isinstance(raw_bt, list) and raw_bt:
+        step = max(1, len(raw_bt) // 32)
+        for entry in raw_bt[::step][:32]:
+            if not isinstance(entry, dict):
+                continue
+            bp = xy(entry.get('pose') or entry.get('player_pose'))
+            bd = entry.get('bearing_deg')
+            if bp is not None and finite_number(bd):
+                compact_bt.append({
+                    't': entry.get('t') if finite_number(entry.get('t')) else None,
+                    'pose': bp,
+                    'bearing_deg': round(float(bd), 1),
+                    'run_id': run_id,
+                })
+    raw_w3 = record.get('world_3d_range')
+    raw_w3_hist = record.get('world_3d_history')
+    compact_w3_hist = []
+    if isinstance(raw_w3_hist, list) and raw_w3_hist:
+        step = max(1, len(raw_w3_hist) // 32)
+        for h in raw_w3_hist[::step][:32]:
+            if isinstance(h, dict):
+                compact_w3_hist.append({**h, 'run_id': run_id})
+    elif isinstance(raw_w3, dict):
+        # 兼容仅有单帧 world_3d_range 的历史记录：补齐 player_pose / target_xy / t
+        hp = xy(raw_w3.get('player_pose')) or est_pose or (compact_bt[-1]['pose'] if compact_bt else None)
+        ht = xy(raw_w3.get('target_xy')) or xy(record.get('position')) or est_pos
+        ht_ts = raw_w3.get('t') if finite_number(raw_w3.get('t')) else (compact_bt[-1]['t'] if compact_bt else last)
+        if hp is not None and ht is not None:
+            compact_w3_hist.append({
+                **raw_w3,
+                't': ht_ts,
+                'player_pose': hp,
+                'target_xy': ht,
+                'run_id': run_id,
+            })
+    tri_pos = xy(mapping(record.get('triangulated_position')).get('position'))
     return {
         'id': record.get('id'), 'run_id': run_id, 'map_id': mid, 'record_index': index, 'ref': ref,
         'first_seen': first, 'last_seen': last, 'cycle_start': cycle,
@@ -610,6 +740,10 @@ def sighting_view(record, run_id, index, mid, units, *, egg=False, geometry=None
         'estimated_position': est_pos,
         'estimated_position_source': est_src,
         'estimated_player_pose': est_pose,
+        'world_3d_range': raw_w3 if isinstance(raw_w3, dict) else None,
+        'world_3d_history': compact_w3_hist,
+        'triangulated_position': tri_pos,
+        'bearing_track': compact_bt,
         'ocr_distance_m': record.get('ocr_distance_m'), 'suspected': record.get('suspected'),
         'classification': record.get('classification'),
         'suspected_reason': record.get('suspected_reason'),
@@ -659,10 +793,13 @@ def apply_boss_verdict(view, record):
     """
     boss = mapping(record.get('boss_site'))
     suspect = mapping(record.get('boss_suspect'))
+    if record.get('world_buoy_confirmed'):
+        # 3D 浮标确认的特殊奇波不再被 Boss/解密点排除或降级为疑似。
+        return
     if boss and not view.get('excluded_from_special'):
         view.update(excluded_from_special=True, boss_site=boss)
         return
-    if not suspect:
+    if not suspect or record.get('suspected') is False:
         return
     spots = [xy(mapping(s).get('position')) for s in suspect.get('spawns') or []]
     spots = [s for s in spots if s is not None]
@@ -678,13 +815,69 @@ def apply_boss_verdict(view, record):
                                          'note': 'Catalogue spawn next to a known boss; not a measured position.'})
 
 
-def group_sightings(sightings, *, persistent=False):
+def _solve_ray_landing_center(rays, landings, upm):
+    """纯几何 2D 射线 + 3D 浮标水平落点的鲁棒最小二乘（Huber IRLS）交汇中心。
+
+    返回 (pos_xy, median_err_m) 或 (None, None)。
+    """
+    eqs = []
+    for px, py, brg in rays:
+        rad = math.radians(brg)
+        nx, ny = math.cos(rad), -math.sin(rad)
+        eqs.append((nx, ny, nx * px + ny * py, 1.0))
+    for tx, ty in landings:
+        # 每个 3D 浮标实测水平落点提供 X/Y 双向约束，权重高于单条 2D 方位线
+        eqs.append((1.0, 0.0, tx, 2.5))
+        eqs.append((0.0, 1.0, ty, 2.5))
+    if len(eqs) < 2:
+        return None, None
+    huber_u = 10.0 * float(upm or 3.2768)
+    weights = [e[3] for e in eqs]
+    sol = None
+    for _ in range(4):
+        a00 = a01 = a11 = b0 = b1 = 0.0
+        for (nx, ny, rhs, _), w in zip(eqs, weights):
+            a00 += w * nx * nx
+            a01 += w * nx * ny
+            a11 += w * ny * ny
+            b0 += w * nx * rhs
+            b1 += w * ny * rhs
+        det = a00 * a11 - a01 * a01
+        if abs(det) < 1e-6:
+            return None, None
+        sx = (a11 * b0 - a01 * b1) / det
+        sy = (-a01 * b0 + a00 * b1) / det
+        if not (math.isfinite(sx) and math.isfinite(sy)):
+            return None, None
+        sol = (sx, sy)
+        new_w = []
+        for nx, ny, rhs, base_w in eqs:
+            r = abs(nx * sx + ny * sy - rhs)
+            new_w.append(base_w if r <= huber_u else base_w * (huber_u / r))
+        weights = new_w
+    if sol is None:
+        return None, None
+    sx, sy = sol
+    errs_m = []
+    for px, py, brg in rays:
+        rad = math.radians(brg)
+        nx, ny = math.cos(rad), -math.sin(rad)
+        errs_m.append(abs(nx * sx + ny * sy - (nx * px + ny * py)) / float(upm or 3.2768))
+    for tx, ty in landings:
+        errs_m.append(math.hypot(sx - tx, sy - ty) / float(upm or 3.2768))
+    errs_m.sort()
+    med_err = errs_m[len(errs_m) // 2] if errs_m else 999.0
+    return [round(sx, 1), round(sy, 1)], med_err
+
+
+def group_sightings(sightings, *, persistent=False, spawn_sites=None):
     """Group only allowed anchors; sensing batches are NOT creature identities."""
     def quality(s):
         uncertainty = s['uncertainty_units']
         evidence = mapping(s.get('position_provenance'))
         confidence = evidence.get('confidence')
         return (s['position'] is None, s['position_source'] != 'user_confirmed_sidecar',
+                s['position_source'] == 'world_3d_buoy',
                 uncertainty if uncertainty is not None else math.inf,
                 evidence.get('player_pose_verified') is not True,
                 -confidence if finite_number(confidence) else 0, s['ref'])
@@ -728,31 +921,46 @@ def group_sightings(sightings, *, persistent=False):
                          and a['cycle_start'] == b['cycle_start']
                          and not a['spans_refresh'] and not b['spans_refresh'])
             if not same_site:
+                # 若两者都有明确目录 site_id 但不同，永不合并；若仅一方有 site_id 而另一方为同周期近距实测/推导落点（<=20m），归并到同一目标避免一拆二。
+                if (not (fixed_a and fixed_b)
+                        and same_cycle(a, b)
+                        and not simultaneous_conflict(a, b)
+                        and math.dist(a['position'], b['position']) <= 20 * min(a['units_per_meter'], b['units_per_meter'])):
+                    return True
                 return False
             if a.get('fixed_site_label') == 'egg':
                 return True  # 同巢穴最多一颗；相邻但不同site_id永不合并。
             # 同刷新周期（同一天 04:00）内同站点重复发现自动去重；仅同帧双图标不合并。
             return not simultaneous_conflict(a, b)
         ca, cb = candidates(a), candidates(b)
+        max_dist_m = 25 if (persistent and ('world_3d_buoy' in (a.get('position_source'), b.get('position_source')))) else 20
         return (same_cycle(a, b) and not simultaneous_conflict(a, b)
-                and math.dist(a['position'], b['position']) <= 20 * min(a['units_per_meter'], b['units_per_meter'])
+                and math.dist(a['position'], b['position']) <= max_dist_m * min(a['units_per_meter'], b['units_per_meter'])
                 and (not ca or not cb or bool(ca & cb)))
 
     def bearing_matches(s, anchor):
-        if (s.get('fixed_site_id') or anchor.get('fixed_site_id')
-                or s.get('association_blocked') or anchor.get('association_blocked')
-                or not same_cycle(s, anchor) or s['run_id'] != anchor['run_id']
-                or s['latest_observation_gate'].get('reason') not in ('edge_bearing_only', 'outside_trusted_radius')
-                or not s['player_pose'] or not finite_number(s['bearing_deg'])
-                or not finite_number(s['last_seen']) or not finite_number(anchor['position_timestamp'])
-                or abs(s['last_seen'] - anchor['position_timestamp']) > 30
-                or not (candidates(s) & candidates(anchor))):
+        if (s.get('association_blocked') or anchor.get('association_blocked')
+                or not same_cycle(s, anchor) or anchor.get('position') is None
+                or simultaneous_conflict(s, anchor)):
             return False
-        dx, dy = (anchor['position'][i] - s['player_pose'][i] for i in (0, 1))
+        ca, cb = candidates(s), candidates(anchor)
+        if ca and cb and not (ca & cb):
+            return False
+        # 同刷新周期内，未定位记录的粗估位置若落在已确认点 25m 内，直接归并入该已确认目标。
+        if s.get('estimated_position') is not None:
+            if math.dist(s['estimated_position'], anchor['position']) <= 25 * min(s['units_per_meter'], anchor['units_per_meter']):
+                return True
+        if not finite_number(s.get('bearing_deg')):
+            return False
+        pose = s.get('player_pose') or s.get('estimated_player_pose')
+        if not pose:
+            return False
+        dx, dy = (anchor['position'][i] - pose[i] for i in (0, 1))
         distance_m = math.hypot(dx, dy) / s['units_per_meter']
         angle = abs((math.degrees(math.atan2(dx, dy)) - s['bearing_deg'] + 180) % 360 - 180)
-        # This is detection persistence, NOT the 45m scan-coverage radius.
-        return 0 < distance_m <= 195 and angle <= 12
+        # 近距离(<=35m)位姿误差折算角度更大，放宽到 18°；中远距离(35~195m)保持 12°。
+        max_angle = 18.0 if distance_m <= 35.0 else 12.0
+        return 0 < distance_m <= 195 and angle <= max_angle
 
     groups = []
     for s in sorted((s for s in sightings if s['position']), key=quality):
@@ -778,6 +986,159 @@ def group_sightings(sightings, *, persistent=False):
                 unplaced.append(s)
             else:
                 groups[i].append(s)
+    # 多射线 + 3D 水平落点联合几何收敛与目录吸附（特殊奇波与奇波蛋通用）：
+    # 1) 汇总未定位记录的全部 2D 方位射线与 3D 浮标落点，先向已知刷新点/蛋巢投票并同时算纯几何 Huber 交汇中心；
+    # 2) 高分且广视差唯一收敛（或 >=2 个 3D 落点紧凑汇聚）-> 晋升为确认点（离已知刷新点 <=20m 吸附目录点，否则用纯几何交点）；
+    # 3) 低分/窄视差/歧义 -> 合并为单个保守疑似点 '?'，投影在最高分刷新点或几何中心上，绝不留多条重复鬼影或全部丢弃。
+    voted_groups = []
+    if unplaced and (spawn_sites or len(unplaced) >= 1):
+        cycle_buckets = {}
+        for s in unplaced:
+            ckey = (s['map_id'], None if persistent else s['cycle_start'], s['spans_refresh'])
+            cycle_buckets.setdefault(ckey, []).append(s)
+        remaining_unplaced = []
+        for _ckey, bucket in cycle_buckets.items():
+            pool = list(bucket)
+            for _ in range(8):
+                if not pool:
+                    break
+                member_rays = []
+                member_landings = []
+                for idx_m, m in enumerate(pool):
+                    rays = []
+                    for entry in (m.get('bearing_track') or ()):
+                        if isinstance(entry, dict):
+                            bp = xy(entry.get('pose') or entry.get('player_pose'))
+                            bd = entry.get('bearing_deg')
+                            if bp is not None and finite_number(bd):
+                                rays.append((float(bp[0]), float(bp[1]), float(bd)))
+                    if not rays:
+                        mp = m.get('player_pose') or m.get('estimated_player_pose')
+                        mb = m.get('bearing_deg')
+                        if mp is not None and finite_number(mb):
+                            rays.append((float(mp[0]), float(mp[1]), float(mb)))
+                    landings = []
+                    for h in (m.get('world_3d_history') or ()):
+                        if isinstance(h, dict):
+                            lp = xy(h.get('target_xy'))
+                            if lp is not None:
+                                landings.append((float(lp[0]), float(lp[1])))
+                    member_rays.append((idx_m, m, rays))
+                    member_landings.append((idx_m, landings))
+                all_rays = [(idx_m, r) for idx_m, _, rays in member_rays for r in rays]
+                all_landings = [(idx_m, lp) for idx_m, lps in member_landings for lp in lps]
+                if not all_rays and not all_landings:
+                    break
+                upm = float(pool[0].get('units_per_meter') or 3.2768)
+                scored_sites = []
+                for site in (spawn_sites or ()):
+                    sx, sy = float(site['position'][0]), float(site['position'][1])
+                    hits_ang = []
+                    hits_err = []
+                    hit_members = set()
+                    landing_hits = 0
+                    for idx_m, (px, py, brg) in all_rays:
+                        dx, dy = sx - px, sy - py
+                        dist_m = math.hypot(dx, dy) / upm
+                        if not (1.0 <= dist_m <= 195.0):
+                            continue
+                        true_brg = math.degrees(math.atan2(dx, dy)) % 360.0
+                        err = abs((true_brg - brg + 180.0) % 360.0 - 180.0)
+                        gate = 18.0 if dist_m <= 35.0 else 12.0
+                        if err <= gate:
+                            hits_ang.append(true_brg)
+                            hits_err.append(err)
+                            hit_members.add(idx_m)
+                    for idx_m, (lx, ly) in all_landings:
+                        if math.hypot(lx - sx, ly - sy) <= 25.0 * upm:
+                            landing_hits += 1
+                            hit_members.add(idx_m)
+                    if not hits_ang and landing_hits == 0:
+                        continue
+                    angs = sorted(hits_ang)
+                    if len(angs) >= 2:
+                        gaps = [(angs[(j + 1) % len(angs)] - angs[j]) % 360.0 for j in range(len(angs))]
+                        spread = 360.0 - max(gaps)
+                    else:
+                        spread = 0.0
+                    mean_err = (sum(hits_err) / len(hits_err)) if hits_err else 0.0
+                    eff_hits = len(hits_ang) + landing_hits * 3.0
+                    score = eff_hits * (1.0 + min(spread, 90.0) / 45.0) / (1.0 + mean_err / 10.0)
+                    scored_sites.append((score, len(hits_ang), landing_hits, spread, mean_err, site, hit_members))
+                if not scored_sites:
+                    # 目录外纯几何交汇兜底（防止表外未收录新点被完全丢弃）
+                    geo_pos, geo_err = _solve_ray_landing_center(
+                        [r for _, r in all_rays], [lp for _, lp in all_landings], upm)
+                    if geo_pos is None:
+                        break
+                    angs = []
+                    for _, (px, py, _brg) in all_rays:
+                        angs.append(math.degrees(math.atan2(geo_pos[0] - px, geo_pos[1] - py)) % 360.0)
+                    angs.sort()
+                    spread = (360.0 - max((angs[(j + 1) % len(angs)] - angs[j]) % 360.0 for j in range(len(angs)))) if len(angs) >= 2 else 0.0
+                    tight_geo = ((len(all_rays) >= 4 and spread >= 25.0 and geo_err <= 8.0)
+                                 or (len(all_landings) >= 2 and geo_err <= 12.0))
+                    if not tight_geo:
+                        break
+                    voted_groups.append((list(pool), {
+                        'position': geo_pos,
+                        'site_id': None,
+                        'score': round(float(len(all_rays) + len(all_landings) * 3), 1),
+                        'runner_up_score': 0.0,
+                        'hits': len(all_rays),
+                        'landing_hits': len(all_landings),
+                        'spread_deg': round(spread, 1),
+                        'mean_err_deg': round(geo_err, 1),
+                        'geometric_center': geo_pos,
+                        'geometric_err_m': round(geo_err, 1),
+                        'confirmed': True,
+                        'source_mode': 'multi_ray_geometric_fit',
+                    }))
+                    pool = []
+                    break
+                scored_sites.sort(key=lambda item: item[0], reverse=True)
+                score, hit_cnt, landing_hits, spread, mean_err, top_site, hit_members = scored_sites[0]
+                sx, sy = float(top_site['position'][0]), float(top_site['position'][1])
+                runner_up = 0.0
+                for sc2, _, _, _, _, site2, _ in scored_sites[1:]:
+                    if math.hypot(float(site2['position'][0]) - sx, float(site2['position'][1]) - sy) > 25.0 * upm:
+                        runner_up = sc2
+                        break
+                matched_members = [pool[idx_m] for idx_m in sorted(hit_members)]
+                matched_rays = [r for idx_m, r in all_rays if idx_m in hit_members]
+                matched_landings = [lp for idx_m, lp in all_landings if idx_m in hit_members]
+                geo_pos, geo_err = _solve_ray_landing_center(matched_rays, matched_landings, upm)
+                pool = [m for idx_m, m in enumerate(pool) if idx_m not in hit_members]
+                high_consensus = (
+                    (hit_cnt >= 4 and spread >= 25.0 and mean_err <= 8.0
+                     and (runner_up <= 0.0 or score >= 2.2 * runner_up))
+                    or (landing_hits >= 2 and (runner_up <= 0.0 or score >= 1.8 * runner_up))
+                )
+                # 若纯几何交汇极紧致但距目录点 >20m，说明真实目标在表外，直接采信纯几何交点不硬吸附错点
+                use_geo = (
+                    geo_pos is not None and geo_err is not None and geo_err <= 7.0
+                    and ((hit_cnt >= 4 and spread >= 25.0) or landing_hits >= 2)
+                    and math.hypot(geo_pos[0] - sx, geo_pos[1] - sy) > 20.0 * upm
+                )
+                final_pos = geo_pos if use_geo else [round(sx, 1), round(sy, 1)]
+                vote_meta = {
+                    'position': final_pos,
+                    'site_id': None if use_geo else top_site.get('site_id'),
+                    'score': round(score, 1),
+                    'runner_up_score': round(runner_up, 1),
+                    'hits': hit_cnt,
+                    'landing_hits': landing_hits,
+                    'spread_deg': round(spread, 1),
+                    'mean_err_deg': round(mean_err, 1),
+                    'geometric_center': geo_pos,
+                    'geometric_err_m': round(geo_err, 1) if geo_err is not None else None,
+                    'confirmed': high_consensus or use_geo,
+                    'source_mode': 'multi_ray_geometric_fit' if use_geo else 'multi_ray_spawn_vote',
+                }
+                voted_groups.append((matched_members, vote_meta))
+            remaining_unplaced.extend(pool)
+        unplaced = remaining_unplaced
+
     # Unlocated tracks remain inspectable, but are shown as a run/cycle sensing
     # batch, not a swarm of guessed boxes or a claimed single creature identity.
     batches = {}
@@ -785,8 +1146,9 @@ def group_sightings(sightings, *, persistent=False):
         key = (s['map_id'], s['run_id'], None if persistent else s['cycle_start'], s['spans_refresh'])
         batches.setdefault(key, []).append(s)
     groups.extend(batches.values())
+    all_grouped = [(m, None) for m in groups] + voted_groups
     out = []
-    for members in groups:
+    for members, vote_meta in all_grouped:
         representative = min(members, key=quality)
         group = {k: v for k, v in representative.items() if k != 'raw_record'}
         if group.get('estimated_position') is None:
@@ -817,10 +1179,59 @@ def group_sightings(sightings, *, persistent=False):
             # 组里只要有一条不靠近 boss 的观测，就不是 boss 疑似。
             boss_suspect=(representative.get('boss_suspect')
                           if all(s.get('boss_suspect') for s in members) else None),
+            world_3d_range=(representative.get('world_3d_range')
+                            or next((m.get('world_3d_range') for m in members if isinstance(m.get('world_3d_range'), dict)), None)),
+            world_3d_history=sorted(
+                [h for m in members for h in (m.get('world_3d_history') or ())],
+                key=lambda e: float(e.get('t') or 0), reverse=True,
+            )[:64],
+            triangulated_position=(representative.get('triangulated_position')
+                                   or next((m.get('triangulated_position') for m in members if m.get('triangulated_position') is not None), None)),
+            bearing_track=sorted(
+                [entry for m in members for entry in (m.get('bearing_track') or ())],
+                key=lambda e: float(e.get('t') or 0), reverse=True,
+            )[:64],
             members=[{k: s.get(k) for k in ('ref', 'id', 'run_id', 'record_index', 'observations', 'discovery_state',
                                             'position_source', 'position_provenance', 'coordinate_status',
-                                            'estimated_position', 'estimated_position_source', 'estimated_player_pose', 'bearing_deg')} for s in members],
+                                            'estimated_position', 'estimated_position_source', 'estimated_player_pose', 'bearing_deg',
+                                            'world_3d_range')} for s in members],
         )
+        # P5: 持续锁定一致性规则——真特殊奇波在 100m 内发现后会持续锁定到约 180~200m；
+        # 若非贴边且无 3D 浮标确认，仅 1~2 帧瞬时闪现（<=1.5s）即消失，自动降级为疑似瞬时闪现，不作为已确认发现。
+        if (not persistent
+                and group.get('position_source') != 'user_confirmed_sidecar'
+                and group.get('suspected') is not False
+                and group['observations'] <= 2
+                and all(m.get('edge_clamped') is False for m in members)
+                and not group.get('world_3d_range')
+                and not group.get('ocr_distance_m')
+                and not group.get('world_3d_history')):
+            dur = (float(group['last_seen']) - float(group['first_seen'])
+                   if finite_number(group.get('first_seen')) and finite_number(group.get('last_seen')) else 0.0)
+            if dur <= 1.5:
+                group['suspected'] = True
+                if not group.get('suspected_reason'):
+                    group['suspected_reason'] = 'transient_unpersisted_flash'
+        if vote_meta is not None:
+            group['multi_ray_vote'] = vote_meta
+            if vote_meta['confirmed']:
+                group['position'] = vote_meta['position']
+                group['position_allowed'] = True
+                group['bearing_only'] = False
+                group['discovery_state'] = 'located'
+                group['group_kind'] = 'anchor'
+                src_mode = vote_meta.get('source_mode') or 'multi_ray_spawn_vote'
+                group['position_source'] = src_mode
+                group['coordinate_status'] = src_mode
+                group['suspected'] = False
+                group['suspected_reason'] = None
+                group['estimated_position'] = vote_meta['position']
+                group['estimated_position_source'] = src_mode
+            else:
+                group['estimated_position'] = vote_meta['position']
+                group['estimated_position_source'] = 'multi_ray_spawn_vote_suspected'
+                group['suspected'] = True
+                group['suspected_reason'] = 'ray_vote_low_consensus'
         out.append(group)
     return sorted(out, key=lambda s: s['first_seen'] or 0, reverse=True)
 
@@ -1223,6 +1634,9 @@ class ViewerData:
         self._report_cache = JsonFileCache(max_bytes=4 * 1024 * 1024, project=self._report_metadata)
         self._fixed_catalogs = {}
         self._habitat_catalogs = {}
+        self._vote_sites = {}
+        self._resp_cache_lock = threading.Lock()
+        self._resp_cache = {}
         self._read_json = self.json_cache.read
         self.maps = {map_identity(m): m for m in load_maps(self.root / 'assets/map')}
         self._map_names = {mid: (mid, m.name, *MAP_NAME_ALIASES.get(mid, ()))
@@ -1241,6 +1655,9 @@ class ViewerData:
         self._report_cache = JsonFileCache(max_bytes=4 * 1024 * 1024, project=self._report_metadata)
         self._fixed_catalogs = {}
         self._habitat_catalogs = {}
+        self._vote_sites = {}
+        self._resp_cache_lock = threading.Lock()
+        self._resp_cache = {}
         self._read_json = self.json_cache.read
         self.maps = {map_identity(m): m for m in load_maps(self.root / 'assets/map')}
         self._map_names = {mid: (mid, m.name, *MAP_NAME_ALIASES.get(mid, ()))
@@ -1622,8 +2039,134 @@ class ViewerData:
                 continue
         return runs, modified
 
+    def _stat_sig(self, *rel_paths):
+        base = self.root / 'checkpoints/short_full_patrol'
+        sig = []
+        if base.exists():
+            try:
+                entries = sorted(
+                    (e.name, e.path)
+                    for e in os.scandir(base)
+                    if e.is_dir(follow_symlinks=False)
+                )
+            except OSError:
+                entries = []
+            for _, run_path in entries:
+                for rel in rel_paths:
+                    target = os.path.join(run_path, rel)
+                    try:
+                        st = os.stat(target, follow_symlinks=False)
+                        sig.append((target, st.st_mtime_ns, st.st_size))
+                    except OSError:
+                        pass
+        corr = self.root / 'special_kibo_outputs/viewer_coordinate_corrections'
+        if corr.exists():
+            try:
+                for e in sorted(os.scandir(corr), key=lambda x: x.name):
+                    if e.name.endswith('.json') and e.is_file(follow_symlinks=False):
+                        st = e.stat(follow_symlinks=False)
+                        sig.append((e.path, st.st_mtime_ns, st.st_size))
+            except OSError:
+                pass
+        return tuple(sig)
+
+    @staticmethod
+    def _live_sig(snapshot, kind):
+        if snapshot is None:
+            return None
+        rows = getattr(snapshot, kind, ()) or ()
+        try:
+            payload = json.dumps(rows, sort_keys=True, ensure_ascii=False, default=str)
+        except Exception:
+            payload = repr(rows)
+        return (
+            getattr(snapshot, 'run_id', None),
+            getattr(snapshot, 'map_id', None),
+            getattr(snapshot, 'route_id', None),
+            getattr(snapshot, 'published_at', None),
+            getattr(snapshot, kind + '_total', 0),
+            getattr(snapshot, 'record_limit', None),
+            getattr(snapshot, 'kind_byte_limit', None),
+            payload,
+        )
+
+    def _resp_cache_get(self, key, sig):
+        with self._resp_cache_lock:
+            hit = self._resp_cache.get(key)
+            if hit is not None and hit[0] == sig:
+                return json.loads(hit[1])
+        return None
+
+    def _resp_cache_get_bytes(self, key, sig):
+        with self._resp_cache_lock:
+            hit = self._resp_cache.get(key)
+            if hit is not None and hit[0] == sig:
+                return hit[2]
+        return None
+
+    def _resp_cache_put(self, key, sig, value):
+        try:
+            encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError):
+            return
+        kind = key[0]
+        if kind == 'last_result' and encoded.startswith('{'):
+            wrapped = ('{"ok":true,' + encoded[1:]).encode('utf-8')
+        else:
+            wrapped = ('{"ok":true,"data":' + encoded + '}').encode('utf-8')
+        with self._resp_cache_lock:
+            self._resp_cache[key] = (sig, encoded, wrapped)
+
+    def _endpoint_sig(self, kind, mid):
+        if kind == 'last_result':
+            return (mid, self._stat_sig('summary.json'))
+        if kind == 'sightings':
+            snapshot = self._live_discoveries(mid)
+            hidden = self.dismissals.dismissed('sightings')
+            return (mid, self.units_per_meter(), frozenset(hidden),
+                    self._live_sig(snapshot, 'sightings'),
+                    self._stat_sig(os.path.join('special_icons', 'sightings.json'), 'weak_signals.json',
+                                   os.path.join('special_icons', 'classifications.json'), 'summary.json'))
+        if kind == 'eggs':
+            self.maps[mid]
+            default_units = self.units_per_meter() or 3.2768
+            snapshot = self._live_discoveries(mid)
+            hidden_eggs = self.dismissals.dismissed('eggs')
+            vanished_p = self.root / 'special_kibo_outputs' / 'vanished_eggs.json'
+            try:
+                vst = vanished_p.stat()
+                vanished_sig = (vst.st_mtime_ns, vst.st_size)
+            except OSError:
+                vanished_sig = None
+            return (mid, default_units, frozenset(hidden_eggs), vanished_sig,
+                    self._live_sig(snapshot, 'eggs'), self._live_sig(snapshot, 'sightings'),
+                    self._stat_sig('eggs.json', os.path.join('special_icons', 'sightings.json'),
+                                   'egg_classifications.json', os.path.join('special_icons', 'classifications.json'),
+                                   'summary.json'))
+        return None
+
+    def cached_http_json_bytes(self, kind, mid):
+        """Zero-copy HTTP JSON bytes for read-only polling endpoints (avoids GIL-bound json.loads/jsonable/json.dumps)."""
+        sig = self._endpoint_sig(kind, mid)
+        if sig is None:
+            return None
+        hit = self._resp_cache_get_bytes((kind, mid), sig)
+        if hit is not None:
+            return hit
+        if kind == 'sightings':
+            self.all_sightings(mid)
+        elif kind == 'eggs':
+            self.all_eggs(mid)
+        elif kind == 'last_result':
+            self.last_result(mid)
+        return self._resp_cache_get_bytes((kind, mid), sig)
+
     def last_result(self, mid):
         """比较全部小投影的真实结束时间；mtime较新不保证finished_at较新。"""
+        sig = (mid, self._stat_sig('summary.json'))
+        cached = self._resp_cache_get(('last_result', mid), sig)
+        if cached is not None:
+            return cached
         runs, modified = self._reports(mid)
         results = []
         for path, report in runs:
@@ -1637,7 +2180,9 @@ class ViewerData:
         latest = max(results, key=lambda r: (r['_order'], r['run_id']), default=None)
         if latest is not None:
             latest.pop('_order')
-        return {'map_id': mid, 'result': latest}
+        res = {'map_id': mid, 'result': latest}
+        self._resp_cache_put(('last_result', mid), sig, res)
+        return res
 
     def report_index(self, mid):
         runs, modified = self._reports(mid)
@@ -1757,8 +2302,9 @@ class ViewerData:
         confirmed = {}
         current_units = self.units_per_meter()
         current_version = f'daily-scan45-v3-units-{current_units:g}'
+        units_suffix = f'-v3-units-{current_units:g}'
         for version, day_state in histories.get(today, {}).get(mid, {}).items():
-            if version == current_version:
+            if version == current_version or (isinstance(version, str) and version.startswith('daily-scan') and version.endswith(units_suffix)):
                 confirmed.update(day_state.get('confirmed', {}))
         result['visited'] = confirmed
         result['visited_version'] = current_version
@@ -1812,9 +2358,10 @@ class ViewerData:
             raise ValueError('坐标复核文件的范围或数据结构不匹配')
         return {**data, 'sidecar': str(path)}
 
-    def _live_discoveries(self, mid):
-        provider = self._live_snapshot_provider
-        snapshot = provider() if callable(provider) else None
+    def _live_discoveries(self, mid, *, snapshot=_LIVE_UNSET):
+        if snapshot is _LIVE_UNSET:
+            provider = self._live_snapshot_provider
+            snapshot = provider() if callable(provider) else None
         if snapshot is None or snapshot.map_id not in self._map_names.get(mid, (mid, self.maps[mid].name)):
             return None
         # 内存来源也必须对应当前数据根下预期的原文件；不能绕过磁盘索引的目录/符号链接门。
@@ -1883,9 +2430,17 @@ class ViewerData:
                         # Reclassification changes lifetime/display kind, never
                         # the original special-coordinate field names or ref.
                         view = sighting_view(record, run_id, index, mid, units, persistent=classification == 'egg')
-                        # 生产未验证位姿会带空candidate_spawns；仅已重放合格的目录绑定可免此旧排除。
+                        # 生产未验证位姿会带空candidate_spawns；目录绑定（含多候选歧义）、3D浮标确认或连续稳定追踪免此旧排除，保留为疑似提示。
+                        fsb_status = (record.get('fixed_site_binding') or {}).get('status')
+                        tracked_confirmed = (
+                            int(record.get('observations') or 0) >= 3
+                            and (record.get('shared_icon_tracking') or {}).get('class_confirmed') is True
+                        )
                         no_spawns = ('candidate_spawns' in record and not record.get('candidate_spawns')
                                      and (record.get('bearing_fix') or {}).get('snap', {}).get('status') not in ('unique', 'ambiguous')
+                                     and fsb_status not in ('unique', 'ambiguous')
+                                     and not bool(record.get('world_buoy_confirmed'))
+                                     and not tracked_confirmed
                                      and view.get('position_source') != 'fixed_site_catalog')
                         is_excluded = classification in ('egg', 'puzzle', 'background') or no_spawns
                         view.update(classification=classification, classification_evidence=evidence,
@@ -1921,29 +2476,133 @@ class ViewerData:
             omitted_count=max(0, total-count), record_limit=snapshot.record_limit,
             kind_byte_limit=snapshot.kind_byte_limit)}
 
-    def all_sightings(self, mid):
+    def _weak_signals(self, mid):
+        """汇总本刷新周期（04:00）内各次运行记录的低置信度弱信号（>=0.45），15m 空间去重，最多 200 条。"""
+        base = self.root / 'checkpoints' / 'short_full_patrol'
+        if not base.exists():
+            return []
+        names = set(self._map_names.get(mid, (mid,)))
+        now_cycle = kibo_cycle_start(time.time())
+        units = self.units_per_meter()
+        merge_u = 15.0 * float(units or 3.2768)
+        items = []
+        try:
+            paths = sorted(base.glob('*/weak_signals.json'), key=lambda p: p.stat().st_mtime, reverse=True)[:12]
+        except OSError:
+            return []
+        for path in paths:
+            try:
+                data = self._read_json(path)
+            except Exception:
+                continue
+            if not isinstance(data, dict) or data.get('map_id') not in names:
+                continue
+            run_id = path.parent.name
+            for row in data.get('weak_signals') or ():
+                if not isinstance(row, dict):
+                    continue
+                pos = xy(row.get('position'))
+                conf = row.get('confidence')
+                if pos is None or not finite_number(conf) or float(conf) < 0.45:
+                    continue
+                ts = row.get('last_seen') or row.get('first_seen')
+                if not finite_number(ts) or float(ts) < 1_000_000_000.0:
+                    try:
+                        ts = path.stat().st_mtime
+                    except OSError:
+                        ts = None
+                if finite_number(ts) and now_cycle is not None and kibo_cycle_start(ts) != now_cycle:
+                    continue
+                lbl = str(row.get('label') or 'unknown')
+                merged = False
+                for ex in items:
+                    if ex['label'] == lbl and math.dist(ex['position'], pos) <= merge_u:
+                        ex['observations'] += int(row.get('observations') or 1)
+                        if float(conf) > ex['confidence']:
+                            ex['confidence'] = round(float(conf), 3)
+                            ex['position'] = pos
+                            ex['run_id'] = row.get('run_id') or run_id
+                        merged = True
+                        break
+                if not merged and len(items) < 200:
+                    items.append({
+                        'label': lbl,
+                        'confidence': round(float(conf), 3),
+                        'position': pos,
+                        'observations': int(row.get('observations') or 1),
+                        'run_id': row.get('run_id') or run_id,
+                        'last_seen': ts,
+                    })
+        return items
+
+    def _spawn_sites_for_voting(self, mid):
+        """合并已知栖息地与巡航刷新点目录（按坐标去重），供未定位多射线交叉投票使用。"""
+        if mid in self._vote_sites:
+            return self._vote_sites[mid]
+        seen = set()
+        sites = []
+        try:
+            if mid not in self._fixed_catalogs:
+                from src.map.fixed_sites import load_fixed_sites
+                self._fixed_catalogs[mid] = load_fixed_sites(self.root, mid)
+            cat = self._fixed_catalogs.get(mid) or {}
+            for s in (cat.get('habitats') or ()):
+                pos = xy(s.get('position'))
+                if pos is not None:
+                    key = (round(float(pos[0]), 1), round(float(pos[1]), 1))
+                    if key not in seen:
+                        seen.add(key)
+                        sites.append({'site_id': s.get('site_id'), 'position': [key[0], key[1]]})
+        except Exception:
+            pass
+        try:
+            raw = self._read_json(self.root / f'assets/map/patrol_points_{mid}.json', {})
+            for p in (raw.get('points') or ()):
+                pos = xy(p)
+                if pos is not None:
+                    key = (round(float(pos[0]), 1), round(float(pos[1]), 1))
+                    if key not in seen:
+                        seen.add(key)
+                        sites.append({'site_id': f"spawn:{p.get('id')}", 'position': [key[0], key[1]]})
+        except Exception:
+            pass
+        self._vote_sites[mid] = sites
+        return sites
+
+    def all_sightings(self, mid, *, snapshot=_LIVE_UNSET):
         """Keep every raw record; only 45m-gated anchors create map coordinates.
 
         Unknown classifications are not guessed. Unlocated sensing batches have
         their own counts and are never presented as confirmed creature identities.
         隐藏记录保留在响应里（带 dismissed 标记）供诊断，但不参与分组。
         """
-        snapshot = self._live_discoveries(mid)
-        out = self._sighting_records(mid, snapshot=snapshot)
+        snapshot = self._live_discoveries(mid, snapshot=snapshot)
         hidden = self.dismissals.dismissed('sightings')
+        sig = (mid, self.units_per_meter(), frozenset(hidden),
+               self._live_sig(snapshot, 'sightings'),
+               self._stat_sig(os.path.join('special_icons', 'sightings.json'), 'weak_signals.json',
+                              os.path.join('special_icons', 'classifications.json'), 'summary.json'))
+        cached = self._resp_cache_get(('sightings', mid), sig)
+        if cached is not None:
+            return cached
+        out = self._sighting_records(mid, snapshot=snapshot)
         for s in out:
             s['dismissed'] = s['ref'] in hidden
         active = [s for s in out if not s['excluded_from_special'] and not s['dismissed']]
         excluded = [s for s in out if s['excluded_from_special'] and not s['dismissed']]
         dismissed = [s for s in out if s['dismissed']]
-        groups = group_sightings(active)
-        return {'map_id': mid, **self._live_metadata(snapshot, 'sightings'),
+        groups = group_sightings(active, spawn_sites=self._spawn_sites_for_voting(mid))
+        weak_signals = self._weak_signals(mid)
+        res = {'map_id': mid, **self._live_metadata(snapshot, 'sightings'),
                 'count': len(out), 'active_count': len(active),
                 'sightings': out, 'excluded_count': len(excluded), 'excluded': excluded,
                 'dismissed_count': len(dismissed), 'dismissed': dismissed,
                 'group_count': len(groups), 'groups': groups,
+                'weak_signals': weak_signals,
                 'located_count': sum(g['position'] is not None for g in groups),
                 'unlocated_count': sum(s['position'] is None for s in active)}
+        self._resp_cache_put(('sightings', mid), sig, res)
+        return res
 
     def trial_discoveries(self, mid):
         from viewer.trial_discoveries import trial_discoveries
@@ -1964,8 +2623,22 @@ class ViewerData:
         m = self.maps[mid]
         default_units = self.units_per_meter() or 3.2768
         snapshot = self._live_discoveries(mid)
-        records, out, excluded, dismissed, pending = [], [], [], [], []
         hidden_eggs = self.dismissals.dismissed('eggs')
+        vanished_p = self.root / 'special_kibo_outputs' / 'vanished_eggs.json'
+        try:
+            vst = vanished_p.stat()
+            vanished_sig = (vst.st_mtime_ns, vst.st_size)
+        except OSError:
+            vanished_sig = None
+        sig = (mid, default_units, frozenset(hidden_eggs), vanished_sig,
+               self._live_sig(snapshot, 'eggs'), self._live_sig(snapshot, 'sightings'),
+               self._stat_sig('eggs.json', os.path.join('special_icons', 'sightings.json'),
+                              'egg_classifications.json', os.path.join('special_icons', 'classifications.json'),
+                              'summary.json'))
+        cached = self._resp_cache_get(('eggs', mid), sig)
+        if cached is not None:
+            return cached
+        records, out, excluded, dismissed, pending = [], [], [], [], []
         for path, data, rows, live in self._discovery_sources(mid, 'eggs', snapshot=snapshot):
             try:
                 rows = list(rows)
@@ -2045,16 +2718,6 @@ class ViewerData:
                     dismissed.append(view)
                 else:
                     out.append(view)
-        groups = group_sightings([e for e in out if e['discovery_state'] != 'pending'], persistent=True)
-        from src.map.egg_vanish import find_vanished_match, load_vanished_eggs
-        vanished_records = load_vanished_eggs(self.root, mid)
-        for g in groups:
-            pos = g.get('position')
-            match = (find_vanished_match(vanished_records, float(pos[0]), float(pos[1]),
-                                         g.get('last_seen'), units_per_meter=default_units)
-                     if isinstance(pos, (list, tuple)) and len(pos) == 2 else None)
-            g['vanished'] = match is not None
-            g['vanished_at'] = match['vanished_at'] if match is not None else None
         from src.map.fixed_sites import load_fixed_sites
         if mid not in self._fixed_catalogs:
             self._fixed_catalogs[mid] = load_fixed_sites(self.root, mid)
@@ -2064,8 +2727,19 @@ class ViewerData:
             coverage=catalog.get('coverage'), source_url=(catalog.get('source') or {}).get('url'),
             egg_sites=[{key: site.get(key) for key in ('site_id', 'name', 'position', 'source_id')}
                        for site in catalog.get('eggs', ())])
+        groups = group_sightings([e for e in out if e['discovery_state'] != 'pending'],
+                                 persistent=True, spawn_sites=fixed_catalog['egg_sites'])
+        from src.map.egg_vanish import find_vanished_match, load_vanished_eggs
+        vanished_records = load_vanished_eggs(self.root, mid)
+        for g in groups:
+            pos = g.get('position')
+            match = (find_vanished_match(vanished_records, float(pos[0]), float(pos[1]),
+                                         g.get('last_seen'), units_per_meter=default_units)
+                     if isinstance(pos, (list, tuple)) and len(pos) == 2 else None)
+            g['vanished'] = match is not None
+            g['vanished_at'] = match['vanished_at'] if match is not None else None
         # count/active_count/eggs 保留旧记录集合语义；正式发现统计取 groups/located_count。
-        return {'map_id': mid, **self._live_metadata(snapshot, 'eggs'),
+        res = {'map_id': mid, **self._live_metadata(snapshot, 'eggs'),
                 'count': len(out), 'active_count': len(out), 'eggs': out,
                 'fixed_catalog': fixed_catalog,
                 'groups': groups, 'group_count': len(groups),
@@ -2075,6 +2749,8 @@ class ViewerData:
                 'confirmed_record_count': sum(e['discovery_state'] != 'pending' for e in out),
                 'records': records, 'excluded_count': len(excluded), 'excluded': excluded,
                 'dismissed_count': len(dismissed), 'dismissed': dismissed}
+        self._resp_cache_put(('eggs', mid), sig, res)
+        return res
 
     def logs(self):
         path = self.root / 'logs/kibo.log'

@@ -556,6 +556,53 @@ def observe_egg_sightings(records, detections, frame, *, units_per_meter,
     return new
 
 
+def _prepare_minimap_evidence(frame, center, *, width, height, scale):
+    """生成 1080p 等效 220×220 纯净小地图、32×32 无损训练切片与局部几何元数据。"""
+    (cx, cy), _ = minimap_icon_geometry(width, height)
+    radius = 110.0 * scale
+    x0 = max(0, int(round(cx - radius)))
+    y0 = max(0, int(round(cy - radius)))
+    x1 = min(int(width), int(round(cx + radius)))
+    y1 = min(int(height), int(round(cy + radius)))
+    raw_roi = frame[y0:y1, x0:x1, :3]
+    raw_h, raw_w = raw_roi.shape[:2]
+    target_size = 220
+    if raw_h > 0 and raw_w > 0 and (raw_h != target_size or raw_w != target_size):
+        interp = cv2.INTER_AREA if (raw_w > target_size or raw_h > target_size) else cv2.INTER_LINEAR
+        minimap = cv2.resize(raw_roi, (target_size, target_size), interpolation=interp)
+    else:
+        minimap = raw_roi.copy()
+    saved_h, saved_w = minimap.shape[:2]
+    local_x = (float(center[0]) - x0) * (saved_w / max(1, raw_w))
+    local_y = (float(center[1]) - y0) * (saved_h / max(1, raw_h))
+
+    # 与 icon_cnn4.crop_icon_patch 完全一致的 32×32 裁切与缩放，直接用于离线复现和训练
+    half = max(6.0, 16.0 * scale)
+    px0 = int(round(float(center[0]) - half))
+    py0 = int(round(float(center[1]) - half))
+    px1 = int(round(float(center[0]) + half))
+    py1 = int(round(float(center[1]) + half))
+    pad_l, pad_t = max(0, -px0), max(0, -py0)
+    pad_r, pad_b = max(0, px1 - int(width)), max(0, py1 - int(height))
+    crop = frame[max(0, py0):min(int(height), py1), max(0, px0):min(int(width), px1), :3]
+    patch32 = None
+    if crop.size > 0:
+        if pad_l or pad_t or pad_r or pad_b:
+            crop = cv2.copyMakeBorder(crop, pad_t, pad_b, pad_l, pad_r, cv2.BORDER_REPLICATE)
+        patch32 = cv2.resize(crop, (32, 32), interpolation=cv2.INTER_AREA)
+
+    geometry = {
+        "frame_size": [int(width), int(height)],
+        "scale_to_1080": round(float(scale), 4),
+        "crop_origin_xy": [int(x0), int(y0)],
+        "crop_raw_size": [int(raw_w), int(raw_h)],
+        "saved_size": [int(saved_w), int(saved_h)],
+        "icon_local_xy": [round(local_x, 2), round(local_y, 2)],
+        "icon_box_local": [round(local_x - 16.0, 2), round(local_y - 16.0, 2), 32.0, 32.0],
+    }
+    return minimap, patch32, geometry
+
+
 class SpecialKiboSightings:
     def __init__(self, directory, *, map_id, units_per_meter=3.2768, candidates=(),
                  radius_m=DEFAULT_MINIMAP_RADIUS_M):
@@ -582,10 +629,12 @@ class SpecialKiboSightings:
         One frame per new identity is kept in memory, never one per observation.
         A later/better coordinate anchor does not overwrite the first raw image.
         """
-        for identity, (_full_frame, minimap) in list(self._pending_evidence.items()):
+        for identity, (patch32, minimap) in list(self._pending_evidence.items()):
             try:
                 if not write_image(self.directory / f"{identity}_minimap.jpg", minimap):
                     raise OSError("特殊图标证据截图写入失败")
+                if patch32 is not None:
+                    write_image(self.directory / f"{identity}_patch32.png", patch32)
             except (OSError, cv2.error) as exc:
                 self.write_error = str(exc)
                 return False
@@ -685,15 +734,18 @@ class SpecialKiboSightings:
                     projection=projection, now=now, units=self.units, scale=scale, claimed=claimed)
             if matched is None:
                 identity = f"icon_{len(self.records) + 1:04d}"
-                (cx, cy), _ = minimap_icon_geometry(width, height)
-                radius = 110 * scale
-                roi = frame[max(0, int(cy-radius)):int(cy+radius), max(0, int(cx-radius)):int(cx+radius)]
-                self._pending_evidence[identity] = (None, roi.copy())
+                minimap_img, patch32_img, minimap_geo = _prepare_minimap_evidence(
+                    frame, detection.center, width=width, height=height, scale=scale)
+                self._pending_evidence[identity] = (patch32_img, minimap_img)
+                images_map = {"minimap": f"{identity}_minimap.jpg"}
+                if patch32_img is not None:
+                    images_map["patch32"] = f"{identity}_patch32.png"
                 matched = {"id": identity, "first_seen": now, "observations": 0,
                     "classification": "special_kibo_candidate", "detector_version": 2,
                     "source": "minimap", "first_icon": deepcopy(fields["icon"]), "image_timestamp": now,
                     "suspected": not bool(confirmed),
-                    "images": {"minimap": f"{identity}_minimap.jpg"}}
+                    "minimap_geometry": minimap_geo,
+                    "images": images_map}
                 self.records.append(matched)
                 new.append(identity)
             anchor_pos = candidate_ids[0]["position"] if (projection.coordinate_eligible and candidate_ids) else None
@@ -708,6 +760,11 @@ class SpecialKiboSightings:
                 # A world marker confirms kind/presence only, never coordinates.
                 matched["suspected"] = False
                 matched["world_marker_confirmed_at"] = now
+            elif (matched.get("classification") == "special_kibo_candidate"
+                  and matched.get("observations", 0) >= 2
+                  and float((matched.get("icon") or {}).get("confidence") or 0.0) >= 0.90):
+                # 高置信度 CNN 连续多次明确命中时，直接转为已确认（单帧/低分边缘候选仍保留疑似）
+                matched["suspected"] = False
             self.last_seen[matched["id"]] = now
             claimed.add(matched["id"])
         if persist:
