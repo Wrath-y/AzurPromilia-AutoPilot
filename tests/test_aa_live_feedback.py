@@ -9,7 +9,8 @@ from unittest.mock import Mock, patch
 
 from src.autopilot.aa_brain import AABrain
 from src.autopilot.aa_runner import AAPatrolRunner
-from src.autopilot.brain import ALIGN, CRUISE, FAILED, PIVOT, BrainConfig, Command, Waypoint
+from src.autopilot.brain import ALIGN, CRUISE, FAILED, PIVOT, STOPPING, BrainConfig, Command, Waypoint
+from src.autopilot.camera_course import CameraCourseObserver
 from src.autopilot.estimator import NavState
 from src.autopilot.guidance import GuidanceConfig
 from src.autopilot.pipeline import GuardState
@@ -48,11 +49,15 @@ class AAFeedbackTests(unittest.TestCase):
         brain._aligned_since = 0.
         brain.tick(.2, state(.2), [])
         self.assertEqual(brain.phase, CRUISE)
-        for captured in (-1., 2.):
+        for captured in (.2-AABrain.ARROW_MAX_AGE-.01, 2.):
             with self.subTest(captured=captured):
                 brain = self.brain()
-                brain._aligned_since = 0.
-                brain.tick(.2, state(.2, captured=captured), [])
+                # 升降刚结束且静止转向已达上限，下一步须等待本代的新鲜箭头。
+                brain._post_altitude = (brain.cursor, .05)
+                brain.note_yaw(brain.ALIGN_BURST_DEGREES * 15., 15.)
+                result = brain.tick(.2, state(.2, camera=110., captured=captured), [])
+                self.assertFalse(result.hold)
+                self.assertEqual(result.yaw_pixels, 0)
                 deadline = brain._alignment_deadline
                 self.assertEqual(brain.phase, ALIGN)
                 brain._set(ALIGN, .5)
@@ -67,6 +72,16 @@ class AAFeedbackTests(unittest.TestCase):
                 self.assertEqual(brain.phase, FAILED)
                 self.assertEqual(result.request, 'fail')
                 self.assertFalse(result.hold)
+
+    def test_missing_arrow_and_lost_position_cannot_start_a_displacement_probe(self):
+        brain = self.brain()
+        st = replace(state(.2, arrow=None), last_fix_at=None, arrow_captured_at=None,
+                     position_sigma=(brain.cfg.lost_sigma_m + 1.) * brain.g.units)
+        cmd = brain.tick(.2, st, [])
+        self.assertEqual(brain.phase, STOPPING)
+        self.assertFalse(cmd.hold)
+        self.assertEqual(cmd.yaw_pixels, 0)
+        self.assertFalse(brain.passed)
 
     def test_continuous_pivot_does_not_brake_and_recomputes_after_observed_alignment(self):
         brain = self.brain()
@@ -88,12 +103,13 @@ class AAFeedbackTests(unittest.TestCase):
 
     def test_alignment_burst_and_displacement_are_bounded(self):
         brain = self.brain()
-        brain.note_yaw(1350, 15.)
+        brain.note_yaw(brain.ALIGN_BURST_DEGREES * 15., 15.)
         cmd = brain.tick(.1, state(.1, camera=110., arrow=110.), [])
         self.assertEqual(brain.phase, PIVOT)
         self.assertEqual(cmd.yaw_pixels, 0)
         self.assertTrue(cmd.hold)
-        far = replace(state(.2, camera=110., arrow=110., holding=True), position=(90., 0.))
+        far_x = (brain.PIVOT_DISTANCE_M + 1.) * brain.g.units
+        far = replace(state(.2, camera=110., arrow=110., holding=True), position=(far_x, 0.))
         cmd = brain.tick(.2, far, [])
         self.assertIsNone(cmd.request)
         self.assertFalse(cmd.hold)
@@ -103,7 +119,9 @@ class AAFeedbackTests(unittest.TestCase):
     def exhaust(self):
         brain = self.brain()
         brain.phase = PIVOT
-        brain.tick(0., state(0., holding=True), [])
+        # 停车复核夹具统一以 x=90 为停点；从超过转身距离上限的起点移到这里。
+        start_x = 90. - (brain.PIVOT_DISTANCE_M + 1.) * brain.g.units
+        brain.tick(0., replace(state(0., holding=True), position=(start_x, 0.)), [])
         cmd = brain.tick(.2, replace(state(.2, camera=277., arrow=354., holding=True),
                                     position=(90., 0.)), [])
         self.assertFalse(cmd.hold)
@@ -144,8 +162,9 @@ class AAFeedbackTests(unittest.TestCase):
         deadline = brain._alignment_deadline
         brain.resume(1., 'guard_stale')
         self.assertEqual(brain._alignment_deadline, deadline)
+        far_x = 90. + (brain.PIVOT_DISTANCE_M + 1.) * brain.g.units
         cmd = brain.tick(1.1, replace(state(1.1, camera=277., arrow=354., holding=True),
-                                    position=(180., 0.)), [])
+                                    position=(far_x, 0.)), [])
         self.assertEqual(cmd.request, 'fail')
         self.assertFalse(cmd.hold)
         self.assertTrue(cmd.brake)
@@ -193,7 +212,7 @@ class AAFeedbackTests(unittest.TestCase):
         arrows = [(1.+k*.1, (359.+k*.5)%360., 2.) for k in range(5)]
         fixes = [dict(source='sift', captured_at=1.+k*.2, position=(0., 0.), sigma=1.) for k in range(3)]
         self.assertIsNotNone(aa_stationary_evidence(1.4, 1., arrows, fixes, 1.))
-        for bad in ([(t, h, 8.) for t, h, _ in arrows],
+        for bad in ([(t, h, CameraCourseObserver.MAX_ARROW_SIGMA+1.) for t, h, _ in arrows],
                     [(t, k*15., s) for k, (t, _, s) in enumerate(arrows)],
                     [(t, float('nan'), s) for t, _, s in arrows],
                     [(t+1., h, s) for t, h, s in arrows]):
@@ -220,6 +239,8 @@ class AAFeedbackTests(unittest.TestCase):
         runner = AAPatrolRunner.__new__(AAPatrolRunner)
         runner.clock = clock
         runner.settled_course_enabled = False
+        runner._deferred_takeoff_climb = None
+        runner._terrain_alt = None
         runner.brain = SimpleNamespace(cursor=1)
         runner.est = SimpleNamespace(heading=SimpleNamespace(holding=held), on_mouse=Mock(), on_hold=Mock())
         runner._event = Mock()
@@ -304,13 +325,14 @@ class AAFeedbackTests(unittest.TestCase):
         rows = [dict(type='meta', units=3.2768, speed=29.72, departure=[0., 0.],
                      waypoints=[dict(x=100., y=0., radius=10.)]),
                 dict(type='event', event='pivot_start', at=0., cursor=0)]
-        for at, x in ((0., 0.), (3.43, 84.2)):
+        distance_m = AABrain.PIVOT_DISTANCE_M + 1.
+        for at, x in ((0., 0.), (3.43, distance_m*rows[0]['units'])):
             rows.append(dict(type='tick', t=at, stamp=at, x=x, y=0., vx=20., vy=0., sigma=1.,
                 speed=20., camera=277.267, camera_sigma=2., character=354., character_sigma=2.,
                 turn_rate=90., gain=1., ppd=15., holding=True,
                 arrow=dict(heading=353.987, sigma_deg=2., reason=''), fix=None))
         rows.append(dict(type='event', event='aa_pivot_unconfirmed', at=3.43, cursor=0,
-                         distance_m=25.7, gap=76.72))
+                         distance_m=distance_m, gap=76.72))
         with TemporaryDirectory() as directory:
             path = Path(directory)/'trace.jsonl'
             raw = '\n'.join(json.dumps(row) for row in rows).encode()
@@ -366,7 +388,7 @@ class AAFeedbackTests(unittest.TestCase):
 
     def test_stationary_diagnostics_report_all_evidence_gates_without_relaxation(self):
         from src.autopilot.camera_course import aa_stationary_evidence
-        arrows = [(1.+k*.1, 10.+k*10., 5.) for k in range(5)]
+        arrows = [(1.+k*.1, 10.+k*10., CameraCourseObserver.MAX_ARROW_SIGMA+1.) for k in range(5)]
         fixes = [dict(source='sift', captured_at=1.+k*.2, position=(k*3., 0.), sigma=4.) for k in range(3)]
         diagnostics = {}
         self.assertIsNone(aa_stationary_evidence(1.4, 1., arrows, fixes, 1., diagnostics=diagnostics))

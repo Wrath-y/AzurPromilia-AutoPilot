@@ -61,7 +61,7 @@ class CameraCourseRuntimeTests(unittest.TestCase):
             if clock.perf_counter()-runner._started_at>3.:
                 t.config[CAMERA_COURSE_CONFIG_KEY]=False
         task.on_budget=budget
-        with self.assertRaisesRegex(NavigationError,'A实测航迹镜头纠正已变更'):
+        with self.assertRaisesRegex(NavigationError,'实测航迹镜头纠正已变更'):
             runner.run()
         self.assertFalse(task._flight._held_keys)
         self.assertFalse(world.holding)

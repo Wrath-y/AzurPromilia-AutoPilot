@@ -172,7 +172,8 @@ class EndpointRuntimeTests(unittest.TestCase):
     def test_three_jittered_local_fixes_leave_three_global_attempts(self):
         runner, task, world, clock = self.endpoint(local_ok=True, global_ok=False)
         deadline = runner.brain._endpoint_deadline
-        for index, (offset, jitter) in enumerate(zip((0.1, 0.4, 0.7), (-0.8, 0.8, -0.8)), 1):
+        jitter_m = runner.bcfg.endpoint_spread_m / 2 + .1
+        for index, (offset, jitter) in enumerate(zip((0.1, 0.4, 0.7), (-jitter_m, jitter_m, -jitter_m)), 1):
             runner.localizer.position = (world.x, world.y + jitter * U)
             self.frame(runner, task, clock, offset)
             self.assertEqual(runner.auto_report["stats"]["fixes_fused"], index)

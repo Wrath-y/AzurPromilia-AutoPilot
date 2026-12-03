@@ -98,6 +98,8 @@ class Command:
 
 
 class Brain:
+    LARGE_TURN_DEG = 90.0
+
     def __init__(self, route, cfg: BrainConfig, gcfg: GuidanceConfig, *, start_cursor=0,
                  departure=None, now=0.0):
         if not route:
@@ -373,9 +375,8 @@ class Brain:
                 self._begin_stop(t, after=ANCHOR, reason="stall")
             return
         # 巡航中若目标航向差角 > 90° 且当前仍在高速飞行，先刹停再原地对准转弯，避免高速拉出大弧偏离航线。
-        steer_i = self.cursor + 1 if (self._switched and self.cursor + 1 < len(self.route)) else self.cursor
-        desired_now = self._pursuit(st, steer_i, st.speed)
-        if abs(angle_diff(desired_now, st.camera_yaw)) > 90.0 and st.speed > 4.0 * self.g.units:
+        desired_now = self._pursuit(st, self._steer_index(), st.speed)
+        if abs(angle_diff(desired_now, st.camera_yaw)) > self.LARGE_TURN_DEG and st.speed > 4.0 * self.g.units:
             self._begin_stop(t, after=ALIGN, reason="large_turn_stop")
             return
         self._steer(t, st, cmd, dt, reset=False)
@@ -411,9 +412,12 @@ class Brain:
             next_point=nxt, allow_polyline_blend=allow_blend, precision_mode=precision_mode,
         )
 
+    def _steer_index(self):
+        return self.cursor + 1 if (self._switched and self.cursor + 1 < len(self.route)) else self.cursor
+
     def _steer(self, t, st, cmd, dt, *, reset):
         import os
-        i = self.cursor + 1 if (self._switched and self.cursor + 1 < len(self.route)) else self.cursor
+        i = self._steer_index()
         desired = self._pursuit(st, i, st.speed)
         changed = self._switched_now(i)
         if self._course is None or reset or changed or abs(angle_diff(desired, self._course)) > 20.0:

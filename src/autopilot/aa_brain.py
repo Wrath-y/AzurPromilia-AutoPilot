@@ -370,7 +370,7 @@ class AABrain(Brain):
     def _align(self, t, st, fixes, wp, dist, dt, cmd):
         if self._alignment_deadline is not None and not self._alignment_budget(t, st, cmd):
             return
-        desired = self._pursuit(st, self.cursor, 0.)
+        desired = self._pursuit(st, self._steer_index(), 0.)
         self._course = desired
         if abs(angle_diff(desired, st.camera_yaw)) > self.cfg.align_tolerance_deg:
             remaining = self.ALIGN_BURST_DEGREES - self._yaw_burst
@@ -447,42 +447,40 @@ class AABrain(Brain):
             return
         if raw is None:
             self._turn_arrows.clear()
-            disp_course = self._displacement_heading(t, st, fixes)
-            if disp_course is None or abs(angle_diff(st.camera_yaw, disp_course)) > self.cfg.pivot_exit_gap_deg:
+            heading = self._displacement_heading(t, st, fixes)
+            if heading is None:
                 return
-            a, b = self.leg()
-            desired = pursuit_course(self.g, st.position, a, b, st.speed)
-            self.events.append(dict(event='pivot_end', at=t, cursor=self.cursor,
-                gap=abs(angle_diff(st.camera_yaw, disp_course)), desired=desired,
-                source='sift_displacement', course=disp_course))
-            self._pivot = None
-            self._yaw_burst = 0.
-            self._turn_arrows.clear()
-            self._alignment_deadline = self._alignment_origin = None
-            self._recovery_deadline = self._reconfirm = None
-            self._after_position_reanchor = False
-            self._set(CRUISE, t)
-            self._progress = (self._held_total, dist)
-            self._steer(t, st, cmd, dt, reset=True)
-            return
-        stamp = st.arrow_captured_at
-        if not self._turn_arrows or stamp > self._turn_arrows[-1][0]:
-            self._turn_arrows.append((stamp, raw))
-        recent = [(at, h) for at, h in self._turn_arrows if stamp-at <= .5]
-        if (st.hold_seconds < .4 or len(recent) < 3 or recent[-1][0]-recent[0][0] < .2
-                or max(angle_diff(h, raw) for _, h in recent)
-                   - min(angle_diff(h, raw) for _, h in recent) > 8.):
-            return
-        if abs(angle_diff(st.camera_yaw, raw)) > self.cfg.pivot_exit_gap_deg:
+            evidence = dict(source='sift_displacement', course=heading)
+        else:
+            stamp = st.arrow_captured_at
+            if not self._turn_arrows or stamp > self._turn_arrows[-1][0]:
+                self._turn_arrows.append((stamp, raw))
+            recent = [(at, h) for at, h in self._turn_arrows if stamp-at <= .5]
+            if (st.hold_seconds < .4 or len(recent) < 3 or recent[-1][0]-recent[0][0] < .2
+                    or max(angle_diff(h, raw) for _, h in recent)
+                       - min(angle_diff(h, raw) for _, h in recent) > 8.):
+                return
+            heading = raw
+            evidence = dict(source='continuous_raw_arrow', arrow_captured_at=stamp)
+        gap = abs(angle_diff(st.camera_yaw, heading))
+        if gap > self.cfg.pivot_exit_gap_deg:
             return  # 连续W给既有箭头+SIFT校正器取证；不凭角色稳定就冒充镜头真值。
-        a, b = self.leg()
-        desired = pursuit_course(self.g, st.position, a, b, st.speed)
-        self.events.append(dict(event='pivot_end', at=t, cursor=self.cursor,
-            gap=abs(angle_diff(st.camera_yaw, raw)), desired=desired,
-            source='continuous_raw_arrow', arrow_captured_at=stamp))
+        desired = self._pursuit(st, self._steer_index(), st.speed)
+        course_gap = abs(angle_diff(desired, heading))
+        evidence.update(gap=gap, desired=desired, observed=heading, course_gap=course_gap)
         self._pivot = None
         self._yaw_burst = 0.
         self._turn_arrows.clear()
+        if max(course_gap, abs(angle_diff(desired, st.camera_yaw))) > self.LARGE_TURN_DEG:
+            # 镜头和角色可能一起朝反方向。保留本次起点和期限，停车后再分批对准。
+            self.events.append(dict(event='aa_pivot_off_course', at=t, cursor=self.cursor, **evidence))
+            cmd.hold = False
+            if self._recovery_deadline is not None:
+                self._fail_alignment(t, st, cmd, '连续转身重试后仍背离航线', code='retry_off_course')
+            else:
+                self._begin_stop(t, after=ALIGN, reason='large_turn_stop')
+            return
+        self.events.append(dict(event='pivot_end', at=t, cursor=self.cursor, **evidence))
         self._alignment_deadline = self._alignment_origin = None
         self._recovery_deadline = self._reconfirm = None
         self._after_position_reanchor = False

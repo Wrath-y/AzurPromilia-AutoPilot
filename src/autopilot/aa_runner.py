@@ -177,7 +177,7 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             actual.update(ordinary_altitude='not_applicable',stopped_rejoin='not_applicable')
         if trial is None:
             actual['intake'] = 'not_applicable'
-        implementation = 'autopilot-aa-modular-v1:' + ','.join(f'{key}={value}' for key, value in actual.items())
+        implementation = 'autopilot-aa-modular-v2:' + ','.join(f'{key}={value}' for key, value in actual.items())
         self.report['implementation'] = self.auto_report['implementation'] = implementation
         self.auto_report['live_modules'] = actual
         self.auto_report['aa_result_owner'] = self._timely_intake and trial is not None

@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT))
 
 from src.autopilot.brain import ANCHOR, Brain, BrainConfig, Waypoint  # noqa: E402
 from src.autopilot.estimator import EstimatorConfig, NavEstimator  # noqa: E402
-from src.autopilot.guidance import GuidanceConfig, plan_corner, pursuit_course, yaw_pixels  # noqa: E402
+from src.autopilot.guidance import GuidanceConfig, lookahead, plan_corner, pursuit_course, yaw_pixels  # noqa: E402
 from src.autopilot.sim import PROFILES, acceptance, run_sim  # noqa: E402
 
 U = 3.2768
@@ -97,11 +97,14 @@ class GuidanceTests(unittest.TestCase):
 
     def test_corner_modes(self):
         a, v = (0.0, 0.0), (300.0, 0.0)
+        bend = (400.0, 300.0)
         right_angle = (300.0, 300.0)
-        self.assertEqual(plan_corner(self.g, a, v, right_angle, speed=30.0, turn_rate=100.0,
+        self.assertEqual(plan_corner(self.g, a, v, bend, speed=30.0, turn_rate=100.0,
                                      arrival_radius=12 * U).mode, 'arc')
-        self.assertEqual(plan_corner(self.g, a, v, right_angle, speed=30.0, turn_rate=25.0,
+        self.assertEqual(plan_corner(self.g, a, v, bend, speed=30.0, turn_rate=25.0,
                                      arrival_radius=12 * U).mode, 'stop')
+        self.assertEqual(plan_corner(self.g, a, v, right_angle, speed=30.0, turn_rate=100.0,
+                                     arrival_radius=12 * U).reason, 'sharp_turn')
         hairpin = (0.0, 20.0)
         self.assertEqual(plan_corner(self.g, a, v, hairpin, speed=30.0, turn_rate=200.0,
                                      arrival_radius=12 * U).reason, 'sharp_turn')
@@ -116,6 +119,24 @@ class GuidanceTests(unittest.TestCase):
         self.assertLess(yaw_pixels(100.0, 90.0, 15.0, max_pixels=300, deadband_deg=0.8), 0)  # 向左 = 负像素
         self.assertEqual(yaw_pixels(90.4, 90.0, 15.0, max_pixels=300, deadband_deg=0.8), 0)
         self.assertEqual(yaw_pixels(300.0, 90.0, 15.0, max_pixels=300, deadband_deg=0.8), 300)
+
+    def test_low_speed_lookahead_is_stable_at_two_meters(self):
+        # 同一条长直线、同一侧的定位，只扰动低于观测精度的尾数。
+        short = replace(self.g, lookahead_min_m=2.)
+        for speed in (0., U):
+            courses = [pursuit_course(short, (10., 2. + dy), (0., 0.), (350., 0.), speed)
+                       for dy in (-1e-9, 0., 1e-9)]
+            self.assertLess(max(courses) - min(courses), 1e-5)
+            self.assertTrue(all(270. < course < 360. for course in courses))
+
+    def test_airborne_alignment_uses_flight_lookahead_from_rest(self):
+        self.assertEqual(lookahead(self.g, 0.), self.g.lookahead_min_m * U)
+        self.assertEqual(lookahead(self.g, 0., precision_mode=True), self.g.ground_lookahead_min_m * U)
+
+    def test_position_behind_departure_has_no_false_cross_track_error(self):
+        for offset in (-1e-10, 0., 1e-10):
+            course = pursuit_course(self.g, (-15., offset), (0., 0.), (350., 0.), 0.)
+            self.assertAlmostEqual(math.remainder(course, 360.), 0., places=6)
 
 
 class BrainTests(unittest.TestCase):

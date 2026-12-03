@@ -55,6 +55,8 @@ class AAOwner:
         self.held, self.releasing, self.releases = {}, {}, {}
         self.error = self.release_error = None
         self.submitting = False
+        self.forward_epoch = None
+        self.forward_end_wall = None
         self.hold_until = math.inf
         self.hold_expiry_reason = '接回原持键截止'
         self._valid_until = -math.inf
@@ -75,15 +77,26 @@ class AAOwner:
                         '临时接回 W 心跳续期未确认')
                 require(self.r.flight.clear_forward_hold_limit() and self.r.act.holding,
                         '临时接回持键已结束，不补发 W')
-                require(self.r.flight.limit_forward_hold_until(self._wall(min(until,self.deadline,self.hold_until))),
+                wall = min(self.forward_end_wall, self._wall(min(until,self.deadline,self.hold_until)))
+                require(self.r.flight.limit_forward_hold_until(wall),
                         '临时接回截止未确认')
         self._valid_until = until
 
     def check(self):
         require(self.error is None, self.error or '接回输入失败')
         require(self.allowed() and not self.r.act.cancelled(), '接回期间失焦、暂停或控制器取消')
-        if self.held and (self.clock() >= min(self.valid_until,self.deadline,self.hold_until)
-                          or 'W' in self.held and not self.r.act.holding):
+        now = self.clock()
+        lease = min(self.valid_until,self.deadline,self.hold_until)
+        if 'W' in self.held and self.held['W'] < lease and now < lease:
+            # 两个时钟的换算有舍入误差。看门狗先松键时以同代、同钟的回执确认到期。
+            flight = self.r.flight
+            with self.lock:
+                held = self.r.act.holding
+                released = flight._released_at.get(flight.forward_key)
+                finished = (not held and released is not None and released >= self.forward_end_wall)
+                if finished or held and now >= self.held['W']:
+                    self.close()
+        if self.held and (now >= lease or not self.r.act.holding):
             self.error = '临时接回证据到期，不补发 W'
             self.close()
             require(False, self.error)
@@ -94,6 +107,7 @@ class AAOwner:
             pressed = self.r.flight._pressed_at.get(physical)
             released = self.r.flight._released_at.get(physical)
             require(physical not in self.r.flight._held_keys and pressed is not None
+                    and (self.forward_epoch is None or self.r.flight._direction_epoch == self.forward_epoch + 1)
                     and released is not None and released >= pressed and not self.r.act.cancelled(),
                     '接回松键缺少原执行器确认')
         # 两个时钟仅在此处转换；回执不重打时间戳。
@@ -130,16 +144,16 @@ class AAOwner:
             if edge.kind == 'turn':
                 require(self.r.act.yaw(edge.value[0]), '接回鼠移未确认')
                 self.r.est.on_mouse(edge.value[0], self.clock())
-            elif edge.kind == 'down' and edge.value == 'S':
-                require(not self.held and self.r.act.keys_released(), '空中刹车前仍有按键')
-                require(self.r.act.brake(seconds=edge.until), '空中刹车未确认')
-                self.releases['S'] = self._released('S')
-                self.r.est.on_brake(at,edge.until+.06)
             elif edge.kind == 'down' and edge.value == 'W':
+                row.update(key='W')
                 with self.lock:
                     require(self.r.act.keys_released() and self.r.act.hold(self.clock()), '临时接回 W 未确认')
                     self.held['W'] = at+edge.until
-                    require(self.r.flight.limit_forward_hold_until(self._wall(min(self.valid_until,self.deadline))),
+                    self.forward_epoch = self.r.flight._direction_epoch
+                    self.forward_end_wall = self._wall(self.held['W'])
+                    limit = min(self.held['W'],self.valid_until,self.deadline,self.hold_until)
+                    wall = self.forward_end_wall if limit == self.held['W'] else self._wall(limit)
+                    require(self.r.flight.limit_forward_hold_until(wall),
                             '临时接回 W 截止未确认')
                 self.r.est.on_hold(True,self.clock())
             else:
@@ -152,12 +166,16 @@ class AAOwner:
         row.update(self.releases.get(key) or self._released(key))
 
 
+class _MissingObservation(NavigationError):
+    """停车取证期间持续缺少小地图位置或朝向。"""
+
+
 class AAObserver:
     def __init__(self, r, token, deadline, base):
         self.r, self.token, self.deadline, self.base = r, token, deadline, base
         self.owner = None
-        self.arrow_miss_since = None
-        self.last_good_fix = None
+        self.missing_since = None
+        self.last_missing = None
 
     def idle(self):
         return self.r.act.keys_released()
@@ -168,6 +186,47 @@ class AAObserver:
 
     def allowed(self):
         return self.valid_context() and self.r.act.input_allowed(self.r.task) and not self.r.act.cancelled()
+
+    def can_reanchor(self):
+        return (self.r.strategy == '大地图+小地图' and self.r._reanchors < self.r.MAX_REANCHORS
+                and self.r.clock.perf_counter() < self.deadline and self.idle() and self.allowed())
+
+    def map_position(self, plan, row):
+        r = self.r
+        clock = r.clock.perf_counter
+
+        def checkpoint(*, transition_key=None):
+            r._check_context()
+            r._check_experiments()
+            r.task._patrol_budget()
+            with r.flight._lock:
+                other_keys = r.flight._held_keys - ({transition_key} if transition_key else set())
+            require(clock() < self.deadline and self.allowed() and not other_keys,
+                    '停车重锚已到原截止或运行与按键状态改变')
+
+        checkpoint()
+        started = clock()
+        r._reanchors += 1
+        first, e1, last, e2 = r.task._patrol_position_reanchor_pair(
+            f'stopped_rejoin_{r._reanchors}', self.deadline, checkpoint)
+        checkpoint()
+        require(all(p.verified and p.context == r._context and p.source == 'bigmap_player_marker'
+                    for p in (first,last)) and first.frame_id != last.frame_id
+                and started <= first.captured_at and last.captured_at-first.captured_at >= .2
+                and 0. <= clock()-last.captured_at <= 3.
+                and first.position.distance_to(last.position) <= 3.*r.units
+                and all(math.isfinite(e) and 0. <= e <= r.ANCHORED_ERROR_M*r.units for e in (e1,e2)),
+                '停车重锚缺少同一会话的两张稳定位置测量')
+        xy = last.position.as_tuple()
+        fraction, closest, length = project(xy, *plan.geometry)
+        sigma = max(e1,e2,.5*r.units)
+        # 双帧仅补位置；沿用已冻结的进度窗口和原路内停车接回余量。
+        require(row['search_from_m'] <= fraction*length/r.units <= row['search_to_m']
+                and math.dist(xy,closest)+sigma <= 8.*r.units
+                and plan.room.clearance(xy) > sigma+.4*r.units,
+                '停车重锚位置超出原航段接回范围')
+        checkpoint()
+        return xy, sigma, last.captured_at
 
     def begin_follow_rejoin(self, prior):
         self.prior = prior
@@ -194,15 +253,18 @@ class AAObserver:
         require(not expanded or r.act.keys_released(), '扩大搜索前必须确认所有按键已松开')
         frame, stamp = r._capture(r.clock.perf_counter())
         if frame is None:
+            self.last_missing = None
             return None
         r._control_frame_stamp = stamp
         meta = r.task.metadata_for_frame(frame)
         if meta is None or meta.timestamp != stamp or type(meta.sequence) is not int:
+            self.last_missing = None
             return None
         # _halt 已暂停原 worker，复用同一帧判界面/HUD，不能与后台 OCR 并发。
         screen, flight = r.task._diagnostic_screen(frame), r._flight_status(frame)
         r.guard.update(stamp,screen,flight)
         if screen != 'world' or flight != 'airborne':
+            self.last_missing = None
             return None
         # 扩搜仍以停车时冻结的位置为中心，不启动整条走廊的无先验搜索。
         require(self.allowed() and r.clock.perf_counter() < self.deadline, '停车接回超时或运行已改变')
@@ -215,17 +277,18 @@ class AAObserver:
         r._event(dict(event='aa_rejoin_observation',at=r.clock.perf_counter(),captured_at=stamp,
                       frame_seq=meta.sequence,expanded=expanded,fix=fix.to_dict(),
                       heading=arrow.heading if arrow.accepted else None))
-        # 若小地图定位已稳定锁住但箭头连续 1.5s 受黄底/小路遮挡，立即跳出原地死等，改用前飞 1.1s 脱离遮挡 + 两点位移测向。
-        if fix.accepted and fix.position is not None:
-            self.last_good_fix = (tuple(map(float, fix.position)), float(fix.sigma), float(stamp))
-            if arrow.accepted:
-                self.arrow_miss_since = None
-            else:
-                now_obs = r.clock.perf_counter()
-                if self.arrow_miss_since is None:
-                    self.arrow_miss_since = now_obs
-                elif now_obs - self.arrow_miss_since >= 1.5:
-                    raise RuntimeError('arrow_occluded_stationary')
+        # 只在原地的连续新世界帧确实缺少位置/方向时请求重锚。
+        missing = not fix.accepted or fix.position is None or not arrow.accepted
+        if (missing and self.idle() and self.owner is None
+                and 0. <= r.clock.perf_counter() - stamp < .3):
+            if (self.last_missing is None or meta.sequence <= self.last_missing[0]
+                    or not 0. < stamp - self.last_missing[1] <= .3):
+                self.missing_since = stamp
+            self.last_missing = (meta.sequence, stamp)
+            if stamp - self.missing_since >= 1.5 and self.can_reanchor():
+                raise _MissingObservation('停车后小地图持续缺少位置或方向')
+        else:
+            self.missing_since = self.last_missing = None
         # guard 与位置都使用本帧；耗时后仍必须满足普通 .3s 期限。
         return observation(r,fix,meta.sequence,arrow,stamp,token=self.token)
 
@@ -279,7 +342,7 @@ def perform(r, base, reason, *, started_at=None):
         until = min(until,endpoint)
     if r.brain._recovery_deadline is not None:
         until = min(until,r.brain._recovery_deadline)
-    row = dict(reason=reason,cursor=r.brain.cursor,version='shared-stopped-rejoin-v66')
+    row = dict(reason=reason,cursor=r.brain.cursor,version='aa-stopped-rejoin-v2')
     report['attempts'].append(row)
     observer = AAObserver(r,token,until,base)
     old = AAOwner(observer,observer.allowed,until,clock=clock)
@@ -288,14 +351,26 @@ def perform(r, base, reason, *, started_at=None):
         # 保留原报告/感知暂停屏障；截止从停车请求计起，不从屏障结束后重计。
         r._halt()
         require(clock() < until and observer.allowed(), '停车屏障超时或运行已改变')
-        result = rejoin_route(plan,plan,old,observer,base,base,phase='air',next_action=0,
-            cutoff=until,units=r.units,record=row,clock=clock,wait=r.clock.sleep,watch=False,
-            owner_factory=AAOwner,source='sift',ready_without_w=True,
-            allow_align_resume=True)
+        try:
+            result = rejoin_route(plan,plan,old,observer,base,base,phase='air',next_action=0,
+                cutoff=until,units=r.units,record=row,clock=clock,wait=r.clock.sleep,watch=False,
+                owner_factory=AAOwner,source='sift',ready_without_w=True,
+                allow_align_resume=True)
+            fix = result.fix
+            xy, sigma, stamp = fix.xy, max(fix.sigma,2.*r.units), fix.stamp
+            source, frame_seq, distance = 'relocalize', fix.frame_seq, result.distance
+        except _MissingObservation as exc:
+            if not observer.can_reanchor() or row.get('cleanup_error'):
+                raise
+            xy, sigma, stamp = observer.map_position(plan, row)
+            source, frame_seq, distance = 'bigmap_position_only', None, plan.distance
+            row.update(state='bigmap_anchored', fallback_reason=str(exc), needs_align=True)
+            r.report['calibration_strategy']['bigmap_midroute_fixes'] += 1
+            r.auto_report['stats']['anchors'] += 1
+        require(clock() < until and observer.allowed(), '停车接回已到原截止或运行已改变')
         require(r.brain.cursor == cursor and r.brain._leg_start == legs and r.act.keys_released(),
                 '停车接回改变了原游标或仍有按键')
-        fix = result.fix
-        r.est.observe_anchor(fix.xy,max(fix.sigma,2.*r.units),fix.stamp,source='relocalize')
+        r.est.observe_anchor(xy,sigma,stamp,source=source)
         # on_anchor 的 confirm=False 会改写腿起点；恢复的是原几何，不调用该分支。
         r.brain._pending = None
         r.brain._anchor_reason = None
@@ -312,82 +387,12 @@ def perform(r, base, reason, *, started_at=None):
         r._blind = None
         r._stage = None
         r._resume()
-        r._rejoin_ready = dict(cursor=cursor,until=until,after=r._resumed_at,aim=row['aim'],
+        r._rejoin_ready = dict(cursor=cursor,until=until,after=r._resumed_at,aim=row.get('aim'),
                                needs_align=bool(row.get('needs_align')))
-        report['last_resume'] = (cursor,result.distance)
-        r._event(dict(event='aa_rejoin_ready',at=clock(),cursor=cursor,source_at=fix.stamp,
-                      until=until,frame_seq=fix.frame_seq,needs_align=bool(row.get('needs_align'))))
+        report['last_resume'] = (cursor,distance)
+        r._event(dict(event='aa_rejoin_ready',at=clock(),cursor=cursor,source_at=stamp,
+                      until=until,frame_seq=frame_seq,needs_align=bool(row.get('needs_align'))))
     except Exception as exc:
-        # 优先“动一动”脱离黄色小路/黄岛遮挡区：若小地图定位本身正常，前飞 1.1s 脱离遮挡并用两点位移确认朝向，避免原地死等开大地图。
-        if observer.allowed() and not r.act.cancelled() and (observer.last_good_fix is not None or base is not None):
-            try:
-                r.act.release()
-                p1 = observer.last_good_fix[0] if observer.last_good_fix is not None else tuple(base.xy)
-                r.task.log_info('停车接回箭头受黄色路面/图标遮挡，前飞 1.1s 脱离遮挡区并用两点位移确认朝向')
-                r.flight.hold(r.flight.forward_key, 1.1)
-                r.clock.sleep(0.20)
-                f2, t2 = r._capture(clock())
-                if f2 is None or t2 is None:
-                    f2 = r.task.next_frame()
-                    t2 = clock()
-                if f2 is not None and t2 is not None:
-                    fix2 = r.localizer.locate(f2, t2, prior=p1, search_radius=60.0 * r.units)
-                    if fix2.accepted and fix2.position is not None:
-                        p2 = tuple(map(float, fix2.position))
-                        dist_u = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
-                        if dist_u >= 3.0 * r.units:
-                            from .geometry import bearing as _bearing
-                            from .arrow import ArrowReading as _ArrowReading
-                            disp_hdg = _bearing(p2[0] - p1[0], p2[1] - p1[1])
-                            r.est.observe_anchor(p2, max(float(fix2.sigma), 2.5 * r.units), t2,
-                                                 heading=disp_hdg, source='rejoin_nudge')
-                            r.est.observe_arrow(_ArrowReading(
-                                heading=disp_hdg, score=0.95, margin=0.35,
-                                source='rejoin_two_point_nudge', sigma_deg=4.0,
-                            ), t2)
-                            r.brain._pending = None
-                            r.brain._anchor_reason = None
-                            r.brain._plan = r.brain._steer_leg = r.brain._pivot = None
-                            r.brain._plan_latched = r.brain._switched = False
-                            r.brain._closest = math.inf
-                            r.brain._cursor_at = r.brain._last_t = clock()
-                            r.brain._reconfirm = r.brain._recovery_deadline = None
-                            r.brain._alignment_deadline = r.brain._alignment_origin = None
-                            r.brain._turn_arrows.clear()
-                            r.brain._yaw_burst = 0.
-                            r.brain._set('align', clock())
-                            r._raw_fixes.clear()
-                            r._blind = None
-                            r._stage = None
-                            r._resume()
-                            r._rejoin_ready = None
-                            report['last_resume'] = (cursor, plan.distance + dist_u)
-                            row.update(state='nudge_recovered', heading=round(disp_hdg, 1),
-                                       dist_m=round(dist_u / r.units, 1))
-                            r.task.log_info(
-                                f'前飞脱离遮挡成功（位移 {dist_u / r.units:.1f}m，推算朝向 {disp_hdg:.1f}°），免开大地图继续巡航')
-                            return
-                        else:
-                            r.task.log_info(f'前飞脱离遮挡位移不足（{dist_u / r.units:.1f}m < 3.0m），回退大地图重锚')
-                    else:
-                        r.task.log_info(f'前飞脱离遮挡后 P2 小地图定位未命中（{getattr(fix2, "reason", "none")}），回退大地图重锚')
-            except Exception as nudge_exc:
-                r.task.log_info(f'前飞脱离遮挡异常（{type(nudge_exc).__name__}: {nudge_exc}），回退大地图重锚')
-        # 低纹理水面或局部遮挡导致小地图停车接回超时时，若允许大地图模式且未超重锚上限，回退到大地图全局重锚。
-        can_bigmap = (getattr(r, 'strategy', '') != '仅小地图'
-                      and getattr(r, '_reanchors', 0) < getattr(r, 'MAX_REANCHORS', 0)
-                      and callable(getattr(r, '_anchor', None))
-                      and observer.allowed() and not r.act.cancelled())
-        if can_bigmap:
-            try:
-                r.act.release()
-                r._anchor('stopped_rejoin_fallback')
-                row.update(state='bigmap_anchored', fallback_reason=str(exc))
-                r._rejoin_ready = None
-                return
-            except Exception as anchor_exc:
-                row.update(state='failed', reason=f'{exc}；大地图兜底失败：{anchor_exc}')
-                raise NavigationError(f'原航段停车接回及大地图重锚均失败：{exc} / {anchor_exc}') from anchor_exc
         row.update(state='failed',reason=str(exc))
         raise NavigationError(f'原航段停车接回失败：{exc}') from exc
     finally:

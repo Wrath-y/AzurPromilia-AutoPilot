@@ -5,7 +5,7 @@ from copy import deepcopy
 import hashlib
 import json
 
-VERSION = 'optimization-registry-v18'
+VERSION = 'optimization-registry-v19'
 ORDINARY_ALTITUDE_KEY = 'AA普通升降准入'
 STOPPED_REJOIN_KEY = 'AA停车接回'
 # 旧版全局设置不参与选择或配置指纹；不修改磁盘上的旧配置。
@@ -195,9 +195,9 @@ MODULES = (
              scope='仅普通 AA 自动模式；隔离时序验证，不是实机飞行验收')], history=[]),
     dict(id='stopped_rejoin', key=STOPPED_REJOIN_KEY, label='普通航线停车接回', default='shared', mode='live',
          reason='失读后先松键，在冻结原航段取新位置及方向证据，复用录制 V65 接回状态机。',
-         variants=[_off(), _variant('shared', '同航段重新取证', 'shared-stopped-rejoin-v66',
+         variants=[_off(), _variant('shared', '同航段重新取证', 'aa-stopped-rejoin-v2',
              expected=1, measured=None, benefit='局部不足才扩大搜索，双帧和测向通过后回到原游标；中等横偏走临时接回段',
-             cost='有界额外定位与短停；空中点 S，地面不点 S；未知升降、硬输入故障保持终止',
+             cost='等本次空中刹车松键回执及停车后的新帧；方向持续缺失时可能停止本段',
              evidence='tests/test_recorded_follow_rejoin.py；tests/test_ordinary_rejoin.py',
              scope='普通 AA 使用原 Actuator/Flight，录制保留原 Owner；离线验证，实机待验')], history=[]),
     dict(id='report', key=REPORT_KEY, label='报告发布', default='async', mode='live',
@@ -215,10 +215,11 @@ MODULES = (
              evidence='历史测量已归档；适用范围见本项说明，不代表当前实机验收', scope='定向反例通过，尚无完整实机收益评分')], history=[]),
     dict(id='turn', key=TURN_KEY, label='转身控制', default='continuous', mode='live',
          reason='原短W/S可能拉回角色朝向；预测对齐不能替代真实箭头。',
-         variants=[_legacy('brain-pivot-ws-v1'), _variant('continuous', '有界连续转身', 'aa-continuous-align-v1',
-             expected=1, benefit='避免循环S打断跟随，保留原箭头/SIFT校正资格',
-             cost='连续转身会产生位移，受6秒/25米限制；实机仍待验',
-             evidence='历史测量已归档；适用范围见本项说明，不代表当前实机验收', scope='有限模拟；不能推断实际转弯通过')],
+         variants=[_legacy('brain-pivot-ws-v1'), _variant('continuous', '有界连续转身', 'aa-continuous-align-v2',
+             expected=1, benefit='按实测方向、镜头及当前目标航向交接，背离目标的大角度转身立即松开前进键',
+             cost='纠偏可能增加一次停车；单次连续转身受6秒和38米约束',
+             evidence='tests/test_aa_pivot_course.py；001同线成败记录的转身帧',
+             scope='仅核对转身交接决策，整线实机待验')],
          history=[dict(version='recorded-shape-corridor-v2', outcome='仅录制航线：按安全的前方航段转弯，用连续原生定位确认越过形状点。104 的 w223/w230 两处短弯在定位与朝向可用的闭环 Mock 中均未刹车；尚非实机复飞成绩。'),
                   dict(version='recorded-path-v1', outcome='仅明确录制＋连续转身：原生定位测速、小弯前视及相邻平滑动作交接。104的57个独立动作段模拟，0.8/1/1.2倍速松W 54→52/54→53/54→54；有界逐帧几何检查有额外成本，w26仍停车；非整线实机评分', expected_score=1, measured_score=1),
                   dict(version='aa-raw-gate-v1', outcome='负收益：9bbe起步偏移后停止；仅历史，不作为可用变体')]),

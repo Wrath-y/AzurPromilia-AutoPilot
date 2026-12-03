@@ -421,7 +421,7 @@ class RunnerLoopTests(unittest.TestCase):
         self.assertEqual(rep["status"], "complete")
         self.assertEqual(rep["stats"]["actions"], 1)
         self.assertTrue(rep["pipeline_stopped"])
-        self.assertGreater(task._flight.count("pulse", "S"), 0)
+        self.assertGreater(task._flight.count("pulse", "W", 0.12), 0)
         self.assertTrue(task.visits)
         self.assertEqual(task.frozen, [])
         json.dumps(task._first_report, allow_nan=False)
@@ -438,7 +438,7 @@ class RunnerLoopTests(unittest.TestCase):
         self.assertTrue(task.frozen[0][0].startswith("NavigationError"))
         json.dumps(task._first_report, allow_nan=False)
 
-    def test_exception_while_holding_w_taps_s_before_release(self):
+    def test_exception_while_holding_w_releases_then_taps_w(self):
         route = [wp("tp", 0, 0), wp("far", 400, 0)]
         runner, task, world, clock = make_runner(route, heading_offset=0.0)
 
@@ -450,8 +450,7 @@ class RunnerLoopTests(unittest.TestCase):
         with self.assertRaisesRegex(NavigationError, "预算用尽"):
             runner.run()
         calls = task._flight.calls
-        self.assertIn(("pulse", "S", 0.12), calls)
-        self.assertEqual(calls[-1], ("release",))
+        self.assertEqual(calls[-3:], [("release",), ("pulse", "W", 0.12), ("release",)])
         self.assertFalse(task._flight._held_keys)
         exits = [e for e in runner.auto_report["events"] if e["event"] == "exit_brake"]
         self.assertEqual(len(exits), 1)
@@ -466,7 +465,7 @@ class RunnerLoopTests(unittest.TestCase):
         self.assertEqual(result["status"], "bounded camera movement budget reached")
         self.assertGreaterEqual(result["pulses"], 5)
         self.assertLessEqual(result["pulses"], 7)
-        self.assertIn(("pulse", "S", 0.12), task._flight.calls)
+        self.assertEqual(task._flight.calls[-3:], [("release",), ("pulse", "W", 0.12), ("release",)])
         self.assertFalse(task._flight._held_keys)
         self.assertEqual(task.frozen[0][0], "bounded camera movement budget reached")
 
@@ -482,7 +481,7 @@ class RunnerLoopTests(unittest.TestCase):
         task.on_budget = budget
         with self.assertRaisesRegex(NavigationError, "守卫拒绝"):
             runner.run()
-        self.assertEqual(task._flight.count("pulse", "S"), 0)
+        self.assertEqual(task._flight.count("pulse"), 0)
         self.assertFalse(task._flight._held_keys)
         self.assertEqual(runner.auto_report["stats"]["guard_releases"], 1)
 
@@ -500,7 +499,7 @@ class RunnerLoopTests(unittest.TestCase):
         held = runner.auto_report["held_seconds"]
         self.assertGreater(held, 1.4)
         self.assertLess(abs(runner.counter - held / runner.PULSE_WINDOW), 1.0)
-        self.assertEqual(task._flight.count("pulse", "S"), 0)
+        self.assertEqual(task._flight.count("pulse"), 0)
         self.assertFalse(task._flight._held_keys)
 
     def test_scheme_switch_mid_route_stops(self):
@@ -706,14 +705,14 @@ class ActuatorTests(unittest.TestCase):
         with self.assertRaisesRegex(ActuatorError, "上限"):
             act.yaw(5000)
 
-    def test_brake_only_taps_s_with_fresh_guard(self):
+    def test_brake_only_taps_w_with_fresh_guard(self):
         act, flight, state = self.make(strict=False)
         self.assertFalse(act.brake())
         self.assertEqual(flight.count("pulse"), 0)
         self.assertEqual(act.stats["brakes_skipped"], 1)
         state.strict = True
         self.assertTrue(act.brake())
-        self.assertEqual(flight.count("pulse", "S", 0.12), 1)
+        self.assertEqual([c for c in flight.calls if c[0] == "pulse"], [("pulse", "W", 0.12)])
         flight.pulse_ok = False
         with self.assertRaisesRegex(ActuatorError, "刹车被中断"):
             act.brake()

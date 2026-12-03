@@ -101,6 +101,10 @@ class _DiscoveryFixResult:
     source: dict
 
 
+class _ObservationInterrupted(NavigationError):
+    """只有可重新采集的画面或飞行态中断才允许原地重锚。"""
+
+
 class AutopilotPatrolRunner:
     SUPPORTED_SCHEMES = (SCHEME_B, SCHEME_C)
     SCHEME_BACKENDS = BACKENDS
@@ -402,12 +406,15 @@ class AutopilotPatrolRunner:
             max_in_place_recoveries = 3
             while True:
                 try:
-                    return self._loop()
-                except (ActuatorError, NavigationError) as exc:
-                    if not self._can_in_place_recover(exc, in_place_recoveries, max_in_place_recoveries):
+                    # 重锚已恢复感知；再次启动会清空刚采集的守卫与定位上下文。
+                    return self._loop(start_pipeline=in_place_recoveries == 0)
+                except _ObservationInterrupted as exc:
+                    if not self._can_in_place_recover(in_place_recoveries, max_in_place_recoveries):
                         raise
                     in_place_recoveries += 1
-                    self._in_place_recover(exc, in_place_recoveries, max_in_place_recoveries)
+                    result = self._in_place_recover(exc, in_place_recoveries, max_in_place_recoveries)
+                    if result is not None:
+                        return result
         except ActuatorError as exc:
             status = f"NavigationError: {self.scheme_label} 键鼠执行失败：{exc}"
             self.auto_report["status"] = status
@@ -425,175 +432,56 @@ class AutopilotPatrolRunner:
         self.auto_report["status"] = status
         return dict(status=status, pulses=self.counter, passed=self.passed, waypoints=len(self.route))
 
-    def _can_in_place_recover(self, exc, attempts, max_attempts):
-        """判断是否允许在触发回 TP 重试前，原地松键体检 + 大地图重锚续飞。"""
-        task = self.task
-        if attempts >= max_attempts or self.cursor >= len(self.route):
-            return False
-        if (not getattr(task, "enabled", True)
-                or getattr(task.executor, "paused", False)
-                or getattr(task.executor, "exit_event", None).is_set()):
-            return False
-        msg = str(exc)
-        non_recoverable = ("预算", "总时长", "任务已禁用", "任务已暂停", "执行器正在退出", "分辨率", "未知目标冒险地图")
-        if any(k in msg for k in non_recoverable):
-            return False
-        return True
+    def _can_in_place_recover(self, attempts, max_attempts):
+        # 正在重确认或执行动作时，原有截止与动作回执由该流程负责。
+        brain = self.brain
+        return (attempts < max_attempts and self._reanchors < self.MAX_REANCHORS
+                and brain.cursor < len(self.route) and brain.phase in ("align", "cruise")
+                and not self.route[brain.cursor].get("ground_arrival")
+                and getattr(brain, "_alignment_deadline", None) is None
+                and getattr(brain, "_recovery_deadline", None) is None
+                and not any(getattr(self, key, None) for key in (
+                    "_vertical", "_vertical_queue", "_vertical_interrupted", "_rejoin_pending",
+                    "_rejoin_ready", "_shape_recover", "_blind"))
+                and not self.act.cancelled() and self.act.input_allowed(self.task))
 
     def _in_place_recover(self, exc, attempt, max_attempts):
-        """统一原地自恢复：安全松键 -> 等前台/退面板/落地重起飞 -> 大地图锚定坐标 -> 箭头遮挡微转 -> 原航点续飞。"""
+        """停键重锚后，从关图后的世界帧重新采集角色朝向。"""
         task = self.task
-        task.log_info(
-            f"{self.scheme_label} 触发可恢复异常（{exc}），"
-            f"开始原地自恢复（第 {attempt}/{max_attempts} 次，当前航点 {self.cursor}/{len(self.route)}）")
-        # 1. 安全松开全部按键并清理挂起的中间状态
-        for fn in (getattr(self.flight, "release_all", None),
-                   getattr(getattr(self, "act", None), "release", None)):
-            if callable(fn):
-                try:
-                    fn()
-                except Exception:
-                    pass
-        for attr, val in (("_vertical", None), ("_vertical_interrupted", False),
-                          ("_rejoin_pending", None), ("_rejoin_ready", None),
-                          ("_blind", None), ("_shape_recover", None)):
-            if hasattr(self, attr):
-                setattr(self, attr, val)
-        vq = getattr(self, "_vertical_queue", None)
-        if vq is not None:
-            vq.clear()
-        if hasattr(self.flight, "reset_cancel"):
-            self.flight.reset_cancel()
-        self.clock.sleep(0.6)
-
-        # 2. 前台、界面与飞行状态体检
-        task._first_check_input("in_place_recover")
-        frame = task.next_frame()
-        if frame is not None and task._diagnostic_screen(frame) != "world":
-            task._patrol_press_esc("in_place_recover_non_world")
-            self.clock.sleep(0.6)
-            frame = task.next_frame()
-        if getattr(self, "brain", None) is not None:
-            self.cursor = max(self.cursor, getattr(self.brain, "cursor", self.cursor))
-        if (frame is not None and self._default_flight_status(frame) == "grounded"
-                and not self.route[self.cursor].get("ground_arrival")):
-            task.log_info(f"{self.scheme_label} 原地自恢复检测到已落地，重新起飞并拉升安全高度")
-            task._patrol_takeoff()
-            self.flight.hold(self.flight.ascend_key, 1.0)
-            self.clock.sleep(0.3)
-
-        # 3. 强制大地图锚定当前精确坐标（无视草地低纹理与小地图图标遮挡）
-        if self._reanchors >= self.MAX_REANCHORS:
-            self._reanchors = max(0, self.MAX_REANCHORS - 1)
+        task.log_info(f"{self.scheme_label} 观测中断（{exc}），停键重新定位（{attempt}/{max_attempts}）")
+        self._halt()
+        self._check(self.clock.perf_counter())
+        capped = self._budget_cap()
+        if capped is not None:
+            return capped
+        # 使用既有的源帧、前台和世界窗口检查；不对未知界面发 Esc。
+        self.act._require_active()
+        was_airborne = task._patrol_flight_state("in_place_recovery")
         self._anchor("in_place_recovery")
-
-        # 4. 检查小地图箭头是否可读；若被图标压住则微转视角 ~20° 避开遮挡后重读
-        read_arrow = getattr(self.reader, "read_robust_frame", self.reader.read_frame)
-        arrow_ok = False
-        for _ in range(3):
-            f = task.next_frame()
-            if f is not None:
-                ar = read_arrow(f)
-                if ar is not None and ar.accepted:
-                    self.est.observe_arrow(ar, self.clock.perf_counter())
-                    arrow_ok = True
+        self._sync_brain(self.clock.perf_counter())
+        # 已确认的通过、动作及终点均由 on_anchor 决定，不能回滚到异常发生时的游标。
+        if (self.brain.phase == "align" and self.cursor < len(self.route)
+                and not self.route[self.cursor].get("ground_arrival")):
+            self.act._require_active()
+            if not was_airborne:
+                task._patrol_takeoff(ascent=1.0)
+            after = self.clock.perf_counter()
+            read_arrow = getattr(self.reader, "read_robust_frame", self.reader.read_frame)
+            for frame, stamp in task._first_fresh_frames(time_out=self.guard.max_age, previous=after):
+                self.act._require_active()
+                self._check(self.clock.perf_counter())
+                if task._diagnostic_screen(frame) != "world" or self._flight_status(frame) != "airborne":
+                    continue
+                reading = read_arrow(frame)
+                if (reading.accepted and after < stamp <= self.clock.perf_counter() <= after + self.guard.max_age
+                        and self.est.observe_arrow(reading, stamp)):
+                    self._frame_stamp = stamp
                     break
-            self.clock.sleep(0.15)
-        if not arrow_ok:
-            # 黄色地面/图标遮挡小地图箭头时，按“两点位移测向”：先记下当前精确坐标 P1，
-            # 直线前飞 1.2s (~11m) 后用小地图地形 SIFT 读出 P2，直接由 P1->P2 算出真实朝向，
-            # 不依赖黄色箭头识别，也不需要反复开大地图。
-            from .geometry import bearing
-            p1 = self.est.state(self.clock.perf_counter()).position
-            task.log_info(f"{self.scheme_label} 原地自恢复后箭头仍受图标/黄色路面遮挡，直线前移 1.2s 通过两点位移测算朝向")
-            try:
-                self.flight.hold(self.flight.forward_key, 1.2)
-            except Exception:
-                pass
-            self.clock.sleep(0.30)
-            heading_found = False
-            for _ in range(4):
-                f = task.next_frame()
-                if f is not None:
-                    now_probe = self.clock.perf_counter()
-                    ar = read_arrow(f)
-                    if ar is not None and ar.accepted:
-                        self.est.observe_arrow(ar, now_probe)
-                        heading_found = True
-                    try:
-                        fix2 = self.localizer.locate(f, now_probe, prior=p1, search_radius=320.0)
-                    except Exception as loc_exc:
-                        task.log_info(f"{self.scheme_label} 两点位移测向定位异常：{type(loc_exc).__name__}: {loc_exc}")
-                        fix2 = None
-                    if fix2 is not None and fix2.accepted and fix2.position is not None:
-                        p2 = tuple(map(float, fix2.position))
-                        dist_u = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
-                        if dist_u >= 3.0 * self.units:
-                            from .arrow import ArrowReading as _ArrowReading
-                            disp_hdg = bearing(p2[0] - p1[0], p2[1] - p1[1])
-                            self.est.observe_anchor(p2, max(float(fix2.sigma), 2.5 * self.units), now_probe,
-                                                    heading=disp_hdg, source='two_point_recover')
-                            self.est.observe_arrow(_ArrowReading(
-                                heading=disp_hdg, score=0.95, margin=0.35,
-                                source='two_point_recover', sigma_deg=4.0,
-                            ), now_probe)
-                            heading_found = True
-                            task.log_info(
-                                f"{self.scheme_label} 两点位移测向成功：位移 {dist_u / self.units:.1f}m，"
-                                f"推算真实朝向 {disp_hdg:.1f}°（跳过黄色箭头依赖）")
-                            # 若当前航点已知，直接按推算朝向转向目标并飞离黄色遮挡区（避免回到 ALIGN 又卡在原地读黄色箭头）
-                            if self.cursor < len(self.route):
-                                tgt_wp = self.route[self.cursor]
-                                tgt_xy = (float(tgt_wp["x"]), float(tgt_wp["y"]))
-                                aim_hdg = bearing(tgt_xy[0] - p2[0], tgt_xy[1] - p2[1])
-                                from .geometry import angle_diff
-                                turn_deg = angle_diff(aim_hdg, disp_hdg)
-                                st_now = self.est.state(self.clock.perf_counter())
-                                ppd = float(getattr(st_now, "pixels_per_degree", 15.0) or 15.0)
-                                yaw_px = int(round(-turn_deg * ppd))
-                                if abs(yaw_px) >= 15:
-                                    try:
-                                        self.act.yaw(yaw_px)
-                                        self.clock.sleep(0.25)
-                                    except Exception:
-                                        pass
-                                try:
-                                    self.flight.hold(self.flight.forward_key, 1.5)
-                                    self.clock.sleep(0.20)
-                                except Exception:
-                                    pass
-                                t_after = self.clock.perf_counter()
-                                self.est.observe_anchor(p2, max(float(fix2.sigma), 4.0 * self.units), t_after,
-                                                        heading=aim_hdg, source='two_point_flyoff')
-                                self.est.observe_arrow(_ArrowReading(
-                                    heading=aim_hdg, score=0.90, margin=0.30,
-                                    source='two_point_flyoff', sigma_deg=5.0,
-                                ), t_after)
-                            break
-                    if heading_found:
-                        break
-                self.clock.sleep(0.15)
-            if not heading_found:
-                try:
-                    self.act.yaw(int(round(25.0 * getattr(self.est, "pixels_per_degree", 15.0))))
-                except Exception:
-                    pass
-                self.clock.sleep(0.25)
-
-        # 5. 重置对准与超时状态，从当前未完成航点原地续飞
-        from .brain import ALIGN
-        now = self.clock.perf_counter()
-        self.brain.cursor = self.cursor
-        self.brain._set(ALIGN, now)
-        for attr in ("_alignment_deadline", "_alignment_origin", "_recovery_deadline",
-                     "_reconfirm", "_post_altitude", "_lost_since"):
-            if hasattr(self.brain, attr):
-                setattr(self.brain, attr, None)
-        self._resumed_at = now
-        self._grace = self.STARTUP_GRACE
+            else:
+                raise NavigationError(f"{self.scheme_label} 原地重锚后缺少新鲜世界飞行帧的角色朝向；已松键")
         self.auto_report.setdefault("in_place_recoveries", []).append(
-            dict(attempt=attempt, cursor=self.cursor, reason=str(exc)[:240], at=now))
-        task.log_info(f"{self.scheme_label} 原地自恢复完成，从航点 {self.cursor}/{len(self.route)} 继续巡航")
+            dict(attempt=attempt, cursor=self.cursor, reason=str(exc)[:240], at=self.clock.perf_counter()))
+        return self._result("complete") if self.brain.phase == "done" else None
 
     def _depart(self):
         task, U = self.task, self.units
@@ -863,8 +751,9 @@ class AutopilotPatrolRunner:
 
     # ── 主循环 ──
 
-    def _loop(self):
-        self._resume()
+    def _loop(self, *, start_pipeline=True):
+        if start_pipeline:
+            self._resume()
         while True:
             started = self.clock.perf_counter()
             try:
@@ -1061,7 +950,7 @@ class AutopilotPatrolRunner:
         if gap > self.FRAME_MISS_RELEASE and self.act.holding:
             self._release(now, "frame_miss")
         if gap > self.FRAME_MISS_ABORT:
-            raise NavigationError(f"{self.scheme_label} 连续 {gap:.1f}s 没有新鲜截图（{reason}）；安全停止")
+            raise _ObservationInterrupted(f"{self.scheme_label} 连续 {gap:.1f}s 没有新鲜截图（{reason}）；安全停止")
 
     # ── 感知 ──
 
@@ -1610,14 +1499,16 @@ class AutopilotPatrolRunner:
             self._release(now, "guard_negative")
         if verdict.negatives >= 2:
             if self._guard_seen or now - self._resumed_at > self._grace:
-                raise NavigationError(f"{self.scheme_label} 守卫拒绝：界面={verdict.screen} 飞行={verdict.flight}"
-                                      f"（连续 {verdict.negatives} 帧）；安全停止")
+                error = (_ObservationInterrupted if verdict.screen == "world" and verdict.flight == "ground"
+                         else NavigationError)
+                raise error(f"{self.scheme_label} 守卫拒绝：界面={verdict.screen} 飞行={verdict.flight}"
+                            f"（连续 {verdict.negatives} 帧）；安全停止")
         if self.act.holding and stale > self.GUARD_STALE_RELEASE:
             self._release(now, "guard_stale")
         limit = self.GUARD_STALE_ABORT if self._guard_seen else self._grace
         if stale > limit:
-            raise NavigationError(f"{self.scheme_label} 守卫结论 {stale:.1f}s 未更新（界面={verdict.screen} "
-                                  f"飞行={verdict.flight}）；安全停止")
+            raise _ObservationInterrupted(f"{self.scheme_label} 守卫结论 {stale:.1f}s 未更新（界面={verdict.screen} "
+                                          f"飞行={verdict.flight}）；安全停止")
 
     def _release(self, now, reason):
         """守卫/缺帧时只松键滑行（此刻没有新鲜的世界帧，不点 S）。"""

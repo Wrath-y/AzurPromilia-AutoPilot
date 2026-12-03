@@ -16,6 +16,7 @@ from src.autopilot.geometry import unit
 from src.autopilot.localizer import Fix, SiftCorridorLocalizer
 from src.autopilot.pipeline import GuardState
 from src.interaction import flight
+from src.map.geometry import Point
 from src.map.wasd_navigation import NavigationError
 from tests import test_aa_continuity as nav
 from tests.test_recorded_follow_rejoin import RejoinRig
@@ -29,6 +30,11 @@ class OrdinaryRig:
         f = nav.AAContinuityTests(); f.setUp()
         self.fixture, self.r = f,f.runner
         r = self.r
+        r._terrain_alt = r._deferred_takeoff_climb = None
+        r.strategy = '仅小地图'
+        r._reanchors = 0
+        r.report['calibration_strategy'] = dict(bigmap_midroute_fixes=0)
+        r.auto_report['stats']['anchors'] = 0
         self.xy, self.heading = [10.,offset],heading
         self.now = 20.
         self.focused = True
@@ -75,6 +81,7 @@ class OrdinaryRig:
         self.metadata = {}
         r._capture = self.capture
         r.task.metadata_for_frame = lambda frame:self.metadata.get(id(frame))
+        r.task._patrol_position_reanchor_pair = Mock(side_effect=self.map_pair)
         # 所有接回测试先经过生产类的真实方法签名，替身不能掩盖错误关键字。
         r.localizer = create_autospec(SiftCorridorLocalizer,instance=True,spec_set=True)
         r.localizer.locate.side_effect = self.locate
@@ -144,6 +151,15 @@ class OrdinaryRig:
         self.r.act.release()
         self.r.est.on_hold(False,self.now)
 
+    def map_pair(self, label, deadline, checkpoint):
+        points = []
+        for _ in range(2):
+            self.advance(.25)
+            checkpoint()
+            points.append(NS(verified=True, context=self.r._context, source='bigmap_player_marker',
+                             frame_id=str(self.now), captured_at=self.now, position=Point(*self.xy)))
+        return points[0], .1, points[1], .1
+
     def resume(self):
         self.r.guard.reset()
         self.r._resumed_at = self.now
@@ -154,9 +170,22 @@ class OrdinaryRig:
         perform(self.r,self.base,'current_arrow_missing')
         return self.r.auto_report['stopped_recovery']['attempts'][-1]
 
+    def forward_starts(self):
+        """从物理 W 记录中扣除有成对回执的 0.12 秒刹车，返回实际前飞次数。"""
+        downs = [edge[2] for edge in self.edges if edge[:2] == ('down','w')]
+        ups = [edge[2] for edge in self.edges if edge[:2] == ('up','w')]
+        for attempt in self.r.auto_report.get('stopped_recovery', {}).get('attempts', []):
+            for brake in attempt.get('brakes', []):
+                self.test.assertEqual((brake['key'], brake['state']), ('W', 'released'))
+                self.test.assertIn(brake['send_at'], downs)
+                downs.remove(brake['send_at'])
+                self.test.assertTrue(any(abs(t-brake['release_receipt_at']) < 1e-6 for t in ups))
+                self.test.assertAlmostEqual(brake['release_receipt_at']-brake['send_at'], .12)
+        return len(downs)
+
 
 class OrdinaryRejoinTests(unittest.TestCase):
-    def cruise_tick(self,rig,seconds,*,accepted):
+    def cruise_tick(self,rig,seconds,*,accepted,position=True):
         r=rig.r
         rig.advance(seconds)
         rig.seq+=1
@@ -166,11 +195,12 @@ class OrdinaryRejoinTests(unittest.TestCase):
                        ArrowReading(None,reason='score',score=.2714,raw_heading=337.48))
         if accepted:
             r.est.observe_arrow(r._tick_arrow,rig.now)
-        r.est.observe_fix(Fix(tuple(rig.xy),.1,rig.now,accepted=True),source='sift')
-        r._raw_fixes.append((rig.now,tuple(rig.xy)))
-        r._rejoin_base=replace(rig.base,stamp=rig.now,xy=tuple(rig.xy),world_stamp=rig.now,
-            frame_id=rig.seq,frame_seq=rig.seq,token=source_token(r),
-            heading=rig.heading if accepted else None,heading_sigma=1. if accepted else None)
+        if position:
+            r.est.observe_fix(Fix(tuple(rig.xy),.1,rig.now,accepted=True),source='sift')
+            r._raw_fixes.append((rig.now,tuple(rig.xy)))
+            r._rejoin_base=replace(rig.base,stamp=rig.now,xy=tuple(rig.xy),world_stamp=rig.now,
+                frame_id=rig.seq,frame_seq=rig.seq,token=source_token(r),
+                heading=rig.heading if accepted else None,heading_sigma=1. if accepted else None)
         st=r.est.state(rig.now)
         if not accepted:
             # 原导航会根据镜头估计提出纠偏；拒读帧必须抑制这次新鼠移。
@@ -198,16 +228,16 @@ class OrdinaryRejoinTests(unittest.TestCase):
         self.assertFalse(any(e[:2]==('down','s') for e in rig.edges))
         self.assertNotIn('stopped_recovery',r.auto_report)
 
-    def test_sustained_arrow_rejection_rejoins_once_at_existing_age_then_tolerates_one_miss(self):
+    def test_arrow_and_position_expiry_rejoins_once_then_tolerates_one_miss(self):
         rig=OrdinaryRig(self);r=rig.r;rig.searches=[]
         r._request_stopped_rejoin=Mock(wraps=r._request_stopped_rejoin)
         self.cruise_tick(rig,.05,accepted=True)
         arrow_at=r.est.state(rig.now).arrow_captured_at
-        until=arrow_at+r.brain.ARROW_MAX_AGE
+        until=max(arrow_at+r.brain.ARROW_MAX_AGE,r.est.state(rig.now).last_fix_at+2.5)
         while rig.now+.1 < until:
-            cmd=self.cruise_tick(rig,.1,accepted=False)
-            self.assertFalse(cmd.request or cmd.brake or cmd.yaw_pixels)
-        cmd=self.cruise_tick(rig,until-rig.now+.001,accepted=False)
+            cmd=self.cruise_tick(rig,.1,accepted=False,position=False)
+            self.assertFalse(cmd.request or cmd.brake)
+        cmd=self.cruise_tick(rig,until-rig.now+.001,accepted=False,position=False)
         self.assertEqual(cmd.request,'stopped_rejoin')
         self.assertFalse(rig.held)
         r._request_stopped_rejoin.assert_called_once()
@@ -220,12 +250,13 @@ class OrdinaryRejoinTests(unittest.TestCase):
         self.cruise_tick(rig,.1,accepted=True)
         self.assertTrue(r.act.holding)
         r._request_stopped_rejoin.assert_called_once()
-        self.assertEqual(sum(e[:2]==('down','s') for e in rig.edges),1)
+        self.assertEqual(rig.forward_starts(),2)
         self.assertEqual(len(r.auto_report['stopped_recovery']['attempts']),1)
 
     def test_auto_stops_before_dispatch_but_explicit_smooth_and_recorded_are_preserved(self):
         for seconds in (2.,-2.):
             f=nav.AAContinuityTests();f.setUp();r=f.runner
+            r._terrain_alt = r._deferred_takeoff_climb = None
             r.experiment_selection=experiment_registry.selection({})
             r.route[1]['altitude_seconds']=seconds
             f.fix(.77);f.fix(.97)
@@ -257,7 +288,8 @@ class OrdinaryRejoinTests(unittest.TestCase):
         self.assertEqual((r.brain.cursor,r.brain._leg_start),(cursor,legs))
         self.assertEqual(r.brain.passed,[])
         self.assertEqual(r.task._patrol_altitude_done,set())
-        self.assertEqual([x[:2] for x in rig.edges],[('down','w'),('up','w'),('down','s'),('up','s')])
+        self.assertEqual([x[:2] for x in rig.edges],[('down','w'),('up','w'),('down','w'),('up','w')])
+        self.assertEqual(rig.forward_starts(),1)
         self.assertLess(r._rejoin_ready['until'],rig.now+8.)
         self.assertEqual(r.est.state(rig.now).velocity,(0.,0.))
         r._halt.assert_called_once();r._resume.assert_called_once()
@@ -273,7 +305,7 @@ class OrdinaryRejoinTests(unittest.TestCase):
         self.assertEqual(cmd.reason,'rejoin_fresh_start')
         r._actuate(rig.now,st,cmd)
         self.assertTrue(r.act.holding)
-        self.assertEqual(r.act.stats['holds'],2)
+        self.assertEqual(rig.forward_starts(),2)
         self.assertIsNone(r._rejoin_ready)
         self.assertEqual(row['state'],'ready')  # 不能以派发回执冒充实测运动成功。
 
@@ -285,7 +317,7 @@ class OrdinaryRejoinTests(unittest.TestCase):
         self.assertFalse(any(rig.searches))
         self.assertTrue(any(e[:2]==('down','w') for e in rig.edges[1:]))
         self.assertFalse(rig.held)
-        self.assertEqual(sum(e[:2]==('down','s') for e in rig.edges),2)
+        self.assertEqual(rig.forward_starts(),2)
         self.assertEqual(len(row['brakes']),2)
         self.assertGreaterEqual(row['frame_seq'],row['brakes'][-1]['frame_seq']+2)
         self.assertGreater(row['ready_at'],row['brakes'][-1]['release_receipt_at'])
@@ -339,7 +371,7 @@ class OrdinaryRejoinTests(unittest.TestCase):
         with self.assertRaises(NavigationError):rig.run()
         self.assertTrue(blocked)
         self.assertFalse(rig.held)
-        self.assertEqual(sum(e[:2]==('down','w') for e in rig.edges),2)
+        self.assertEqual(rig.forward_starts(),2)
         self.assertAlmostEqual([e[2] for e in rig.edges if e[:2]==('up','w')][-1],blocked[0])
         self.assertFalse(rig.r.act.cancelled())
         self.assertEqual(rig.r.auto_report['stopped_recovery']['attempts'][0]['state'],'failed')
@@ -347,14 +379,76 @@ class OrdinaryRejoinTests(unittest.TestCase):
     def test_one_frame_duplicate_context_and_unknown_turn_never_restart(self):
         for cause in ('one','duplicate','context','turn'):
             with self.subTest(cause=cause):
-                rig=OrdinaryRig(self,heading=36.)
+                rig=OrdinaryRig(self,heading=36.,offset=11. if cause=='turn' else 0.)
+                if cause != 'one':
+                    rig.r.strategy = '大地图+小地图'
                 if cause=='one':rig.miss=lambda seq:seq>2
                 if cause=='duplicate':rig.on_frame=lambda:setattr(rig,'seq',1)
                 if cause=='context':rig.on_frame=lambda:setattr(rig.r.task,'_wasd_context',('other',))
                 if cause=='turn':rig.unknown=('turn',None)
                 with self.assertRaises(Exception):rig.run()
-                self.assertEqual(sum(e[:2]==('down','w') for e in rig.edges),1)
+                self.assertEqual(rig.forward_starts(),1)
                 self.assertFalse(rig.held)
+                if cause != 'one':
+                    rig.r.task._patrol_position_reanchor_pair.assert_not_called()
+
+    def test_missing_evidence_can_reanchor_without_guessing_heading_or_walking(self):
+        for missing in ('position','heading'):
+            with self.subTest(missing=missing):
+                rig = OrdinaryRig(self)
+                rig.r.strategy = '大地图+小地图'
+                rig.r.flight.hold = Mock(side_effect=AssertionError('缺证据时不能盲飞'))
+                if missing == 'position':
+                    rig.miss = lambda seq: True
+                else:
+                    rig.no_heading = lambda seq: True
+                row = rig.run()
+                self.assertEqual(row['state'],'bigmap_anchored')
+                rig.r.task._patrol_position_reanchor_pair.assert_called_once()
+                rig.r.flight.hold.assert_not_called()
+                self.assertEqual(rig.forward_starts(), 1)
+                self.assertIsNone(rig.r.est.state(rig.now).arrow_heading)
+                self.assertEqual(rig.r.auto_report['stopped_recovery']['last_resume'], (1,10.))
+                self.assertTrue(rig.r._rejoin_ready['needs_align'])
+                self.assertFalse(rig.r._decide(rig.now,rig.r.est.state(rig.now)).hold)
+                self.assertFalse(rig.r.brain.passed)
+
+    def test_late_reanchor_does_not_resume(self):
+        rig = OrdinaryRig(self)
+        rig.r.strategy = '大地图+小地图'
+        rig.no_heading = lambda seq: True
+        def late_pair(*args):
+            result = rig.map_pair(*args)
+            rig.advance(8.)
+            return result
+        rig.r.task._patrol_position_reanchor_pair.side_effect = late_pair
+        rig.r.est.observe_anchor = Mock(wraps=rig.r.est.observe_anchor)
+        with self.assertRaisesRegex(NavigationError,'原截止'):
+            rig.run()
+        self.assertEqual(rig.forward_starts(),1)
+        self.assertIsNone(rig.r._rejoin_ready)
+        rig.r.est.observe_anchor.assert_not_called()
+        rig.r._resume.assert_not_called()
+        self.assertEqual(rig.r.auto_report['stopped_recovery']['attempts'][-1]['state'],'failed')
+
+    def test_brake_cannot_use_a_replacement_w_release(self):
+        rig = OrdinaryRig(self)
+        r = rig.r
+        def replace_brake(seconds):
+            if seconds > .1 and r.act.holding:
+                rig.advance(.05)
+                r.act.release()
+                self.assertTrue(r.act.hold(rig.now))
+                rig.advance(seconds-.05)
+                r.act.release()
+            else:
+                rig.advance(seconds)
+        r.clock.sleep = replace_brake
+        with self.assertRaisesRegex(NavigationError,'松键缺少原执行器确认'):
+            rig.run()
+        self.assertFalse(rig.held)
+        self.assertFalse(r.brain.passed)
+        r.task._patrol_position_reanchor_pair.assert_not_called()
 
     def test_global_and_endpoint_cutoffs_bound_search_without_new_w(self):
         for kind in ('global','endpoint'):
@@ -368,7 +462,7 @@ class OrdinaryRejoinTests(unittest.TestCase):
                 row=rig.r.auto_report['stopped_recovery']['attempts'][0]
                 self.assertEqual(row['until'],until)
                 self.assertFalse(rig.held)
-                self.assertEqual(sum(e[:2]==('down','w') for e in rig.edges),1)
+                self.assertEqual(rig.forward_starts(),1)
                 self.assertLessEqual(rig.now,until+.1)
 
     def test_request_and_report_delay_spend_original_recovery_budget(self):
@@ -407,7 +501,7 @@ class OrdinaryRejoinTests(unittest.TestCase):
         self.assertIs(r._rejoin_ready,ready)
         rig.advance(ready['until']-rig.now)
         with self.assertRaises(NavigationError):r._decide(rig.now,r.est.state(rig.now))
-        self.assertEqual(sum(e[:2]==('down','w') for e in rig.edges),1)
+        self.assertEqual(rig.forward_starts(),1)
 
     def test_same_capture_identity_is_required_for_recovery_prior(self):
         from src.autopilot.runner import AutopilotPatrolRunner
@@ -425,7 +519,8 @@ class OrdinaryRejoinTests(unittest.TestCase):
         self.assertEqual(r._rejoin_base.frame_id,rig.seq)
         self.assertEqual(r._rejoin_base.stamp,fix.captured_at)
         r._tick_arrow=ArrowReading(None,reason='score',raw_heading=210.)
-        cmd=r._decide(rig.now,r.est.state(rig.now))
+        # 定位线程保留了近期原生样本，控制帧的融合定位和箭头均已失效。
+        cmd=r._decide(rig.now,replace(r.est.state(rig.now),last_fix_at=None))
         self.assertEqual(cmd.request,'stopped_rejoin')
         self.assertFalse(cmd.hold)
         self.assertEqual(r.brain.cursor,1)
