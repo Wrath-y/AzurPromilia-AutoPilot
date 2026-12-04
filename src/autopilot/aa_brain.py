@@ -17,6 +17,7 @@ from .guidance import pursuit_course, yaw_pixels
 class AABrain(Brain):
     ARROW_MAX_AGE = 1.4
     ALIGN_BURST_DEGREES = 90.
+    STATIONARY_ALIGN_BURST_DEGREES = 180.
     PIVOT_DISTANCE_M = 38.
     RECONFIRM_MAX_S = 2.5
     RECOVERY_MAX_S = 9.  # 停键＋唯一一次取证重试的墙钟硬上限，不随resume/phase重置。
@@ -28,6 +29,7 @@ class AABrain(Brain):
         self._alignment_cursor = self.cursor
         self._alignment_origin = None
         self._yaw_burst = 0.
+        self._align_turn_dir = None
         self._turn_arrows = deque(maxlen=16)
         self._reconfirm = None
         self._recovery_deadline = None
@@ -35,6 +37,7 @@ class AABrain(Brain):
         self._recovery_arrows = deque(maxlen=16)
         self._post_altitude = None
         self._after_position_reanchor = False
+        self._current_frame_arrow_ok = None
 
     # 每步由 runner 注入当前代次的移动动作；没有准入证据时仍可制导，但不能通过。
     transit_cursor = transit_stamp = None
@@ -150,6 +153,7 @@ class AABrain(Brain):
         return super()._pursuit(st, i, speed)
 
     def on_action_done(self, t):
+        self._align_turn_dir = None
         super().on_action_done(t)
         if self.target is not None:
             self._post_altitude = (self.cursor, t)
@@ -317,13 +321,22 @@ class AABrain(Brain):
                 return None
         return heading
 
+    def _reset_alignment_state(self):
+        self._alignment_cursor = self.cursor
+        self._alignment_deadline = None
+        self._alignment_origin = None
+        self._yaw_burst = 0.
+        self._align_turn_dir = None
+        self._turn_arrows.clear()
+        self._retry_used = False
+
+    def _advance(self, t):
+        super()._advance(t)
+        self._reset_alignment_state()
+
     def _alignment_budget(self, t, st, cmd):
         if self._alignment_cursor != self.cursor:
-            self._alignment_cursor, self._alignment_deadline = self.cursor, None
-            self._alignment_origin = None
-            self._yaw_burst = 0.
-            self._turn_arrows.clear()
-            self._retry_used = False
+            self._reset_alignment_state()
         if self._alignment_deadline is None:
             self._alignment_deadline = t + self.cfg.pivot_max_s
             self._alignment_origin = st.position
@@ -368,25 +381,51 @@ class AABrain(Brain):
         cmd.hold = True
 
     def _align(self, t, st, fixes, wp, dist, dt, cmd):
+        if self._alignment_cursor != self.cursor:
+            self._reset_alignment_state()
         if self._alignment_deadline is not None and not self._alignment_budget(t, st, cmd):
             return
-        desired = self._pursuit(st, self.cursor, 0.)
+        desired = self._pursuit(st, self._steer_index(), 0.)
         self._course = desired
-        if abs(angle_diff(desired, st.camera_yaw)) > self.cfg.align_tolerance_deg:
-            remaining = self.ALIGN_BURST_DEGREES - self._yaw_burst
+        diff = angle_diff(desired, st.camera_yaw)
+        if abs(diff) > self.cfg.align_tolerance_deg:
+            stationary = not st.holding
+            post_alt_blind = (self._post_altitude is not None and self._post_altitude[0] == self.cursor
+                              and self._raw_heading(t, st) is None)
+            target_yaw = desired
+            if stationary:
+                if self._align_turn_dir is None and abs(diff) >= 150.:
+                    self._align_turn_dir = 1. if diff >= 0. else -1.
+                elif self._align_turn_dir is not None:
+                    if abs(diff) <= 135.:
+                        self._align_turn_dir = None
+                    elif diff * self._align_turn_dir < 0.:
+                        target_yaw = (st.camera_yaw + self._align_turn_dir * min(abs(diff), 179.)) % 360.
+            else:
+                self._align_turn_dir = None
+            burst_limit = (self.STATIONARY_ALIGN_BURST_DEGREES
+                           if (stationary and not post_alt_blind)
+                           else self.ALIGN_BURST_DEGREES)
+            remaining = burst_limit - self._yaw_burst
             if remaining < .1:
-                if (self._post_altitude is not None and self._post_altitude[0] == self.cursor
-                        and self._raw_heading(t, st) is None):
+                current_arrow_ok = (
+                    self._raw_heading(t, st) is not None
+                    and (self._current_frame_arrow_ok is True
+                         if self._current_frame_arrow_ok is not None
+                         else st.arrow_captured_at == t)
+                )
+                if post_alt_blind or (stationary and (abs(diff) > 35. or not current_arrow_ok)):
                     self._alignment_budget(t, st, cmd)
                 else:
                     self._begin_pivot(t, st, cmd)
                 return
-            cmd.yaw_pixels = yaw_pixels(desired, st.camera_yaw, st.pixels_per_degree,
+            cmd.yaw_pixels = yaw_pixels(target_yaw, st.camera_yaw, st.pixels_per_degree,
                 max_pixels=min(self.cfg.align_max_pixels, max(1, int(remaining*st.pixels_per_degree))),
                 deadband_deg=.5)
             cmd.hold = st.holding
             self._aligned_since = None
             return
+        self._align_turn_dir = None
         if self._aligned_since is None:
             self._aligned_since = t
         cmd.hold = st.holding
@@ -447,42 +486,40 @@ class AABrain(Brain):
             return
         if raw is None:
             self._turn_arrows.clear()
-            disp_course = self._displacement_heading(t, st, fixes)
-            if disp_course is None or abs(angle_diff(st.camera_yaw, disp_course)) > self.cfg.pivot_exit_gap_deg:
+            heading = self._displacement_heading(t, st, fixes)
+            if heading is None:
                 return
-            a, b = self.leg()
-            desired = pursuit_course(self.g, st.position, a, b, st.speed)
-            self.events.append(dict(event='pivot_end', at=t, cursor=self.cursor,
-                gap=abs(angle_diff(st.camera_yaw, disp_course)), desired=desired,
-                source='sift_displacement', course=disp_course))
-            self._pivot = None
-            self._yaw_burst = 0.
-            self._turn_arrows.clear()
-            self._alignment_deadline = self._alignment_origin = None
-            self._recovery_deadline = self._reconfirm = None
-            self._after_position_reanchor = False
-            self._set(CRUISE, t)
-            self._progress = (self._held_total, dist)
-            self._steer(t, st, cmd, dt, reset=True)
-            return
-        stamp = st.arrow_captured_at
-        if not self._turn_arrows or stamp > self._turn_arrows[-1][0]:
-            self._turn_arrows.append((stamp, raw))
-        recent = [(at, h) for at, h in self._turn_arrows if stamp-at <= .5]
-        if (st.hold_seconds < .4 or len(recent) < 3 or recent[-1][0]-recent[0][0] < .2
-                or max(angle_diff(h, raw) for _, h in recent)
-                   - min(angle_diff(h, raw) for _, h in recent) > 8.):
-            return
-        if abs(angle_diff(st.camera_yaw, raw)) > self.cfg.pivot_exit_gap_deg:
+            evidence = dict(source='sift_displacement', course=heading)
+        else:
+            stamp = st.arrow_captured_at
+            if not self._turn_arrows or stamp > self._turn_arrows[-1][0]:
+                self._turn_arrows.append((stamp, raw))
+            recent = [(at, h) for at, h in self._turn_arrows if stamp-at <= .5]
+            if (st.hold_seconds < .4 or len(recent) < 3 or recent[-1][0]-recent[0][0] < .2
+                    or max(angle_diff(h, raw) for _, h in recent)
+                       - min(angle_diff(h, raw) for _, h in recent) > 8.):
+                return
+            heading = raw
+            evidence = dict(source='continuous_raw_arrow', arrow_captured_at=stamp)
+        gap = abs(angle_diff(st.camera_yaw, heading))
+        if gap > self.cfg.pivot_exit_gap_deg:
             return  # 连续W给既有箭头+SIFT校正器取证；不凭角色稳定就冒充镜头真值。
-        a, b = self.leg()
-        desired = pursuit_course(self.g, st.position, a, b, st.speed)
-        self.events.append(dict(event='pivot_end', at=t, cursor=self.cursor,
-            gap=abs(angle_diff(st.camera_yaw, raw)), desired=desired,
-            source='continuous_raw_arrow', arrow_captured_at=stamp))
+        desired = self._pursuit(st, self._steer_index(), st.speed)
+        course_gap = abs(angle_diff(desired, heading))
+        evidence.update(gap=gap, desired=desired, observed=heading, course_gap=course_gap)
         self._pivot = None
         self._yaw_burst = 0.
         self._turn_arrows.clear()
+        if max(course_gap, abs(angle_diff(desired, st.camera_yaw))) > self.LARGE_TURN_DEG:
+            # 镜头和角色可能一起朝反方向。保留原纠偏期限，停下后再反向对准。
+            self.events.append(dict(event='aa_pivot_off_course', at=t, cursor=self.cursor, **evidence))
+            cmd.hold = False
+            if self._recovery_deadline is not None:
+                self._fail_alignment(t, st, cmd, '复试转身对准后仍背离航向', code='retry_off_course')
+            else:
+                self._begin_stop(t, after=ALIGN, reason='large_turn_stop')
+            return
+        self.events.append(dict(event='pivot_end', at=t, cursor=self.cursor, **evidence))
         self._alignment_deadline = self._alignment_origin = None
         self._recovery_deadline = self._reconfirm = None
         self._after_position_reanchor = False

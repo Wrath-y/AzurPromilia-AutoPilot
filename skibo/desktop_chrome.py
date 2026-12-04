@@ -57,8 +57,8 @@ class DesktopChrome:
     def command(self, action):
         if action == 'minimize':self.window.minimize()
         elif action == 'maximize':
-            # 无边框窗口上 maximized/restored 事件可能不派发；不能只靠事件记录状态，
-            # 否则再次点击仍会执行“最大化”，按钮看着没有变化。按当前状态显式切换并乐观记录。
+            # 无边框窗口的 maximized/restored 事件可能不派发；如果只靠事件更新状态，
+            # 再次点击仍会执行“最大化”且按钮图标没有变化。按当前状态显式切换并乐观记录。
             target = not self.maximized
             if target:self.window.maximize()
             else:self.window.restore()

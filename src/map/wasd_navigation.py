@@ -20,7 +20,13 @@ class NavigationError(ValueError):
 
 
 class SmoothAltitudeInterrupted(NavigationError):
-    """移动升降未确认完成，不能自动回传送点重放该航线。"""
+    """已进入移动升降生命周期后的安全中断；附带结构化分级证据供批次调度判定。"""
+
+    def __init__(self, message, *, reason=None, dispatched=True, release_confirmed=False):
+        super().__init__(message)
+        self.reason = reason
+        self.dispatched = bool(dispatched)
+        self.release_confirmed = bool(release_confirmed)
 
 
 def _number(value: float, low: float, high: float) -> None:

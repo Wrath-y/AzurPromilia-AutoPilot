@@ -156,60 +156,38 @@ export function DiscoveryEvidence({
         <>
           {target.kind === 'eggs' && bossCheck !== null && typeof bossCheck === 'object'
             && 'status' in bossCheck && bossCheck.status === 'suspect' && (
-              <p className="mt-3 text-xs text-warning">
+              <p className="mt-2.5 text-xs text-warning">
                 Boss邻近待复核：此来源靠近已知Boss点位，仍有位置或图像歧义，未按蛋通知。
               </p>
             )}
-          {catalogAssociated ? (
-            <p className="mt-3 text-xs text-muted-foreground">目录关联推测，坐标来自固定站点目录；不是目标实测坐标，也未经人工确认。</p>
-          ) : siteAssociation && (
-            <p className="mt-3 text-xs text-muted-foreground">{siteAssociation}</p>
-          )}
-          <Subsection title="成员定位">
-            {!positioned && (
-              <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
-                {discoveryLocationReasons(record).join('；')}
-              </p>
-            )}
+          {/* 核心摘要：仅展示最关键信息，保证选完成员无需滚动即可直接看下方小地图截图 */}
+          <div className="mt-2.5 space-y-2 rounded-lg border border-border/50 bg-muted/20 p-2.5">
             <Fields
               rows={[
-                ['发现状态', discoveryStateLabel(record)],
-                ['记录ID', evidenceValue(record.id)],
                 [
-                  '世界 X/Y',
+                  '世界坐标',
                   <span className="font-mono tabular-nums">
                     {positioned ? positionText(record.position) : '仅感知 · 未定位'}
                   </span>,
                 ],
-                ['高度 Z', '数据源未提供高度'],
                 [
-                  '坐标状态',
+                  '定位来源',
                   positioned
-                    ? catalogAssociated
-                      ? '目录关联推测，坐标来自固定站点目录；非实测'
-                      : record.position_source === 'user_confirmed_sidecar'
-                        ? '人工确认坐标，不代表通过自动投影门控'
-                        : '自动来源通过坐标门控'
-                    : '未定位，不在地图标注此成员',
+                    ? `${catalogAssociated ? '目录关联推测' : record.position_source === 'user_confirmed_sidecar' ? '人工确认' : '自动门控通过'} · ${coordinateSource(record.position_source)}`
+                    : `未定位 · ${discoveryLocationReasons(record)[0] ?? coordinateSource(record.position_source)}`,
                 ],
-                ['定位来源', coordinateSource(record.position_source)],
-                ...(catalogAssociated ? [
-                  ['关联站点', evidenceValue(record.fixed_site_label)],
-                  ['站点ID', evidenceValue(record.fixed_site_id)],
-                  ['目录指纹', evidenceValue(record.catalog_fingerprint)],
-                ] satisfies [string, ReactNode][] : []),
-                ['定位置信度', evidenceValue(record.position_provenance?.confidence)],
-                ['不确定度(单位)', evidenceValue(record.uncertainty_units)],
-                ['坐标时间', evidenceStamp(record.position_timestamp)],
-                ['首次观测', evidenceStamp(record.first_seen)],
+                ...(catalogAssociated ? [[
+                  '关联站点',
+                  `${evidenceValue(record.fixed_site_label)}${record.fixed_site_id ? ` (${record.fixed_site_id})` : ''}`,
+                ] satisfies [string, ReactNode]] : []),
                 ['最近观测', evidenceStamp(record.last_seen)],
-                ['拒绝原因', record.projection_reason ? gateReason(record.projection_reason) : '未记录拒绝原因'],
               ]}
             />
-            <div className="mt-3 flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
               <Button
                 size="sm"
                 variant="outline"
+                className="h-6 px-2 text-[11px]"
                 disabled={!positioned}
                 onClick={() => {
                   if (record && located(record)) mapController.flyTo(...record.position)
@@ -220,18 +198,50 @@ export function DiscoveryEvidence({
               <Button
                 size="sm"
                 variant="outline"
+                className="h-6 px-2 text-[11px]"
                 disabled={!positioned}
                 onClick={() => void onCopy(positionText(record.position))}
               >
                 复制坐标
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => void onCopy(JSON.stringify(record, null, 2))}>
+              <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => void onCopy(JSON.stringify(record, null, 2))}>
                 复制成员证据
               </Button>
             </div>
-          </Subsection>
-          <details className="mt-4 text-xs">
-            <summary className={summaryClass}>识别与定位详情</summary>
+          </div>
+
+          {(target.kind === 'eggs' || target.kind === 'sightings') && (
+            <div className="mt-2.5">
+              <EvidenceImage
+                mid={record.map_id}
+                runId={record.run_id}
+                kind={record.evidence_image_kind ?? (target.kind === 'eggs' ? 'egg' : 'special')}
+                image={record.evidence_image}
+                overlay={extractOverlayFromRecord(record, target.kind)}
+                caption="此成员保存的小地图首帧截图 · 叠加框仅用于界面预览"
+              />
+            </div>
+          )}
+
+          <details className="mt-3 text-xs">
+            <summary className={summaryClass}>成员详细字段与识别定位依据</summary>
+            <div className="mt-2.5 space-y-3">
+              {siteAssociation && !catalogAssociated && (
+                <p className="text-[11px] text-muted-foreground">{siteAssociation}</p>
+              )}
+              <Fields
+                rows={[
+                  ['发现状态', discoveryStateLabel(record)],
+                  ['记录ID', evidenceValue(record.id)],
+                  ...(catalogAssociated ? [['目录指纹', evidenceValue(record.catalog_fingerprint)] satisfies [string, ReactNode]] : []),
+                  ['定位置信度', evidenceValue(record.position_provenance?.confidence)],
+                  ['不确定度', evidenceValue(record.uncertainty_units)],
+                  ['坐标时间', evidenceStamp(record.position_timestamp)],
+                  ['首次观测', evidenceStamp(record.first_seen)],
+                  ['拒绝原因', record.projection_reason ? gateReason(record.projection_reason) : '无'],
+                ]}
+              />
+            </div>
           <Subsection title="分类依据">
             <Fields
               rows={[
@@ -363,19 +373,7 @@ export function DiscoveryEvidence({
             </Subsection>
           )}
           </details>
-          {(target.kind === 'eggs' || target.kind === 'sightings') && (
-            <Subsection title="小地图首帧证据截图">
-              <EvidenceImage
-                mid={record.map_id}
-                runId={record.run_id}
-                kind={record.evidence_image_kind ?? (target.kind === 'eggs' ? 'egg' : 'special')}
-                image={record.evidence_image}
-                overlay={extractOverlayFromRecord(record, target.kind)}
-                caption="此成员保存的小地图首帧截图 · 叠加框仅用于界面预览，不修改原图"
-              />
-            </Subsection>
-          )}
-          <details className="mt-4 text-xs">
+          <details className="mt-3 text-xs">
             <summary className={summaryClass}>来源与运行记录</summary>
           <Subsection title="原始来源与跳转">
             <Fields

@@ -55,6 +55,8 @@ class AAOwner:
         self.held, self.releasing, self.releases = {}, {}, {}
         self.error = self.release_error = None
         self.submitting = False
+        self.forward_epoch = None
+        self.forward_end_wall = None
         self.hold_until = math.inf
         self.hold_expiry_reason = '接回原持键截止'
         self._valid_until = -math.inf
@@ -75,15 +77,27 @@ class AAOwner:
                         '临时接回 W 心跳续期未确认')
                 require(self.r.flight.clear_forward_hold_limit() and self.r.act.holding,
                         '临时接回持键已结束，不补发 W')
-                require(self.r.flight.limit_forward_hold_until(self._wall(min(until,self.deadline,self.hold_until))),
+                wall = min(self.forward_end_wall, self._wall(min(until,self.deadline,self.hold_until)))
+                require(self.r.flight.limit_forward_hold_until(wall),
                         '临时接回截止未确认')
         self._valid_until = until
 
     def check(self):
         require(self.error is None, self.error or '接回输入失败')
         require(self.allowed() and not self.r.act.cancelled(), '接回期间失焦、暂停或控制器取消')
-        if self.held and (self.clock() >= min(self.valid_until,self.deadline,self.hold_until)
-                          or 'W' in self.held and not self.r.act.holding):
+        now = self.clock()
+        lease = min(self.valid_until,self.deadline,self.hold_until)
+        if 'W' in self.held and self.held['W'] < lease and now < lease:
+            # 按动作截止时间核对松键完成，避免看门狗提前或准点松键被误判为证据过期。
+            flight = self.r.flight
+            with self.lock:
+                held = self.r.act.holding
+                released = flight._released_at.get(flight.forward_key)
+                finished = (not held and released is not None and self.forward_end_wall is not None
+                            and released >= self.forward_end_wall)
+                if finished or (held and now >= self.held['W']):
+                    self.close()
+        if self.held and (now >= lease or not self.r.act.holding):
             self.error = '临时接回证据到期，不补发 W'
             self.close()
             require(False, self.error)
@@ -94,6 +108,8 @@ class AAOwner:
             pressed = self.r.flight._pressed_at.get(physical)
             released = self.r.flight._released_at.get(physical)
             require(physical not in self.r.flight._held_keys and pressed is not None
+                    and (key != 'W' or self.forward_epoch is None
+                         or self.r.flight._direction_epoch == self.forward_epoch + 1)
                     and released is not None and released >= pressed and not self.r.act.cancelled(),
                     '接回松键缺少原执行器确认')
         # 两个时钟仅在此处转换；回执不重打时间戳。
@@ -136,10 +152,15 @@ class AAOwner:
                 self.releases['S'] = self._released('S')
                 self.r.est.on_brake(at,edge.until+.06)
             elif edge.kind == 'down' and edge.value == 'W':
+                row.update(key='W')
                 with self.lock:
                     require(self.r.act.keys_released() and self.r.act.hold(self.clock()), '临时接回 W 未确认')
                     self.held['W'] = at+edge.until
-                    require(self.r.flight.limit_forward_hold_until(self._wall(min(self.valid_until,self.deadline))),
+                    self.forward_epoch = self.r.flight._direction_epoch
+                    self.forward_end_wall = self._wall(self.held['W'])
+                    limit = min(self.held['W'],self.valid_until,self.deadline,self.hold_until)
+                    wall = self.forward_end_wall if limit == self.held['W'] else self._wall(limit)
+                    require(self.r.flight.limit_forward_hold_until(wall),
                             '临时接回 W 截止未确认')
                 self.r.est.on_hold(True,self.clock())
             else:

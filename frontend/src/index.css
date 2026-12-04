@@ -202,7 +202,7 @@
 .map-discovery-marker {
   width: 32px;
   height: 32px;
-  border-style: solid !important;
+  border-style: solid;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
 }
 .map-discovery-marker > img {
@@ -215,11 +215,143 @@
   flex-shrink: 0;
 }
 .map-egg {
-  background: #fff8df;
-  color: #776120;
+  background: #fed7aa;
+  color: #9a3412;
 }
 .map-suspected {
-  border-style: dashed;
+  border-style: dashed !important;
+}
+
+/* 特殊奇波 / 奇波蛋三层叠加：非焦点图标(635/640) < 悬停弹窗(tooltipPane: 650) < 焦点图标(680) */
+.map-discovery-icon {
+  z-index: 640 !important;
+}
+.map-discovery-icon-suspected {
+  z-index: 635 !important;
+}
+.map-discovery-icon:hover,
+.map-discovery-icon.is-hovered {
+  z-index: 680 !important;
+}
+.map-discovery-icon .map-discovery-marker {
+  transition: transform 150ms ease, box-shadow 150ms ease;
+}
+.map-discovery-icon:hover .map-discovery-marker,
+.map-discovery-icon.is-hovered .map-discovery-marker {
+  transform: scale(1.08);
+}
+
+/* 特殊奇波 / 奇波蛋悬停卡片排版 */
+.leaflet-tooltip.map-discovery-tooltip {
+  padding: 10px 12px;
+  border-radius: 10px;
+  min-width: 224px;
+  max-width: 268px;
+  white-space: normal;
+  box-shadow: 0 8px 24px -4px rgb(0 0 0 / 0.36);
+}
+.map-discovery-tip-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  line-height: 1.4;
+}
+.map-discovery-tip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.map-discovery-tip-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--popover-foreground);
+}
+.map-discovery-tip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+.map-discovery-tip-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 500;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.map-discovery-tip-species {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgb(251 146 60 / 0.12);
+  border: 1px solid rgb(251 146 60 / 0.3);
+}
+.map-discovery-tip-species-label {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+.map-discovery-tip-kibo-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #ea580c;
+  letter-spacing: 0.01em;
+}
+.dark .map-discovery-tip-kibo-name {
+  color: #fb923c;
+}
+.map-discovery-tip-note {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.map-discovery-tip-meta {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 10px;
+  font-size: 11px;
+  align-items: baseline;
+}
+.map-discovery-tip-key {
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.map-discovery-tip-val {
+  color: var(--popover-foreground);
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+.map-discovery-tip-mono {
+  font-family: var(--font-mono);
+}
+.map-discovery-tip-media {
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: center;
+}
+.map-discovery-tip-media-status {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.map-discovery-tip-img {
+  display: block;
+  max-width: 220px;
+  max-height: 176px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  object-fit: contain;
 }
 .map-name-label {
   pointer-events: none;

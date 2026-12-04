@@ -61,8 +61,8 @@ LAYERS = [
     ('trajectoryRaw', '原始散点对照 · 不去齿',                   '#c084fc', False, 'solid'),
     ('estCoverage', '实际覆盖 · 实际扫掠带',                     '#ff5964', True,  'solid'),
     ('otherRoutes', '其他航线覆盖 · 每条一色半透明带（默认关）', '#c99bff', False, 'rainbow'),
-    ('visited',     '今日已访问 · 实际覆盖扫过（04:00 刷新）',   '#22c55e', True,  'solid'),
-    ('spawns',      '待访问奇波',                                '#00edff', True,  'solid'),
+    ('visited',     '今日已访问奇波 · 实际覆盖扫过（04:00 刷新）', '#22c55e', True,  'solid'),
+    ('spawns',      '待访问奇波 · 奇波栖息地刷新点',               '#00edff', True,  'solid'),
     ('names',       '奇波名称',                                  '#00edff', False, 'solid'),
     ('tp',          '传送点 / Boss',                             '#78c8ff', True,  'solid'),
     ('planned',     '规划航线',                                  '#63b6ff', True,  'solid'),
@@ -76,7 +76,8 @@ DESKTOP_LAYERS = [
     *LAYERS,
     ('weakSignals', '候选弱信号 · 低置信度小点（默认关）', '#a1a1aa', False, 'solid'),
     ('macroPlan', '录制参考线（奇波与蛋短段）', '#38bdf8', False, 'rainbow'),
-    ('officialEggs', '奇波蛋点位', '#fbbf24', False, 'solid'),
+    ('officialEggs', '待访问奇波蛋 · 已知蛋点位与蛋巢',            '#fbbf24', False, 'solid'),
+    ('visitedEggs',  '今日已访问奇波蛋 · 实际覆盖扫过（04:00 刷新）', '#a3e635', False, 'solid'),
     ('colBerry', '浆果', '#fb7185', False, 'solid'),
     ('colHerb', '药材', '#2dd4bf', False, 'solid'),
     ('colFlower', '花卉', '#f472b6', False, 'solid'),
@@ -2176,7 +2177,7 @@ class Api:
                         if (current_mid, current['巡航航线']) != expected_patrol:
                             raise ValueError('执行地图或路线选择已变化，请重新选择')
                         if (current['运行模式'], current['扫描方式']) != ('全地图巡航', '航点位巡航'):
-                            raise ValueError('请先将任务设为全地图的航点位巡航模式')
+                            raise ValueError('请先将配置切为全地图的航点位巡航模式')
                         self._validate_patrol_routes(mid, route_ids)
                         if current[SCHEME_CONFIG_KEY] == SCHEME_DEFAULT and current['校准策略'] != '大地图+小地图':
                             calibration = self.config_set('校准策略', '大地图+小地图')
@@ -2334,7 +2335,7 @@ class Api:
         return {'ok': True, 'summary': store.summary()}
 
     def window_state(self):
-        """原生窗口当前是否最大化；浏览器/无桌面宿主明确返回没有窗口。"""
+        """原生窗口当前是否最大化；浏览器/服务模式下明确声明没有窗口。"""
         if self.desktop_chrome is None:
             return {'ok': False, 'maximized': False, 'error': '当前为浏览器页面，没有原生窗口'}
         return self.desktop_chrome.state()

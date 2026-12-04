@@ -629,7 +629,7 @@ def _rough_estimate(record, units):
     bearing = icon.get('bearing_deg')
     if not finite_number(bearing):
         bearing = record.get('bearing_deg')
-    # 顶层位姿只保留最近一帧，最后一帧可能没有可用位姿；方位轨迹里仍有同源历史位姿可用。
+    # 顶层位姿只保留最后一帧；最后一帧刚好没可靠位姿时，方位轨迹里仍有同源历史位姿可用。
     track_dist = None
     if pose is None and isinstance(record.get('bearing_track'), list):
         for entry in reversed(record['bearing_track']):
@@ -660,6 +660,8 @@ def _rough_estimate(record, units):
         if not (finite_number(dist_m) and 1.0 <= dist_m <= 400.0):
             dist_m = record.get('ocr_distance_m')
         if not (finite_number(dist_m) and 1.0 <= dist_m <= 400.0):
+            dist_m = track_dist
+        if not (finite_number(dist_m) and 1.0 <= dist_m <= 400.0):
             is_edge = bool(record.get('edge_clamped', icon.get('edge_clamped')))
             app_m = record.get('apparent_distance_m')
             if not is_edge and finite_number(app_m) and 1.0 <= float(app_m) <= 60.0:
@@ -676,10 +678,6 @@ def _rough_estimate(record, units):
                     cand_m = d_px * rad_m / eff_r
                     if 1.0 <= cand_m <= 60.0:
                         dist_m = cand_m
-        if not (finite_number(dist_m) and 1.0 <= dist_m <= 400.0):
-            dist_m = track_dist
-        if not (finite_number(dist_m) and 1.0 <= dist_m <= 400.0):
-            dist_m = record.get('apparent_distance_m')
         if not (finite_number(dist_m) and 1.0 <= dist_m <= 400.0):
             dist_m = 60.0
         rad = math.radians(float(bearing))

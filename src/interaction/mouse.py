@@ -141,12 +141,15 @@ def smooth_drag(hwnd, start, end, duration=0.12):
     user32.SetCursorPos(*target)
 
 
-def click_down(hwnd, x, y, key="left"):
-    """移到客户区目标并按下左键或右键。"""
+def click_down(hwnd, x, y, key="left", *, before_down=None):
+    """移到客户区目标并按下左键或右键；若提供 before_down，则在最终定位后、按下前复查授权。"""
     user32.SetCursorPos(*win32gui.ClientToScreen(hwnd, (x, y)))
+    if before_down is not None and not before_down():
+        return False
     flags = _BUTTON_FLAGS.get(key)
     if flags is not None:
         user32.mouse_event(flags[0], 0, 0, 0, 0)
+    return True
 
 
 def click_up(hwnd, key="left"):

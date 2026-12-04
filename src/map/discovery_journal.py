@@ -1289,8 +1289,8 @@ class DiscoveryJournal:
                             pixel_offset=(ox, oy),
                             bearing_deg=bearing,
                         )
-                        # 走现有的 observe 通道，才能复用坐标门控、截图与落盘；
-                        # 以前调用的 record() 在本类不存在，异常被吞掉导致疑似记录从未保存。
+                        # 复用已有的 observe 通道以便复用刷新门控与截图流程；
+                        # 之前调用的 record() 在本类不存在，异常被吞导致疑似记录从未落盘。
                         self.sightings.observe([obs], frame, pose=pose, pose_error=pose_error,
                                                pose_verified=verified, timestamp=stamp,
                                                world_visible=True, confirmed=False, persist=False)

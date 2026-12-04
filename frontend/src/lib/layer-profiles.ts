@@ -30,6 +30,7 @@ const base: LayerFlags = {
   weakSignals: false,
   macroPlan: false,
   officialEggs: false,
+  visitedEggs: false,
   colTrees: false,
   colBuild: false,
   colFlower: false,
@@ -99,7 +100,7 @@ const evidence: LayerGroupDef = {
 }
 const kiboPoints: LayerGroupDef = {
   title: '奇波与蛋巢',
-  keys: ['spawns', 'visited', 'officialEggs'],
+  keys: ['spawns', 'visited', 'officialEggs', 'visitedEggs'],
   collapsible: true,
   defaultOpen: true,
 }

@@ -243,7 +243,7 @@ const EXPLORATION_LAYER_KEYS = new Set([
 
 const ITEMIZED_LAYER_KEYS = new Set([...COLLECTIBLE_LAYER_KEYS, ...EXPLORATION_LAYER_KEYS])
 
-const POINT_LAYER_KEYS = new Set(['spawns', 'visited', 'officialEggs', ...ITEMIZED_LAYER_KEYS])
+const POINT_LAYER_KEYS = new Set(['spawns', 'visited', 'officialEggs', 'visitedEggs', ...ITEMIZED_LAYER_KEYS])
 
 /** 图层由 MapView 统一实现与开关。 */
 function LayersButton() {

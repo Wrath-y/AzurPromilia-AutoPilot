@@ -2179,15 +2179,19 @@ class AutopilotPatrolRunner:
             except Exception as exc:  # noqa: BLE001
                 rep["exit_drain_error"] = f"{type(exc).__name__}: {exc}"[:300]
         finally:
-            probe = getattr(self, '_world_range_probe', None)
-            if probe is not None:
-                try:
-                    rep['world_range_stopped'] = probe.close()
-                except Exception:
-                    rep['world_range_stopped'] = False
+            started_workers = []
             try:
                 if self.pipeline is not None:
-                    rep["pipeline_stopped"] = self.pipeline.stop()
+                    started_workers.append('pipeline')
+                    rep["pipeline_stopped"] = bool(self.pipeline.stop())
+                probe = getattr(self, '_world_range_probe', None)
+                if probe is not None:
+                    started_workers.append('world_range')
+                    try:
+                        rep['world_range_stopped'] = bool(probe.close())
+                    except Exception:
+                        rep['world_range_stopped'] = False
+                rep['started_workers'] = started_workers
                 if None not in (self.pipeline, self.act, self.est, self.brain):
                     now = self.clock.perf_counter()
                     if self.est.heading.holding:

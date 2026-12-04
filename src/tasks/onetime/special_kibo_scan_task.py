@@ -3401,6 +3401,7 @@ class SpecialKiboScanTask(BaseGameTask):
         cache_ready = False
         hud_required = True
         left_old_view = False   # 见过加载画面（世界判定但无主界面按钮）才算离开传送前的画面
+        loading_visual_seen = False  # 独立切图/黑屏过渡帧证据（纯世界帧 HUD 漏读不计入）
         wait_started = time.perf_counter()
         for frame, stamp in self._first_fresh_frames(time_out=45):
             self._patrol_budget()
@@ -3415,7 +3416,11 @@ class SpecialKiboScanTask(BaseGameTask):
                     cached = None   # 无法确认落地画面：缓存落点不可用，改走大地图实测
                 else:
                     ready = score >= self.TP_ARRIVAL_HUD_MIN_SCORE
-                    left_old_view = left_old_view or not ready
+                    if not ready:
+                        left_old_view = True
+                        if (isinstance(frame, np.ndarray) and frame.ndim == 3 and frame.size > 0
+                                and (float(frame.mean()) <= 18.0 or float(frame.std()) <= 12.0)):
+                            loading_visual_seen = True
             since = (stamp if since is None else since) if ready else None
             # 传送前的旧画面也有主界面按钮：没见到加载画面时多等几秒再认。
             settled = left_old_view or time.perf_counter()-wait_started >= self.TP_ARRIVAL_MIN_WAIT_SECONDS
@@ -3433,7 +3438,7 @@ class SpecialKiboScanTask(BaseGameTask):
             raise NavigationError("TP 后等待世界画面/加载超时；原地停止")
         self._first_report['teleport']['arrival_wait'] = {
             'seconds': time.perf_counter()-wait_started, 'loading_seen': left_old_view,
-            'hud_confirmed': hud_required}
+            'loading_visual_seen': loading_visual_seen, 'hud_confirmed': hud_required}
         return cache_ready, cached, stamp
 
     def _patrol_tp_needs_city_select(self, tp):
@@ -3673,15 +3678,21 @@ class SpecialKiboScanTask(BaseGameTask):
                 raise NavigationError("滚轮缩放前大地图失去前台")
             win32api.mouse_event(win32con.MOUSEEVENTF_WHEEL, 0, 0, -120, 0)
         else:
-            # 真实物理点击：移至目标 -> 悬停 40ms (触发 UI hover) -> 按下 -> 保持 80ms -> 抬起
+            # 真实物理点击：移至目标 -> 悬停 40ms (触发 UI hover) -> 复查输入授权 -> 最终定位后按下前再复查 -> 保持 80ms -> 抬起
             screen_x, screen_y = win32gui.ClientToScreen(hwnd, (x, y))
             win32api.SetCursorPos((screen_x, screen_y))
             time.sleep(.04)
+            if not game_input_allowed(self):
+                raise NavigationError("点击前大地图失去前台")
+            pressed = False
             try:
-                click_down(hwnd, x, y)
+                pressed = bool(click_down(hwnd, x, y, before_down=lambda: game_input_allowed(self)))
+                if not pressed:
+                    raise NavigationError("按下前大地图失去前台")
                 time.sleep(.08)
             finally:
-                click_up(hwnd)
+                if pressed:
+                    click_up(hwnd)
 
     def _patrol_map_drag(self, dx, dy, *, steps=8):
         """按住左键拖动大地图，把目标区域带入可点击视野。
@@ -3759,7 +3770,8 @@ class SpecialKiboScanTask(BaseGameTask):
             if not background.mouse_down(sx, sy):
                 raise NavigationError('后台地图拖动按下未提交')
         else:
-            click_down(hwnd, sx, sy)
+            if not click_down(hwnd, sx, sy, before_down=lambda: game_input_allowed(self)):
+                raise NavigationError('拖动按下前大地图失去前台')
         nx, ny = sx, sy
         try:
             for i in range(1, steps+1):
@@ -3858,7 +3870,8 @@ class SpecialKiboScanTask(BaseGameTask):
         tp_store, cached = None, None
         try:
             tp_store = TPObservationStore(self.storage_root / OUTPUT_DIR / 'tp_observations.json')
-            if getattr(self, '_patrol_recovery_launch', None) is None:
+            if (getattr(self, '_patrol_recovery_launch', None) is None
+                    and not getattr(self, '_patrol_smooth_recovery_strict_tp', False)):
                 cached = tp_store.lookup(self._patrol_map_id, tp,
                     camera_id=self._wasd_context.camera_id,
                     max_landing_distance=tp_max_landing_units)
@@ -7114,6 +7127,7 @@ class SpecialKiboScanTask(BaseGameTask):
             last_fix = (origin, error)
             route_index = 0
             route_retries = {}
+            smooth_recovery_require_verified_tp = False
             while route_index < len(multi_routes):
                 self._clear_patrol_live_plan()
                 report['current_target'] = None
@@ -7210,10 +7224,14 @@ class SpecialKiboScanTask(BaseGameTask):
                 if launch is not None:
                     self.validate_patrol_recovery(launch.candidate)
                 self._patrol_timeline_tp = timeline is not None
+                self._patrol_smooth_recovery_strict_tp = bool(smooth_recovery_require_verified_tp)
+                prev_origin_before_tp = last_fix[0]
+                report.pop('teleport', None)
                 try:
                     origin, error = self._patrol_teleport(teleport, last_fix[0], last_fix[1])
                 finally:
                     self._patrol_timeline_tp = False
+                    self._patrol_smooth_recovery_strict_tp = False
                 last_fix = (origin, error)
                 self._patrol_last_fix = last_fix
                 self._super_diag_capture(
@@ -7228,6 +7246,10 @@ class SpecialKiboScanTask(BaseGameTask):
                     self._patrol_check_retry_input()
                     if not origin.verified and origin.source != 'minimap_tp_arrival':
                         raise NavigationError('恢复传送后未取得实测落点；不开始飞行')
+                self._verify_tp_visual_after_smooth_recovery(
+                    origin, report, smooth_recovery_require_verified_tp,
+                    teleport=teleport, prev_origin=prev_origin_before_tp, units=self._patrol_units)
+                smooth_recovery_require_verified_tp = False
                 if timeline is not None:
                     self._first_stage('输入轨接手起飞和爬升；不运行航点动作')
                     report['motion_model'] = ('recorded_follow: saved geometry and measured minimap fixes'
@@ -7318,18 +7340,77 @@ class SpecialKiboScanTask(BaseGameTask):
                         report['run_passed'] = result['passed']
                     else:
                         route_err = None
+                        smooth_exc = None
                         try:
                             result = self._patrol_follow_route(controller, learning, route, origin, error,
                                                                start_counter=self._patrol_run_pulses)
                             if result.get('status') != 'complete':
                                 route_err = str(result.get('status') or '未完成')
-                        except SmoothAltitudeInterrupted:
-                            raise  # 可能已有辅助键派发，禁止自动回传送点重放。
+                        except SmoothAltitudeInterrupted as sm_exc:
+                            smooth_exc = sm_exc
+                            route_err = str(sm_exc)
+                            result = None
+                        except RouteExecutionFailure:
+                            raise
                         except NavigationError as nav_exc:
                             route_err = str(nav_exc)
                             result = None
+                        if smooth_exc is not None:
+                            action = self._classify_smooth_altitude_batch_action(
+                                smooth_exc, launch=launch, retries_used=route_retries.get(route_index, 0))
+                            if action == 'pause':
+                                raise smooth_exc
+                            sm_reason = getattr(smooth_exc, 'reason', None) or ''
+                            sm_dispatched = bool(getattr(smooth_exc, 'dispatched', True))
+                            rid = str(self._patrol_active_route_id or route_index)
+                            route_name = (planned.name if use_route_objects else planned.get('name', ''))
+                            if action == 'retry':
+                                route_retries[route_index] = route_retries.get(route_index, 0) + 1
+                                smooth_recovery_require_verified_tp = True
+                                self.log_info(
+                                    f'航线 {rid} 移动升降未派发且遇瞬时失读（{sm_reason}），已确认全松键，重新传送并核验落地后重试（1/1）',
+                                    notify=True,
+                                )
+                                self._patrol_checkpoint(f'route {route_index} smooth retry 1: {route_err}')
+                                continue
+                            failed_row = {
+                                'route_id': rid, 'name': route_name,
+                                'status': route_err, 'reason': sm_reason,
+                                'dispatched': sm_dispatched, 'release_confirmed': True,
+                                'pulses': self._patrol_run_pulses,
+                                'waypoints': len(route), 'passed': list(report.get('run_passed') or []),
+                            }
+                            report.setdefault('routes_failed', []).append(failed_row)
+                            report.setdefault('skipped_routes', []).append(
+                                {'route_id': rid, 'name': route_name, 'reason': route_err})
+                            if route_index + 1 < len(multi_routes):
+                                smooth_recovery_require_verified_tp = True
+                                self.log_info(
+                                    f'航线 {rid} 平滑升降安全中止（{sm_reason or route_err}），已确认全松键，跳过本条继续下一条航线',
+                                    notify=True,
+                                )
+                                self._patrol_checkpoint(f'route {route_index} smooth skipped: {route_err}')
+                                route_index += 1
+                                continue
+                            self.log_info(
+                                f'末条航线 {rid} 平滑升降安全中止（{sm_reason or route_err}），已确认全松键并记录未完成',
+                                notify=True,
+                            )
+                            self._patrol_checkpoint(f'route {route_index} final smooth skipped: {route_err}')
+                            route_index += 1
+                            continue
                         if route_err is not None:
+                            auto_rep = report.get('autopilot') if isinstance(report.get('autopilot'), dict) else {}
+                            runner_dirty = (
+                                auto_rep.get('pipeline_stopped') is False
+                                or auto_rep.get('world_range_stopped') is False
+                                or bool(auto_rep.get('exit_release_error'))
+                                or getattr(self, '_aa_shadow_runner', None) is not None
+                                or getattr(self, '_aa_report_runner', None) is not None
+                                or getattr(self, '_camera_navigation_active', False)
+                            )
                             fatal = (launch is not None
+                                     or runner_dirty
                                      or getattr(self, '_patrol_interrupted', False)
                                      or bool(self._flight.interruption_reason)
                                      or not game_input_allowed(self)
@@ -7344,11 +7425,15 @@ class SpecialKiboScanTask(BaseGameTask):
                                 except Exception:
                                     pass
                                 rid = str(self._patrol_active_route_id or route_index)
-                                if route_retries.get(route_index, 0) < 1:
+                                action_ambiguous = self._route_attempt_has_dispatched_or_unknown_actions(
+                                    report, altitude_offset, independent_offset)
+                                if not action_ambiguous and route_retries.get(route_index, 0) < 1:
                                     route_retries[route_index] = route_retries.get(route_index, 0) + 1
                                     self.log_info(f"航线 {rid} 飞行异常（{route_err}），自动重新传送起点重试（1/1）", notify=True)
                                     self._patrol_checkpoint(f"route {route_index} retry 1: {route_err}")
                                     continue
+                                if action_ambiguous:
+                                    raise NavigationError(f"航线 {rid} 存在已派发或结果不明的动作，禁止自动重传：{route_err}")
                                 if route_index + 1 < len(multi_routes):
                                     route_name = (planned.name if use_route_objects else planned.get("name", ""))
                                     failed_row = {"route_id": rid, "name": route_name,
@@ -7423,6 +7508,8 @@ class SpecialKiboScanTask(BaseGameTask):
             recovery_safe = True
             if local_failures:
                 status = 'configured route batch finished with deferred failures'
+            elif report.get('routes_failed') or report.get('skipped_routes'):
+                status = 'configured route batch finished with skipped routes'
             elif launch is not None:
                 report['recovery']['outcome'] = 'complete'
                 status = 'recovered route complete'
@@ -8085,25 +8172,27 @@ class SpecialKiboScanTask(BaseGameTask):
         for attempt in range(attempts):
             frames_stable = 0
             screen = "unknown"
+            frame = None
             for frame in self.loop(time_out=3.0, raise_if_time_out=False):
                 if not game_input_allowed(self):
-                    return
+                    return False
                 screen = self._screen_from_frame(frame)
                 frames_stable = frames_stable + 1 if screen == "world" else 0
                 if frames_stable >= 3:
                     if attempt:
                         self.log_info(f"world screen confirmed after {attempt} Esc(s)")
-                    return
-            is_map = (screen == "bigmap" or self._patrol_detect_map_screen(frame) is not None)
+                    return True
+            is_map = (frame is not None and (screen == "bigmap" or self._patrol_detect_map_screen(frame) is not None))
             if not is_map:
-                return
+                return False
             self.log_info(f"start screen is bigmap; sending Esc to close it "
                           f"(attempt {attempt + 1}/{attempts})")
             if not self._flight.hold("esc", 0.05):
-                return
+                return False
             self.sleep(.5)  # 浮层关闭动画
         self.log_info("world screen not confirmed after Esc ladder; continuing "
                       "(later stage gates will stop if an overlay remains)", notify=True)
+        return False
 
     def _invalidate_motion(self):
         flight = getattr(self, "_flight", None)
@@ -8149,6 +8238,174 @@ class SpecialKiboScanTask(BaseGameTask):
             failure = failure or exc
         if failure is not None:
             raise failure
+
+    @staticmethod
+    def _verify_tp_visual_after_smooth_recovery(origin, report, require_verified, *,
+                                                teleport=None, prev_origin=None, units=3.2768):
+        if not require_verified:
+            return
+        tp_meta = report.get('teleport') if isinstance(report.get('teleport'), dict) else {}
+        arrival_wait = tp_meta.get('arrival_wait') if isinstance(tp_meta.get('arrival_wait'), dict) else {}
+        target_ok = True
+        if isinstance(teleport, dict) and isinstance(tp_meta.get('target'), dict):
+            want_name = teleport.get('name')
+            got_name = tp_meta['target'].get('name')
+            if want_name and got_name and want_name != got_name:
+                target_ok = False
+        # 1) 必须有独立于“HUD 漏读”的本次传送证据：真实位置变化（>=5m）或切图黑屏/加载过渡帧
+        moved_ok = False
+        prev_pos = getattr(prev_origin, 'position', None)
+        cur_pos = getattr(origin, 'position', None)
+        if prev_pos is not None and cur_pos is not None and hasattr(cur_pos, 'distance_to'):
+            moved_ok = cur_pos.distance_to(prev_pos) >= 5.0 * max(float(units or 3.2768), 1e-6)
+        loading_visual_ok = arrival_wait.get('loading_visual_seen') is True
+        tp_occurred = bool(moved_ok or loading_visual_ok)
+        # 2) 必须独立证实传送后的视觉落点已核验且非缓存降级
+        tp_landing_ok = (
+            bool(tp_meta)
+            and bool(getattr(origin, 'verified', False))
+            and getattr(origin, 'source', None) != 'cached_tp_arrival'
+            and tp_meta.get('arrival_visual_verified') is True
+            and tp_meta.get('arrival_source') not in (None, '', 'cached_tp_arrival')
+            and tp_meta.get('status') == 'arrival marker verified'
+            and bool(tp_meta.get('landing_frame_id'))
+            and target_ok
+        )
+        if not (tp_occurred and tp_landing_ok):
+            raise SmoothAltitudeInterrupted(
+                '平滑升降中断后的传送未证实切图发生或未获视觉落地确认；已暂停批次，不派发下条输入',
+                reason='tp_unverified_after_smooth_interrupt',
+                dispatched=False,
+                release_confirmed=True,
+            )
+
+    def _route_attempt_has_dispatched_or_unknown_actions(self, report, altitude_offset, independent_offset):
+        if getattr(self, '_patrol_action_unknown', None):
+            return True
+        for key, offset in (('altitude_actions', altitude_offset), ('route_actions', independent_offset)):
+            rows = report.get(key) if isinstance(report, dict) else None
+            if not isinstance(rows, list):
+                continue
+            for row in rows[offset:]:
+                if not isinstance(row, dict):
+                    continue
+                status = row.get('status')
+                if status in ('completed', 'skipped'):
+                    continue
+                receipt = row.get('hold_receipt') if isinstance(row.get('hold_receipt'), dict) else {}
+                dispatched = (
+                    status not in ('not_dispatched', None, '')
+                    or receipt.get('pressed_at') is not None
+                    or (row.get('actual_hold_seconds') or 0) > 0
+                )
+                if dispatched:
+                    return True
+        return False
+
+    def _has_positive_world_evidence(self, frame):
+        if frame is None or getattr(frame, 'ndim', 0) != 3 or frame.shape[2] != 3:
+            return False
+        if self._screen_from_frame(frame) != 'world' or self._is_esc_menu_open(frame):
+            return False
+        from src.image.flight_pixel_detector import detect_flight_pixels
+        if detect_flight_pixels(frame).status == 'airborne':
+            return True
+        try:
+            reader = self._patrol_heading_reader()
+            reading = reader.read(frame) if reader is not None and callable(getattr(reader, 'read', None)) else None
+            if reading is not None and bool(getattr(reading, 'accepted', False)):
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _confirm_positive_world_screen(self, *, attempts=3):
+        for attempt in range(attempts):
+            frames_stable = 0
+            screen = 'unknown'
+            frame = None
+            for frame in self.loop(time_out=3.0, raise_if_time_out=False):
+                if not game_input_allowed(self):
+                    return False
+                screen = self._screen_from_frame(frame)
+                if self._has_positive_world_evidence(frame):
+                    frames_stable += 1
+                    if frames_stable >= 3:
+                        return True
+                else:
+                    frames_stable = 0
+            is_map = (frame is not None and (screen == 'bigmap' or self._patrol_detect_map_screen(frame) is not None))
+            if not is_map:
+                return False
+            if not self._flight.hold('esc', 0.05):
+                return False
+            self.sleep(.5)
+        return False
+
+    def _classify_smooth_altitude_batch_action(self, smooth_exc, *, launch=None, retries_used=0):
+        released_ret = self._flight.release_all()
+        self._special_motion = None
+        self._special_flush()
+        keys_clear = not getattr(self._flight, '_held_keys', None)
+        release_ok = bool(released_ret is not False
+                          and getattr(smooth_exc, 'release_confirmed', False)
+                          and keys_clear
+                          and not self._flight.interruption_reason)
+        wasd_closed = True
+        close_wasd = getattr(self, '_patrol_close_wasd_b', None)
+        if callable(close_wasd):
+            try:
+                wasd_closed = close_wasd() is not False
+            except Exception:
+                wasd_closed = False
+        auto_rep = (getattr(self, '_first_report', None) or {}).get('autopilot')
+        receipt_clean = True
+        if isinstance(auto_rep, dict):
+            started_workers = auto_rep.get('started_workers')
+            if isinstance(started_workers, (list, tuple, set)):
+                if 'pipeline' in started_workers and auto_rep.get('pipeline_stopped') is not True:
+                    receipt_clean = False
+                if 'world_range' in started_workers and auto_rep.get('world_range_stopped') is not True:
+                    receipt_clean = False
+            if (auto_rep.get('pipeline_stopped') is False
+                    or auto_rep.get('world_range_stopped') is False
+                    or bool(auto_rep.get('exit_release_error'))
+                    or bool(auto_rep.get('aa_cleanup_error'))):
+                receipt_clean = False
+        runners_clean = bool(
+            wasd_closed
+            and receipt_clean
+            and not getattr(self, '_camera_navigation_active', False)
+            and getattr(self, '_wasd_b_perception', None) is None
+            and getattr(self, '_aa_shadow_runner', None) is None
+            and getattr(self, '_aa_report_runner', None) is None
+            and getattr(self, '_perception_trial', None) is None
+        )
+        input_ok = (launch is None
+                    and not getattr(self, '_patrol_interrupted', False)
+                    and game_input_allowed(self))
+        world_ok = False
+        if release_ok and runners_clean and input_ok:
+            try:
+                self._first_failure_close_map()
+                world_ok = bool(self._confirm_positive_world_screen())
+            except Exception:
+                world_ok = False
+        sm_reason = getattr(smooth_exc, 'reason', None) or ''
+        sm_dispatched = bool(getattr(smooth_exc, 'dispatched', True))
+        if not (release_ok and runners_clean and input_ok and world_ok) or sm_reason in (
+            'flight_guard', 'hold_not_owned', 'release_or_duration_not_confirmed',
+            'release_late', 'no_post_release_frame',
+        ):
+            return 'pause'
+        transient_not_dispatched = (
+            not sm_dispatched
+            and sm_reason in ('frame_stale', 'evidence_deadline',
+                              'current_arrow_missing', 'native_fix_missing')
+        )
+        if transient_not_dispatched and retries_used < 1:
+            return 'retry'
+        return 'skip'
 
 
 __all__ = [

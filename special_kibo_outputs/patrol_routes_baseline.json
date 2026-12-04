@@ -1207,6 +1207,7 @@
         "qs-sv-008": {
           "id": "qs-sv-008",
           "name": "008 沐风小径",
+          "actions_version": 1,
           "waypoints": [
             {
               "id": "qs-sv-008-w0",
@@ -1214,16 +1215,43 @@
               "y": -1134.0,
               "name": "TP 起点 · 沐风小径",
               "must_reach": false,
-              "altitude_seconds": 3.6,
-              "altitude_mode": "smooth"
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": [
+                {
+                  "id": "legacy-0-takeoff",
+                  "kind": "takeoff"
+                },
+                {
+                  "id": "legacy-0-ascend",
+                  "kind": "ascend",
+                  "seconds": 3.6,
+                  "mode": "smooth"
+                }
+              ]
+            },
+            {
+              "id": "wp-a42fad35-d750-4883-8905-1e9219441e34",
+              "x": 837.9910899162078,
+              "y": -1228.8596835461467,
+              "name": "",
+              "must_reach": false,
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": []
             },
             {
               "id": "qs-sv-008-w1",
-              "x": 1207.6,
-              "y": -1497.0,
+              "x": 1311.2088531239679,
+              "y": -1422.554209172853,
               "name": "快扫点 1",
               "must_reach": false,
-              "altitude_seconds": 0.0
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": []
             },
             {
               "id": "qs-sv-008-w2",
@@ -1231,8 +1259,17 @@
               "y": -1855.8,
               "name": "快扫点 2",
               "must_reach": false,
-              "altitude_seconds": 10.6,
-              "altitude_mode": "smooth"
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": [
+                {
+                  "id": "legacy-2-ascend",
+                  "kind": "ascend",
+                  "seconds": 10.6,
+                  "mode": "smooth"
+                }
+              ]
             },
             {
               "id": "qs-sv-008-w3",
@@ -1240,8 +1277,17 @@
               "y": -2345.2,
               "name": "快扫点 3",
               "must_reach": false,
-              "altitude_seconds": -2.4,
-              "altitude_mode": "smooth"
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": [
+                {
+                  "id": "legacy-3-descend",
+                  "kind": "descend",
+                  "seconds": 2.4,
+                  "mode": "smooth"
+                }
+              ]
             },
             {
               "id": "qs-sv-008-w4",
@@ -1249,8 +1295,17 @@
               "y": -1987.4,
               "name": "快扫点 4",
               "must_reach": false,
-              "altitude_seconds": -5.9,
-              "altitude_mode": "smooth"
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": [
+                {
+                  "id": "legacy-4-descend",
+                  "kind": "descend",
+                  "seconds": 5.9,
+                  "mode": "smooth"
+                }
+              ]
             },
             {
               "id": "qs-sv-008-w5",
@@ -1258,8 +1313,17 @@
               "y": -1869.3,
               "name": "快扫点 5",
               "must_reach": false,
-              "altitude_seconds": -2.5,
-              "altitude_mode": "smooth"
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": [
+                {
+                  "id": "legacy-5-descend",
+                  "kind": "descend",
+                  "seconds": 2.5,
+                  "mode": "smooth"
+                }
+              ]
             },
             {
               "id": "qs-sv-008-w6",
@@ -1267,8 +1331,17 @@
               "y": -1820.3,
               "name": "快扫点 6",
               "must_reach": false,
-              "altitude_seconds": -6.6,
-              "altitude_mode": "smooth"
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": [
+                {
+                  "id": "legacy-6-descend",
+                  "kind": "descend",
+                  "seconds": 6.6,
+                  "mode": "smooth"
+                }
+              ]
             },
             {
               "id": "qs-sv-008-w7",
@@ -1276,15 +1349,10 @@
               "y": -1668.7,
               "name": "快扫点 7",
               "must_reach": false,
-              "altitude_seconds": 0.0
-            },
-            {
-              "id": "qs-sv-008-w8",
-              "x": 1544.5,
-              "y": -1658.0,
-              "name": "快扫点 8",
-              "must_reach": false,
-              "altitude_seconds": 0.0
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": []
             },
             {
               "id": "qs-sv-008-w9",
@@ -1292,17 +1360,35 @@
               "y": -1560.3,
               "name": "快扫点 9",
               "must_reach": false,
-              "altitude_seconds": 1.4,
-              "altitude_mode": "smooth"
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": [
+                {
+                  "id": "legacy-9-ascend",
+                  "kind": "ascend",
+                  "seconds": 1.4,
+                  "mode": "smooth"
+                }
+              ]
             },
             {
               "id": "qs-sv-008-w10",
-              "x": 1769.6,
-              "y": -1330.2,
+              "x": 1744.921583196974,
+              "y": -1350.4294406019972,
               "name": "快扫点 10",
               "must_reach": false,
-              "altitude_seconds": 2.4,
-              "altitude_mode": "smooth"
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": [
+                {
+                  "id": "legacy-10-ascend",
+                  "kind": "ascend",
+                  "seconds": 4.0,
+                  "mode": "smooth"
+                }
+              ]
             },
             {
               "id": "qs-sv-008-w11",
@@ -1310,8 +1396,28 @@
               "y": -1040.5,
               "name": "快扫点 11",
               "must_reach": false,
-              "altitude_seconds": 12.1,
-              "altitude_mode": "smooth"
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": []
+            },
+            {
+              "id": "wp-1c64d1c8-15e8-4552-92bf-197be32a573a",
+              "x": 977.091001140705,
+              "y": -823.582483815122,
+              "name": "",
+              "must_reach": false,
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": [
+                {
+                  "id": "action-b57ac720-9e85-456c-b009-5c161714409a",
+                  "kind": "ascend",
+                  "seconds": 10.0,
+                  "mode": "smooth"
+                }
+              ]
             },
             {
               "id": "qs-sv-008-w12",
@@ -1319,7 +1425,46 @@
               "y": -761.1,
               "name": "快扫点 12",
               "must_reach": false,
-              "altitude_seconds": 0.0
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": []
+            },
+            {
+              "id": "wp-35b45dc3-9147-4903-a5c4-745b9ad69907",
+              "x": 545.8051667497803,
+              "y": -795.8047521085873,
+              "name": "",
+              "must_reach": false,
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": [
+                {
+                  "id": "action-b596b356-54cc-498e-833c-af2312f97ae2",
+                  "kind": "descend",
+                  "seconds": 8.0,
+                  "mode": "smooth"
+                }
+              ]
+            },
+            {
+              "id": "wp-b411bfc1-d59b-4966-80ef-db03d83f19f0",
+              "x": 281.6623171671563,
+              "y": -858.6230735765585,
+              "name": "",
+              "must_reach": false,
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": [
+                {
+                  "id": "action-e5a60283-16a4-4941-9f37-a25251b9a01a",
+                  "kind": "descend",
+                  "seconds": 5.0,
+                  "mode": "smooth"
+                }
+              ]
             },
             {
               "id": "qs-sv-008-w13",
@@ -1327,8 +1472,17 @@
               "y": -919.8,
               "name": "快扫点 13",
               "must_reach": false,
-              "altitude_seconds": -5.4,
-              "altitude_mode": "smooth"
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": [
+                {
+                  "id": "legacy-13-descend",
+                  "kind": "descend",
+                  "seconds": 1.0,
+                  "mode": "smooth"
+                }
+              ]
             },
             {
               "id": "qs-sv-008-w14",
@@ -1336,8 +1490,17 @@
               "y": -1026.8,
               "name": "快扫点 14",
               "must_reach": false,
-              "altitude_seconds": -5.7,
-              "altitude_mode": "smooth"
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": [
+                {
+                  "id": "legacy-14-descend",
+                  "kind": "descend",
+                  "seconds": 5.7,
+                  "mode": "smooth"
+                }
+              ]
             },
             {
               "id": "qs-sv-008-w15",
@@ -1345,8 +1508,17 @@
               "y": -1573.0,
               "name": "快扫点 15",
               "must_reach": false,
-              "altitude_seconds": 4.1,
-              "altitude_mode": "smooth"
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": [
+                {
+                  "id": "legacy-15-ascend",
+                  "kind": "ascend",
+                  "seconds": 5.1,
+                  "mode": "smooth"
+                }
+              ]
             },
             {
               "id": "qs-sv-008-w16",
@@ -1354,16 +1526,46 @@
               "y": -1889.5,
               "name": "快扫点 16",
               "must_reach": false,
-              "altitude_seconds": -3.8,
-              "altitude_mode": "smooth"
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": [
+                {
+                  "id": "action-477c8913-60ff-4dae-a02d-b629fc48118c",
+                  "kind": "ascend",
+                  "seconds": 3.0,
+                  "mode": "stop"
+                }
+              ]
+            },
+            {
+              "id": "wp-172b4563-06bf-4c83-b584-1d65f89299b1",
+              "x": 793.8037389794199,
+              "y": -1638.2556767928327,
+              "name": "",
+              "must_reach": true,
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": [
+                {
+                  "id": "action-0c0ce1a1-97d9-45e8-b430-946359de82f7",
+                  "kind": "descend",
+                  "seconds": 6.0,
+                  "mode": "stop"
+                }
+              ]
             },
             {
               "id": "qs-sv-008-w17",
-              "x": 757.4,
-              "y": -1627.4,
+              "x": 852.1562651409131,
+              "y": -1451.5104042988269,
               "name": "快扫点 17",
               "must_reach": false,
-              "altitude_seconds": 0.0
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
+              "actions": []
             }
           ]
         },
@@ -3627,6 +3829,8 @@
               "name": "TP 起点 · 弗利斯城",
               "must_reach": false,
               "altitude_seconds": 5.9,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
               "altitude_mode": "smooth"
             },
             {
@@ -3635,7 +3839,9 @@
               "y": 564.0,
               "name": "快扫点 1",
               "must_reach": false,
-              "altitude_seconds": 0.0
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0
             },
             {
               "id": "qs-felis-005-w2",
@@ -3644,6 +3850,8 @@
               "name": "快扫点 2",
               "must_reach": false,
               "altitude_seconds": 3.9,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
               "altitude_mode": "smooth"
             },
             {
@@ -3653,6 +3861,8 @@
               "name": "快扫点 3",
               "must_reach": false,
               "altitude_seconds": 1.8,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
               "altitude_mode": "smooth"
             },
             {
@@ -3662,6 +3872,8 @@
               "name": "快扫点 4",
               "must_reach": false,
               "altitude_seconds": -8.8,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
               "altitude_mode": "smooth"
             },
             {
@@ -3671,6 +3883,8 @@
               "name": "快扫点 5",
               "must_reach": false,
               "altitude_seconds": -2.7,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
               "altitude_mode": "smooth"
             },
             {
@@ -3679,7 +3893,9 @@
               "y": 483.6,
               "name": "快扫点 6",
               "must_reach": false,
-              "altitude_seconds": 0.0
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0
             },
             {
               "id": "qs-felis-005-w7",
@@ -3687,7 +3903,9 @@
               "y": 74.4,
               "name": "快扫点 7",
               "must_reach": false,
-              "altitude_seconds": 0.0
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0
             },
             {
               "id": "qs-felis-005-w8",
@@ -3696,6 +3914,8 @@
               "name": "快扫点 8",
               "must_reach": false,
               "altitude_seconds": -2.4,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
               "altitude_mode": "smooth"
             },
             {
@@ -3704,7 +3924,9 @@
               "y": -528.7,
               "name": "快扫点 9",
               "must_reach": false,
-              "altitude_seconds": 0.0
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0
             },
             {
               "id": "qs-felis-005-w10",
@@ -3712,7 +3934,9 @@
               "y": -411.6,
               "name": "快扫点 10",
               "must_reach": false,
-              "altitude_seconds": 0.0
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0
             },
             {
               "id": "qs-felis-005-w11",
@@ -3721,6 +3945,8 @@
               "name": "快扫点 11",
               "must_reach": false,
               "altitude_seconds": 3.2,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
               "altitude_mode": "smooth"
             },
             {
@@ -3730,6 +3956,8 @@
               "name": "快扫点 12",
               "must_reach": false,
               "altitude_seconds": 2.6,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
               "altitude_mode": "smooth"
             },
             {
@@ -3738,7 +3966,9 @@
               "y": -1911.8,
               "name": "快扫点 13",
               "must_reach": false,
-              "altitude_seconds": 0.0
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0
             },
             {
               "id": "qs-felis-005-w14",
@@ -3746,7 +3976,9 @@
               "y": -2218.1,
               "name": "快扫点 14",
               "must_reach": false,
-              "altitude_seconds": 0.0
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0
             },
             {
               "id": "qs-felis-005-w15",
@@ -3754,7 +3986,9 @@
               "y": -2286.4,
               "name": "快扫点 15",
               "must_reach": false,
-              "altitude_seconds": 0.0
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0
             }
           ]
         },

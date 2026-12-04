@@ -56,12 +56,11 @@ def cross_track(p, a, b) -> float:
 
 
 def lookahead(cfg: GuidanceConfig, speed: float, *, precision_mode: bool = False) -> float:
-    """速度自适应前瞻距离：地面慢走自动收窄至 ~2m，骑坐骑 ~3.5-8m，高速飞行 ~6-18m。"""
+    """飞行从静止对准时保持飞行前瞻下限，仅精密跟线点位使用短前瞻。"""
     speed_mps = max(0.0, speed / max(cfg.units, 1e-6))
-    if precision_mode or speed_mps < 5.5:
+    if precision_mode:
         floor_m = cfg.ground_lookahead_min_m
-        k = 0.72 if precision_mode else 0.90
-        m = k * speed_mps
+        m = 0.72 * speed_mps
         return cfg.units * max(floor_m, min(cfg.lookahead_max_m, m))
     m = cfg.lookahead_k * speed_mps
     return cfg.units * max(cfg.lookahead_min_m, min(cfg.lookahead_max_m, m))
@@ -103,7 +102,6 @@ def pursuit_course(cfg: GuidanceConfig, p, a, b, speed: float, *,
     remaining = (1.0 - t) * length
     L = lookahead(cfg, speed, precision_mode=precision_mode)
     xte_u = math.dist(p, q)
-    xte_m = xte_u / max(cfg.units, 1e-6)
     # 关键连续性约束：始终保证前瞻圆半径 L >= 1.45 * xte_u，彻底消除 L 刚跨过 xte 时圆交点从前向退化为垂足造成的 30° 阶跃跳变
     L = max(L, min(38.0 * cfg.units, 1.45 * xte_u))
 
@@ -123,20 +121,21 @@ def pursuit_course(cfg: GuidanceConfig, p, a, b, speed: float, *,
             target = _circle_segment_forward(p, a, b, L, t) or (q[0] + ux * L, q[1] + uy * L)
 
     dx, dy = target[0] - p[0], target[1] - p[1]
-    if math.hypot(dx, dy) < (0.8 if precision_mode else 2.0) * cfg.units:
+    # 仅在逼近实际段末时借用段方向；低速前瞻圆交点刚好约 2m 时不因浮点舍入在两种航向之间跳变。
+    if target is b and math.hypot(dx, dy) < (0.8 if precision_mode else 2.0) * cfg.units:
         base_course = bearing(ux, uy)
     else:
         base_course = bearing(dx, dy)
 
-    # 2. Stanley 横向误差纠偏：平滑渐变权重（无硬阈值阶跃），低速/地面精密模式主导，高速飞行仅作轻微阻尼避免与 Pure Pursuit 叠加画龙
+    # 2. Stanley 横向误差纠偏：投影落在起点后方时，纵线距离不计入横向误差。
+    signed_xte_m = (ux * (p[1] - a[1]) - uy * (p[0] - a[0])) / max(cfg.units, 1e-6)
+    xte_m = abs(signed_xte_m)
     if cfg.stanley_gain > 0.0 and xte_m > 0.25 and remaining > 1.5 * cfg.units:
         speed_mps = max(0.0, speed / max(cfg.units, 1e-6))
         fade = max(0.0, min(1.0, (12.0 - xte_m) / 4.0))
         if fade > 0.0:
-            signed_cross = ux * (p[1] - a[1]) - uy * (p[0] - a[0])
-            signed_xte_m = math.copysign(xte_m, signed_cross)
             raw_deg = -math.degrees(math.atan2(cfg.stanley_gain * signed_xte_m, speed_mps + cfg.stanley_softening_mps))
-            weight = 0.35 if (precision_mode or speed_mps < 5.5) else 0.12
+            weight = 0.35 if precision_mode else 0.12
             delta_deg = max(-cfg.stanley_max_deg, min(cfg.stanley_max_deg, raw_deg * weight * fade))
             return (base_course + delta_deg) % 360.0
     return base_course

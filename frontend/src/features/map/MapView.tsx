@@ -250,7 +250,9 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     const spawnsPane = map.createPane('spawnsPane')
     spawnsPane.style.zIndex = '520'
     const discoveriesPane = map.createPane('discoveriesPane')
-    discoveriesPane.style.zIndex = '650'
+    // 不在此 pane 建立堆叠上下文，使发现图标按各自 z-index 与 tooltipPane(650) 交错：
+    // 非焦点图标(635/640) < 悬停弹窗(650) < 焦点图标(680)
+    discoveriesPane.style.zIndex = 'auto'
     setBaseState('loading')
     displayRef.current = new DisplayTiles(map, geometry.id, bounds, setBaseState)
     guideRef.current = new CoordinateGuideLayer([W, H]).addTo(map)
@@ -275,6 +277,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       'eggCatalog',
       'macroPlan',
       'officialEggs',
+      'visitedEggs',
       'colTrees',
       'colBuild',
       'colFlower',
@@ -436,7 +439,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     ] as const,
     [],
   )
-  const anyOfficialVisible = officialLayerKeys.some((k) => layers[k] === true)
+  const anyOfficialVisible = officialLayerKeys.some((k) => layers[k] === true) || layers.visitedEggs === true
   const officialPoints = useOfficialPoints(geometry.id, anyOfficialVisible)
   const hiddenCollectibles = useUi((state) => state.hiddenCollectibles[geometry.id])
   const collectibleIcons = useUi((state) => state.collectibleIcons[geometry.id])
@@ -471,11 +474,18 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       return false
     }
     let cancelled = false
+    groups.current.visitedEggs?.clearLayers()
     for (const key of officialLayerKeys) {
       const group = groups.current[key]
       if (!group) continue
       group.clearLayers()
-      if (layers[key] !== true || !data) continue
+      const showUnvisitedEggs = key === 'officialEggs' && layers.officialEggs === true
+      const showVisitedEggs = key === 'officialEggs' && layers.visitedEggs === true
+      if (key === 'officialEggs') {
+        if ((!showUnvisitedEggs && !showVisitedEggs) || !data) continue
+      } else if (layers[key] !== true || !data) {
+        continue
+      }
       const pts = data[key]
       if (!pts?.length) continue
       const baseFillColor = colors[key] ?? '#94a3b8'
@@ -484,6 +494,11 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
         const displayName = name || key
         if (key !== 'officialEggs' && hiddenSet.has(displayName)) continue
         const eggVisited = key === 'officialEggs' && isEggVisited(x, y)
+        if (key === 'officialEggs') {
+          if (eggVisited && !showVisitedEggs) continue
+          if (!eggVisited && !showUnvisitedEggs) continue
+        }
+        const targetGroup = key === 'officialEggs' && eggVisited ? (groups.current.visitedEggs ?? group) : group
         const fillColor = eggVisited ? eggVisitedColor : baseFillColor
         const iconKey = key === 'officialEggs' ? 'egg' : iconMap[displayName]
         const useIcon = Boolean(iconKey && (iconSet.has(displayName) || (key === 'officialEggs' && iconSet.has('__officialEggs__'))))
@@ -516,7 +531,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
         const zText = typeof alt === 'number' && Number.isFinite(alt) ? ` · Z ${(alt * upm).toFixed(0)}` : ''
         const visitTag = eggVisited ? ' · 今日已访问' : ''
         marker.bindTooltip(tooltip(`${displayName}${visitTag}${zText}`), { direction: 'top', opacity: 0.94 })
-        marker.addTo(group)
+        marker.addTo(targetGroup)
       }
     }
     return () => { cancelled = true }
@@ -981,7 +996,15 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       [sightings.data, 'sightings'],
       [eggs.data, 'eggs'],
     ] as const) {
-      const visibleGroups = (data?.groups ?? []).filter((item) => {
+      const rawPool = key === 'eggs'
+        ? (() => {
+            const groups = data?.groups ?? []
+            const seenRefs = new Set(groups.flatMap((g) => g.members?.map((m) => m.ref) ?? [g.ref]))
+            const pending = (data?.pending ?? []).filter((p) => !seenRefs.has(p.ref))
+            return [...groups, ...pending]
+          })()
+        : (data?.groups ?? [])
+      const visibleGroups = rawPool.filter((item) => {
         if (!located(item) && !roughPosition(item)) return false
         // 特殊奇波按北京时间每日 04:00 刷新，过期记录自动从地图隐藏（仍保留在「发现」历史列表）
         if (key === 'sightings' && !isFresh(item, refreshCycle)) return false
@@ -1005,15 +1028,16 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
           ? speciesForDiscovery(geometry, item.fixed_site_id, pos, item.fixed_site_label)
           : []
         const el = document.createElement('span')
-        el.className = `map-discovery map-discovery-marker ${key === 'eggs' ? 'map-egg' : ''}`
+        el.className = `map-discovery map-discovery-marker ${key === 'eggs' ? 'map-egg' : ''} ${isSuspected || isUnknownFlash ? 'map-suspected' : ''}`.trim()
         el.style.position = 'relative'
+        // 发现图标（特殊奇波与奇波蛋）统一使用浅橙底 + 橙描边，与官方点位图标清晰区分
         el.style.borderColor =
-          isUnknownFlash ? '#f59e0b' : key === 'eggs' ? color('eggs') : isFresh(item, refreshCycle) ? '#fb923c' : '#fdba74'
+          isUnknownFlash ? '#f59e0b' : key === 'eggs' ? '#fb923c' : isFresh(item, refreshCycle) ? '#fb923c' : '#fdba74'
         if (isSuspected || isUnknownFlash) {
-          el.style.opacity = isUnknownFlash ? '0.88' : '0.62'
+          el.style.opacity = isUnknownFlash ? '0.78' : '0.58'
           el.style.borderStyle = 'dashed'
         }
-        if (isLoc && !isSuspected && key === 'sightings' && isFresh(item, refreshCycle) && !isUnknownFlash)
+        if (isLoc && !isSuspected && !isUnknownFlash && (key === 'eggs' || isFresh(item, refreshCycle)))
           el.style.boxShadow = '0 0 0 2px rgba(251, 146, 60, 0.45), 0 2px 6px rgba(0, 0, 0, 0.28)'
         let baseImgEl: HTMLImageElement | null = null
         let hoverAvatarEl: HTMLImageElement | null = null
@@ -1064,39 +1088,104 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
             }
           }
         }
-        const speciesNames = [...new Set(candidateSpecies.map((s) => s.name).filter((n) => n && n.trim().toLowerCase() !== 'special'))].join('、')
-        const speciesPart = speciesNames ? ` · 可刷出：${speciesNames}` : ''
+        const speciesList = [
+          ...new Set(candidateSpecies.map((s) => s.name?.trim()).filter((n): n is string => Boolean(n) && n.toLowerCase() !== 'special')),
+        ]
         const runTag = (item.evidence_run_id ?? item.run_id ?? '').trim()
-        const runPart = runTag ? ` · 任务 #${runTag.slice(0, 8)}` : ''
         const seenTs = typeof item.last_seen === 'number' && Number.isFinite(item.last_seen)
           ? item.last_seen
           : typeof item.first_seen === 'number' && Number.isFinite(item.first_seen)
             ? item.first_seen
             : null
-        const timePart = seenTs !== null
-          ? ` · ${new Date(seenTs * 1000).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}`
+        const timeText = seenTs !== null
+          ? new Date(seenTs * 1000).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
           : ''
         const kindText = isUnknownFlash ? '未知闪烁目标' : key === 'eggs' ? '奇波蛋' : '特殊奇波'
-        const bearingPart = (isSuspected || isUnknownFlash) && typeof item.bearing_deg === 'number' && Number.isFinite(item.bearing_deg)
-          ? ` · 方位 ${Math.round(((item.bearing_deg % 360) + 360) % 360)}°`
+        const bearingText = (isSuspected || isUnknownFlash) && typeof item.bearing_deg === 'number' && Number.isFinite(item.bearing_deg)
+          ? `${Math.round(((item.bearing_deg % 360) + 360) % 360)}°`
           : ''
         const ocrDist = (item as { ocr_distance_m?: number | null }).ocr_distance_m
         const isWorldFallback = (item as { classification?: string }).classification === 'world_buoy_fallback'
-        const distPart = typeof ocrDist === 'number' && Number.isFinite(ocrDist) && ocrDist > 0 ? ` · 3D浮标约 ${Math.round(ocrDist)}m` : ''
+        const distText = typeof ocrDist === 'number' && Number.isFinite(ocrDist) && ocrDist > 0 ? `约 ${Math.round(ocrDist)}m` : ''
         const suspectTag = isWorldFallback
           ? '3D浮标兜底·玩家附近'
           : !isLoc ? '未精确定位' : (item as { boss_suspect?: unknown }).boss_suspect ? '临近Boss待复核' : '疑似待复核'
-        const label = isUnknownFlash
-          ? `未知闪烁目标（已检测到闪烁但未识别出蛋/特殊）· 估计 (~${pos[0].toFixed(0)}, ${pos[1].toFixed(0)})${bearingPart} · ${item.observations} 次观测${timePart}${runPart}`
-          : isSuspected
-            ? `疑似${kindText}（${suspectTag}）${speciesPart}${distPart} · 估计 (~${pos[0].toFixed(0)}, ${pos[1].toFixed(0)})${bearingPart} · ${item.observations} 次观测${timePart}${runPart}`
-            : `${kindText}${siteCount > 1 ? ` · 同站${siteCount}条记录` : ''}${speciesPart}${distPart} · (${pos[0].toFixed(1)}, ${pos[1].toFixed(1)}) · ${item.observations} 次观测${timePart}${runPart}`
+        const accentColor = isUnknownFlash ? '#f59e0b' : key === 'eggs' ? color('eggs') : '#fb923c'
+
         const tipBox = document.createElement('div')
-        tipBox.style.maxWidth = '220px'
-        const tipText = document.createElement('div')
-        tipText.textContent = label
-        tipText.style.whiteSpace = 'normal'
-        tipBox.append(tipText)
+        tipBox.className = 'map-discovery-tip-card'
+
+        const tipHead = document.createElement('div')
+        tipHead.className = 'map-discovery-tip-head'
+        const tipTitle = document.createElement('div')
+        tipTitle.className = 'map-discovery-tip-title'
+        const tipDot = document.createElement('span')
+        tipDot.className = 'map-discovery-tip-dot'
+        tipDot.style.background = accentColor
+        const tipTitleText = document.createElement('span')
+        tipTitleText.textContent = isUnknownFlash ? kindText : isSuspected ? `疑似${kindText}` : kindText
+        tipTitle.append(tipDot, tipTitleText)
+        tipHead.append(tipTitle)
+
+        const badgeText = isSuspected ? suspectTag : siteCount > 1 ? `同站 ${siteCount} 条` : ''
+        if (badgeText) {
+          const badge = document.createElement('span')
+          badge.className = 'map-discovery-tip-badge'
+          badge.textContent = badgeText
+          tipHead.append(badge)
+        }
+        tipBox.append(tipHead)
+
+        if (speciesList.length) {
+          const speciesRow = document.createElement('div')
+          speciesRow.className = 'map-discovery-tip-species'
+          const speciesLabel = document.createElement('span')
+          speciesLabel.className = 'map-discovery-tip-species-label'
+          speciesLabel.textContent = '可刷出'
+          speciesRow.append(speciesLabel)
+          speciesList.forEach((spName, idx) => {
+            if (idx > 0) {
+              const sep = document.createElement('span')
+              sep.className = 'map-discovery-tip-species-label'
+              sep.textContent = '·'
+              speciesRow.append(sep)
+            }
+            const nameEl = document.createElement('span')
+            nameEl.className = 'map-discovery-tip-kibo-name'
+            nameEl.textContent = spName
+            speciesRow.append(nameEl)
+          })
+          tipBox.append(speciesRow)
+        } else if (isUnknownFlash) {
+          const note = document.createElement('div')
+          note.className = 'map-discovery-tip-note'
+          note.textContent = '已检测到闪烁，暂未识别出蛋或特殊奇波'
+          tipBox.append(note)
+        }
+
+        const metaGrid = document.createElement('div')
+        metaGrid.className = 'map-discovery-tip-meta'
+        const addMetaRow = (labelText: string, valueText: string, mono = false) => {
+          const kEl = document.createElement('span')
+          kEl.className = 'map-discovery-tip-key'
+          kEl.textContent = labelText
+          const vEl = document.createElement('span')
+          vEl.className = mono ? 'map-discovery-tip-val map-discovery-tip-mono' : 'map-discovery-tip-val'
+          vEl.textContent = valueText
+          metaGrid.append(kEl, vEl)
+        }
+        addMetaRow(
+          isUnknownFlash || isSuspected ? '估计坐标' : '坐标',
+          isUnknownFlash || isSuspected
+            ? `(~${pos[0].toFixed(0)}, ${pos[1].toFixed(0)})${bearingText ? ` · 方位 ${bearingText}` : ''}`
+            : `(${pos[0].toFixed(1)}, ${pos[1].toFixed(1)})`,
+          true,
+        )
+        if (distText) addMetaRow('3D浮标', distText)
+        addMetaRow('观测', `${item.observations} 次${runTag ? ` · #${runTag.slice(0, 8)}` : ''}`)
+        if (timeText) addMetaRow('时间', timeText, true)
+        tipBox.append(metaGrid)
+
         const evId = item.evidence_image?.status === 'available' ? item.evidence_image.id : null
         const evRunId = item.evidence_run_id ?? item.run_id
         const evKind: 'egg' | 'special' = item.evidence_image_kind ?? (key === 'eggs' ? 'egg' : 'special')
@@ -1104,17 +1193,36 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
         let loadedEv = false
         if (evId && evRunId) {
           imgSlot = document.createElement('div')
-          imgSlot.textContent = '加载小地图截图…'
-          imgSlot.style.cssText = 'margin-top:6px;font-size:11px;opacity:0.75;'
+          imgSlot.className = 'map-discovery-tip-media'
+          const loadingText = document.createElement('span')
+          loadingText.className = 'map-discovery-tip-media-status'
+          loadingText.textContent = '加载小地图截图…'
+          imgSlot.append(loadingText)
           tipBox.append(imgSlot)
         }
         const marker = L.marker(toLatLng(...pos), {
           pane: 'discoveriesPane',
-          zIndexOffset: isSuspected ? 850 : 900,
-          icon: L.divIcon({ html: el, className: '', iconSize: [32, 32], iconAnchor: [16, 16] }),
+          icon: L.divIcon({
+            html: el,
+            className: isSuspected || isUnknownFlash ? 'map-discovery-icon map-discovery-icon-suspected' : 'map-discovery-icon',
+            iconSize: [32, 32],
+            iconAnchor: [16, 16],
+          }),
         })
-          .bindTooltip(tipBox, { direction: 'top', opacity: 0.96 })
+          .bindTooltip(tipBox, {
+            direction: 'top',
+            offset: [0, -16],
+            opacity: 0.98,
+            className: 'map-discovery-tooltip',
+          })
           .on('click', () => useUi.getState().selectDiscovery(`${key}:${item.group_id ?? item.ref}`))
+        const setHovered = (hovered: boolean) => {
+          marker.getElement()?.classList.toggle('is-hovered', hovered)
+        }
+        marker.on('mouseover', () => setHovered(true))
+        marker.on('mouseout', () => setHovered(false))
+        marker.on('tooltipopen', () => setHovered(true))
+        marker.on('tooltipclose', () => setHovered(false))
         if (key === 'sightings' && !isUnknownFlash) {
           let activeTimer: number | null = null
           let avatarIdx = 0
@@ -1163,16 +1271,18 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
                 const img = document.createElement('img')
                 img.src = url
                 img.alt = `${kindText}小地图截图`
-                img.style.cssText = 'display:block;max-width:176px;max-height:176px;border-radius:6px;border:1px solid rgba(128,128,128,0.35);object-fit:contain;opacity:1;'
+                img.className = 'map-discovery-tip-img'
                 img.onload = () => {
                   URL.revokeObjectURL(url)
                   marker.getTooltip()?.update()
                 }
-                slot.style.opacity = '1'
                 slot.replaceChildren(img)
               })
               .catch(() => {
-                slot.textContent = '暂无可用截图'
+                const errText = document.createElement('span')
+                errText.className = 'map-discovery-tip-media-status'
+                errText.textContent = '暂无可用截图'
+                slot.replaceChildren(errText)
               })
           })
         }
