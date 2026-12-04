@@ -40,6 +40,8 @@ from src.map.patrol_motion import fast_bigmap
 TOPLEFT = (0.01, 0.01, 0.25, 0.15)
 #: 顶部横幅：当前冒险地图名（"弗利斯城邦" / "新芽山谷"）。
 TOP_BANNER = (0.35, 0.01, 0.65, 0.12)
+#: 顶部固定标题的字带。只在宽横幅 OCR 把标题与相邻地名粘成一框时交叉复读。
+_TITLE_LINE = (0.46, 0.026, 0.54, 0.070)
 #: 右下角：世界地图按钮（仅在冒险地图层级出现）。
 BOTTOM_RIGHT = (0.82, 0.80, 1.00, 1.00)
 #: 中部：世界地图界面的区域入口按钮（公测世界地图区域分布更宽，需覆盖左上侧弗利斯城邦等）。
@@ -158,6 +160,28 @@ def _adventure_title(ocr, frame) -> tuple[str, bool]:
         return '', True
     if named and named[0] in centered:
         return named[0], False
+    # 地图拖动时，底图地名可能紧贴固定标题。合并框的中心会偏向地名；
+    # 只有完整标题和本图已知完整地名粘连、标题字落在正中，才单独重读标题字带。
+    merged = set()
+    for x0, x1, _, text in pieces:
+        for name, landmarks in _EXTRA_GROUND_LANDMARKS.items():
+            start = text.find(name)
+            if start < 0 or start not in (0, len(text) - len(name)):
+                continue
+            if text[:start] + text[start + len(name):] not in landmarks:
+                continue
+            title_x = x0 + (x1 - x0) * (start + len(name) / 2) / len(text)
+            if abs(title_x / w - .5) <= .024:
+                merged.add(name)
+    if merged:
+        if len(merged.union(named)) != 1:
+            return '', True
+        expected = merged.pop()
+        words = [''.join(text.split()) for text, confidence in
+                 read_texts(ocr, frame, _TITLE_LINE, min_confidence=.95) if confidence <= 1.]
+        if words == [expected]:
+            return expected, False
+        return '', bool(set(words).intersection(ALL_ADVENTURE_TITLES) - {expected})
     if len(centered) != 1:
         return '', False
     matches = [name for name in ALL_ADVENTURE_TITLES if name_matches(centered[0], name)]

@@ -119,6 +119,36 @@ class CenteredTitleTests(unittest.TestCase):
         self.assertEqual(self.classify([self.box('山谷',992,width=54),self.box('新芽',932,width=56)]),'新芽山谷')
         self.assertEqual(self.classify([self.box('新',890,width=25), self.box('芽',1030,width=25)]),'')
 
+    def test_7036_merged_landmark_needs_exact_title_on_a_second_crop(self):
+        # 实图宽框来自 576×119 的顶部区域，局部坐标为 (110,17,242,64)。
+        wide = self.box('鸣风森林新芽山谷', 903, confidence=.992)
+        wide.x, wide.y, wide.width, wide.height = 110, 17, 242, 64
+        for narrow, name, conflict in (([_Box('新芽山谷', .995)], '新芽山谷', False),
+                                       ([_Box('新芽山谷', .70)], '', False),
+                                       ([_Box('新芽')], '', False), ([], '', False),
+                                       ([_Box('弗利斯城邦')], '', True)):
+            with self.subTest(narrow=[box.name for box in narrow]):
+                seen = []
+                replies = iter(([_Box('冒险地图')], [wide], narrow))
+                def ocr(crop):
+                    seen.append(crop.shape[:2])
+                    return next(replies)
+                frame = _frame()
+                state = ScreenClassifier().classify(frame, ocr, force=True)
+                self.assertEqual((state.map_name, state.title_conflict), (name, conflict))
+                self.assertEqual(len(seen), 3)
+                self.assertLess(seen[-1][1], seen[-2][1])
+                if name:
+                    identity = read_adventure_identity(
+                        lambda _: self.fail('正中的标题已核对，不应读取地面入口'), frame, state, lambda: {})
+                    self.assertEqual((identity.name, identity.source), ('新芽山谷', 'title'))
+
+    def test_merged_title_candidate_must_reach_center_and_match_its_landmark(self):
+        for box in (self.box('鸣风森林新芽山谷', 850, width=180),
+                    self.box('鸣风森林弗利斯城邦', 906, width=242)):
+            with self.subTest(text=box.name):
+                self.assertEqual(self.classify([box]), '')
+
     def test_no_title_on_world_map_or_from_conflicts_noise_or_edges(self):
         self.assertEqual(self.classify([self.box('新芽山谷',960)], level='世界地图'),'')
         for boxes in ([], [self.box('新芽山谷',760)], [self.box('新芽山谷',960,confidence=.31)],
@@ -149,7 +179,11 @@ class GroundLandmarkTests(unittest.TestCase):
                                        lambda: self.names if names is None else names)
 
     def test_only_full_high_confidence_unique_ground_names_count(self):
-        self.assertEqual(self.names, {self.felis: {'融冬飞瀑'}, self.sprout: {'风障山坞'}})
+        # 仅在本夹具提供的目录行内核对筛选结果；实际目录另含无传送点的地面地名。
+        fixture_titles = {row['source']['title'] for rows in self.rows.values() for row in rows if row}
+        self.assertEqual({name: labels & fixture_titles for name, labels in self.names.items()},
+                         {self.felis: {'融冬飞瀑'}, self.sprout: {'风障山坞'}})
+        self.assertIn('鸣风森林', self.names[self.sprout])
         for text in ('风障', '任务：风障山坞', '风障山坞·星脉节点', '星脉节点', '重名地标', '非地面层', '巨刺凶鸟'):
             with self.subTest(text=text):
                 self.assertEqual(self.read([_Box(text, .999)]).name, '')
