@@ -16,6 +16,14 @@ class ExperimentRegistryTests(unittest.TestCase):
         self.assertEqual(selected['site_binding'], 'catalog_site')
         self.assertNotIn('smooth_altitude', selected)
         self.assertEqual(selected['scale_retry'], 'off')
+        self.assertEqual(selected['deferred_altitude_recovery'], 'off')
+        self.assertEqual(selected['queued_terrain_trim'], 'projected')
+        self.assertEqual(selected['transit_climb_clearance'], 'crest')
+        self.assertEqual(selected['anchored_terrain_fix'], 'paired')
+        self.assertEqual(selected['pivot_fix_window'], 'bounded')
+        self.assertEqual(selected['pivot_quiet_origin'], 'capture_verified')
+        self.assertEqual(selected['stopped_obstacle_clearance'], 'visual_once')
+        self.assertEqual(selected['departure_clearance'], 'split')
 
     def test_strict_values_and_independent_module_changes(self):
         config = dict(registry.DEFAULTS)

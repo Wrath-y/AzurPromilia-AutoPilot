@@ -906,6 +906,11 @@ class AutopilotPatrolRunner:
         st = self.est.state(now)
         cmd = self._timed("brain", self._decide, now, st)
         cmd = self._timed("safety", self._safety, now, st, cmd)
+        if frame is None:
+            # 守卫缓存仍可能有效。缺帧时只能续持已有的 W，不能重新起步或转镜头。
+            cmd.yaw_pixels = 0
+            if cmd.hold:
+                cmd.continue_only = True
         self._timed("actuate", self._actuate, now, st, cmd)
         self._sync_brain(now)
         self._timed("publish", self._publish, now, st)
@@ -1037,7 +1042,7 @@ class AutopilotPatrolRunner:
             text = str(exc)
             if "焦点/输入门控拒绝" in text or "预算用尽" in text:
                 raise
-            self._miss(now, text.split(";")[0])
+            self._miss(self.clock.perf_counter(), text.split(";")[0])
             return None, None
         self._frame_stamp = stamp
         # 只读显示元数据：不额外截图/配准，不向控制状态写回任何投影坐标。
@@ -1233,7 +1238,7 @@ class AutopilotPatrolRunner:
             self._on_fix(ready)
         token, _ = self._refresh_endpoint(now)
         if token is None:
-            submitted = self.pipeline.fix.submit(self._fix_job, frame, stamp, prior, radius)
+            submitted = self._submit_local_fix(frame, stamp, prior, radius, now)
         else:
             # 同帧只提交一次；许可先预留，仅当前有效局部成功可归还，暂停/过期不退。
             if stamp in self._endpoint_stamps:
@@ -1257,6 +1262,9 @@ class AutopilotPatrolRunner:
         if submitted:
             self._last_fix_submit = now
         return submitted
+
+    def _submit_local_fix(self, frame, stamp, prior, radius, now):
+        return self.pipeline.fix.submit(self._fix_job, frame, stamp, prior, radius)
 
     def _invalidate_endpoint(self):
         """主线程撤销未消费候选；worker 只读取消信号，不读取可变的 brain/est。"""

@@ -38,6 +38,7 @@ class AABrain(Brain):
         self._post_altitude = None
         self._after_position_reanchor = False
         self._current_frame_arrow_ok = None
+        self._control_frame_missing = False
 
     # 每步由 runner 注入当前代次的移动动作；没有准入证据时仍可制导，但不能通过。
     transit_cursor = transit_stamp = None
@@ -200,11 +201,17 @@ class AABrain(Brain):
         elif recovery['released_since'] is None:
             recovery['released_since'] = t
         slow = math.isfinite(st.speed) and st.speed <= self.cfg.stop_speed_m * self.g.units
-        if not released or not slow:
+        source_at = recovery.pop('quiet_source_at', None)
+        rebound = recovery.pop('quiet_source_rebound', False)
+        if not released or not slow or rebound:
             recovery['quiet_since'] = None
             self._recovery_arrows.clear()
-        elif recovery['quiet_since'] is None:
-            recovery['quiet_since'] = t
+        if released and slow and recovery['quiet_since'] is None:
+            # 仅接收本轮 runner 证明的同帧、同松键段低速；没有证明沿用决策时刻。
+            use_capture = (not rebound and source_at is not None and recovery['released_since'] <= source_at <= t
+                           and t-source_at <= .3 and st.arrow_captured_at == source_at)
+            recovery['quiet_since'] = source_at if use_capture else t
+            recovery['quiet_origin'] = 'capture_verified' if use_capture else 'decision'
         raw = self._raw_heading(t, st)
         stamp = st.arrow_captured_at
         since = recovery['quiet_since']
@@ -215,6 +222,7 @@ class AABrain(Brain):
             drift_m=moved if math.isfinite(moved) else None,
             deadline=recovery['deadline'], hard_deadline=self._recovery_deadline,
             released_since=recovery['released_since'], quiet_since=since, holding=st.holding,
+            quiet_origin=recovery.get('quiet_origin') if since is not None else None,
             speed_m_s=st.speed/self.g.units if math.isfinite(st.speed) else None)
         evidence = aa_stationary_evidence(t, t if since is None else since,
             self._recovery_arrows, fixes if since is not None else [], self.g.units,
@@ -267,6 +275,15 @@ class AABrain(Brain):
         self._reconfirm = None
         self._alignment_deadline = min(t+self.cfg.pivot_max_s, self._recovery_deadline)
         self._alignment_origin = st.position
+        if recovery.get('deferred_altitude'):
+            # 静止取证只证明仍在本段；下一帧由原对准流程决定转身和起步。
+            self._recovery_deadline = None
+            self._pivot = None
+            self._yaw_burst = 0.
+            self._align_turn_dir = None
+            self._turn_arrows.clear()
+            self._set(ALIGN, t)
+            return cmd
         if reanchor is not None:
             self._after_position_reanchor = True
         self._turn_arrows.clear()
@@ -353,21 +370,29 @@ class AABrain(Brain):
         if self._retry_used:
             self._fail_alignment(t, st, cmd, '连续转身重试仍未获得一致方向证据')
             return False
+        self.begin_stationary_reconfirm(t, st)
+        self._force_brake = bool(self.cfg.brake_enabled and st.holding)
+        cmd.hold, cmd.yaw_pixels = False, 0
+        return False
+
+    def begin_stationary_reconfirm(self, t, st, *, deferred_altitude=False):
+        """冻结停键位置，沿用当前航点唯一一次原地取证额度。"""
         self._retry_used = True
         self._recovery_deadline = t + self.RECOVERY_MAX_S
         self._reconfirm = dict(started=t, origin=tuple(st.position),
                                origin_sigma=st.position_sigma,
                                deadline=t+self.RECONFIRM_MAX_S,
                                released_since=None, quiet_since=None)
+        if deferred_altitude:
+            self._reconfirm['deferred_altitude'] = True
+            self._anchor_reason = None
+            self._set(PIVOT, t)
         self._recovery_arrows.clear()
         self._turn_arrows.clear()
         self._pivot = None
-        self._force_brake = bool(self.cfg.brake_enabled and st.holding)
         self.events.append(dict(event='aa_pivot_reconfirm_start', at=t, cursor=self.cursor,
                                 deadline=self._reconfirm['deadline'],
                                 hard_deadline=self._recovery_deadline, retry_limit=1))
-        cmd.hold, cmd.yaw_pixels = False, 0
-        return False
 
     def _begin_pivot(self, t, st, cmd):
         if not self._alignment_budget(t, st, cmd):
@@ -384,6 +409,9 @@ class AABrain(Brain):
         if self._alignment_cursor != self.cursor:
             self._reset_alignment_state()
         if self._alignment_deadline is not None and not self._alignment_budget(t, st, cmd):
+            return
+        if not st.holding and self._control_frame_missing:
+            # 空帧不能把停稳对准推进成持 W 转身；恢复取证及上面的原有截止照常生效。
             return
         desired = self._pursuit(st, self._steer_index(), 0.)
         self._course = desired

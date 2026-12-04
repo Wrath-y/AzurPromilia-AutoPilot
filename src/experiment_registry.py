@@ -5,9 +5,17 @@ from copy import deepcopy
 import hashlib
 import json
 
-VERSION = 'optimization-registry-v18'
+VERSION = 'optimization-registry-v26'
 ORDINARY_ALTITUDE_KEY = 'AA普通升降准入'
 STOPPED_REJOIN_KEY = 'AA停车接回'
+STOPPED_OBSTACLE_CLEARANCE_KEY = 'AA停车后避开枝叶'
+DEPARTURE_CLEARANCE_KEY = 'AA起点爬升分段'
+DEFERRED_ALTITUDE_RECOVERY_KEY = 'AA待升降原地复核'
+QUEUED_TERRAIN_TRIM_KEY = 'AA排队升降地形修正'
+TRANSIT_CLIMB_CLEARANCE_KEY = 'AA过点后的地形净空'
+ANCHORED_TERRAIN_FIX_KEY = 'AA升降时的地形画面复核'
+PIVOT_FIX_WINDOW_KEY = 'AA转身定位搜索范围'
+PIVOT_QUIET_ORIGIN_KEY = 'AA停车取证起点'
 # 旧版全局设置不参与选择或配置指纹；不修改磁盘上的旧配置。
 _RETIRED_ALTITUDE_KEY = 'AA平滑升降'
 ICON_TRACKING_KEY = 'AA图标时序识别'
@@ -185,6 +193,59 @@ RECORDED_FOLLOW_RESILIENT_V66 = _variant('recorded_follow_resilient_v66', '抗�
 
 
 MODULES = (
+    dict(id='anchored_terrain_fix', key=ANCHORED_TERRAIN_FIX_KEY, label='升降时用已定位的小地图复核',
+         default='paired', mode='live', reason='局部地形与地图底图差异较大时，小地图中仍可能看到刚刚定位过的同一片地面。',
+         variants=[_variant('off', '只用原有定位证据', 'anchored-terrain-off-v1', status='baseline',
+             benefit='无需额外匹配小地图', cost='短暂地形失配时，已开始的升降可能提前停止'),
+             _variant('paired', '与两张已定位的地形画面分别核对', 'anchored-terrain-paired-v1', expected=1,
+             benefit='当前画面与两张独立定位过的画面直接匹配，可在原时限内为平滑升降补充位置证据',
+             cost='需要两张可靠原图及重叠地形，增加有限的图像计算；重复纹理可能导致拒绝',
+             evidence='008 沐风小径 d5777630 的连续小地图与升降回执；tests/test_aa_anchored_terrain.py',
+             scope='普通空中导航的平滑升降，独立记录采集时刻；到点、终点和相机校准仍使用原有证据')], history=[]),
+    dict(id='departure_clearance', key=DEPARTURE_CLEARANCE_KEY, label='起飞后的爬升顺序',
+         default='split', mode='live', reason='起点附近有树或岩坎时，推迟全部爬升会让坐骑在低空转身时受阻。',
+         variants=[_variant('deferred', '对准后边飞边升', 'departure-climb-deferred-v1', status='baseline',
+             benefit='水平起步后连贯完成爬升', cost='转身期间保持在起飞高度'),
+             _variant('split', '先原地抬升，再边飞边升', 'departure-climb-split-v1', expected=1,
+             benefit='使用一部分计划爬升量取得起步净空，再用剩余爬升量完成出发动作',
+             cost='起点多一次短暂停留；剩余爬升量依赖两种飞行模式的垂速标定',
+             evidence='008 沐风小径 5e801544 起点停机记录；旧航线出发段的原地拉升实现',
+             scope='普通推荐导航从传送点起飞且紧接较长平滑爬升时，按地形与动作回执执行')], history=[]),
+    dict(id='pivot_fix_window', key=PIVOT_FIX_WINDOW_KEY, label='急转弯时的小地图定位',
+         default='bounded', mode='live', reason='急转弯时位置预测可能落后，连续两次可信匹配被滤波拒绝后，下一帧的位置可能已在原搜索范围外。',
+         variants=[_legacy('pivot-predicted-window-v1'), _variant('bounded', '按近期匹配调整一次搜索中心',
+             'pivot-sift-rejection-window-v1', expected=1,
+             benefit='在转身中给已有的三帧定位复核提供第三次匹配机会',
+             cost='若重复地物造成错配，一次局部搜索可能偏离预测位置，候选仍须通过图像匹配与位置复核',
+             evidence='tests/test_aa_pivot_sift_prior.py；008 沐风小径急转弯留存小地图回放',
+             scope='普通推荐导航连续转身期间的原生 SIFT 定位；实机整线待验')], history=[]),
+    dict(id='pivot_quiet_origin', key=PIVOT_QUIET_ORIGIN_KEY, label='转身停车后的取证起点',
+         default='capture_verified', mode='live',
+         reason='首次确认停稳时，当前帧已经采集。按决策时刻开始计数会漏掉这帧的位置和箭头。',
+         variants=[_variant('decision', '从确认低速的决策时刻开始', 'pivot-quiet-decision-v1', status='baseline',
+             benefit='只使用控制器确认低速后采集的画面', cost='须等待后续帧，可能耗尽停车复核时间'),
+             _variant('capture_verified', '从已核实低速的首帧开始', 'pivot-quiet-capture-verified-v1',
+             expected=1, measured=None, benefit='在原有停车时限内，可计入首帧的位置和箭头',
+             cost='须核对采集与决策属于同一次松键，且两个时刻的速度均满足停车门槛',
+             evidence='008 沐风小径 93ff202e 停车复核时序',
+             scope='普通推荐导航连续转身后的停车复核，实际航线完成率待测')], history=[]),
+    dict(id='transit_climb_clearance', key=TRANSIT_CLIMB_CLEARANCE_KEY, label='爬升经过中间点的地形净空',
+         default='crest', mode='live', reason='若爬升和下降之间的过点处地面较低，只按这一点估算会提前结束爬升。',
+         variants=[_variant('next_point', '只看当前航段和下一点', 'transit-climb-next-point-v1', status='baseline',
+             benefit='按当前航段的地面高程规划升降', cost='可能在较低的中间点结束爬升'),
+             _variant('crest', '同时检查过点后的地形高点', 'transit-climb-crest-v1', expected=1,
+             benefit='在爬升经过普通过点后即将下降时，给下一段升高的地形预留已有的航点净空',
+             cost='需要两段完整的地面采样；可能增加本次爬升时长，地形数据不含树冠高度',
+             evidence='008 沐风小径 d501e499、fe5a2196 同位置受阻；tests/test_transit_climb_clearance.py',
+             scope='普通空中导航中具有明确后续下降的平滑爬升，沿用本次动作的时长与飞行高度上限')], history=[]),
+    dict(id='queued_terrain_trim', key=QUEUED_TERRAIN_TRIM_KEY, label='连续航点的升降修正',
+         default='projected', mode='live', reason='前一个升降尚未完成时，后续航点需要计入已经安排的高度变化。',
+         variants=[_variant('authored', '排队时沿用航线秒数', 'queued-terrain-authored-v1', status='baseline',
+             benefit='前序升降未结算时保留后续动作的原定时长', cost='有积压时无法按地表高程调整后续动作'),
+             _variant('projected', '按前序升降估算高度', 'queued-terrain-projection-v1', expected=1,
+             benefit='每个已派发或排队动作只计一次，避免在同一高度上反复追加下降或上升',
+             cost='依赖标定垂速和地表高程，碰撞或实际飞行速度差异会影响预测',
+             evidence='tests/test_queued_terrain_trim.py', scope='普通推荐导航有地形数据的连续航点；实机复飞待验')], history=[]),
     dict(id='ordinary_altitude', key=ORDINARY_ALTITUDE_KEY, label='普通航线自动升降', default='stopped', mode='live',
          reason='普通路线自动短升降的控制帧截止在慢帧时可能先于当前证据交付；自动模式先停车保持原时长。',
          variants=[_legacy('ordinary-auto-moving-altitude-v64'), _variant('stopped', '自动动作停车执行',
@@ -193,6 +254,25 @@ MODULES = (
              cost='增加停车和恢复时间；显式 smooth 仍按原门控执行，未知部分动作不补发',
              evidence='tests/test_aa_continuity.py；tests/test_ordinary_rejoin.py',
              scope='仅普通 AA 自动模式；隔离时序验证，不是实机飞行验收')], history=[]),
+    dict(id='deferred_altitude_recovery', key=DEFERRED_ALTITUDE_RECOVERY_KEY, label='待升降时原地复核',
+         default='off', mode='live', reason='起步或转弯时，待执行的平滑升降可能遇到短暂缺帧或前进卡住。',
+         variants=[_variant('off', '按原保护停止', 'deferred-altitude-stop-v1', status='baseline',
+             benefit='按已有条件及时结束未完成的升降', cost='短暂中断也可能结束本航线'),
+             _variant('same_leg_once', '原航段原地复核一次', 'deferred-altitude-same-leg-v1',
+             expected=1, measured=None, benefit='取得新的位置和朝向后可重新对准，稳定巡航后再开始升降',
+             cost='增加一次停车取证和重新对准的时间，取证失败时仍会停止',
+             evidence='tests/test_deferred_altitude_recovery.py；tests/test_v79_phase1_smooth_batch.py',
+             scope='普通推荐导航中尚未派发的平滑升降；实机通过率待验证')], history=[]),
+    dict(id='stopped_obstacle_clearance', key=STOPPED_OBSTACLE_CLEARANCE_KEY, label='停车后避开枝叶',
+         default='visual_once', mode='live', reason='树冠可能挡住飞行路线；重新定位并再次前飞后，坐骑仍会停在原处。',
+         variants=[_variant('off', '保持停车', 'stopped-obstacle-stop-v1', status='baseline',
+             benefit='同一航段再次受阻时及时停车', cost='角色可能停在可绕过的枝叶旁'),
+             _variant('visual_once', '朝画面开阔侧尝试一次升降', 'stopped-obstacle-visual-v2', expected=1,
+             benefit='两次前飞受阻后，结合空中画面和地形净空选择一次短升降，再复核原航段',
+             cost='画面在夜间或遮挡处可能无法判向；估算高度与实际高度的偏差也会影响效果',
+             evidence='008 沐风小径 d501e499、fe5a2196 停机画面与原生定位；tests/test_aa_obstacle_escape.py',
+             scope='同段停车接回后再受阻时，在原截止内等两张同向世界画面，结合原生定位及地形净空判定')],
+         history=[dict(version='stopped-obstacle-visual-v1', outcome='密叶填满上方时未检出下方开口；首张未知帧即结束取证')]),
     dict(id='stopped_rejoin', key=STOPPED_REJOIN_KEY, label='普通航线停车接回', default='shared', mode='live',
          reason='失读后先松键，在冻结原航段取新位置及方向证据，复用录制 V65 接回状态机。',
          variants=[_off(), _variant('shared', '同航段重新取证', 'shared-stopped-rejoin-v66',

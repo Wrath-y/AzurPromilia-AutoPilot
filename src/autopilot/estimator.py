@@ -136,6 +136,7 @@ class PositionFilter:
         self._meas: list = []   # (t, kind, z, R)，仅已采纳
         self._rejected: deque = deque(maxlen=4)
         self.last_fix_at = float(t)   # 初始位置（TP/大地图/步行终点）即一次定位
+        self.generation = 0
         self.events: list = []
 
     @property
@@ -200,6 +201,17 @@ class PositionFilter:
         self._replay_from(i)
         return True, nis, ""
 
+    def position_consistent(self, position, sigma, stamp):
+        """只读采集时刻的标准位置创新门，不改状态、绝对定位时钟或连续拒绝队列。"""
+        if (not math.isfinite(stamp) or stamp < self._anchors[0].t
+                or not math.isfinite(sigma) or sigma <= 0 or np.shape(position) != (2,)
+                or not np.isfinite(position).all()):
+            return False
+        _, x, covariance = self._prior_at(stamp)
+        residual = np.asarray(position) - x[:2]
+        innovation = covariance[:2, :2] + np.eye(2) * sigma**2
+        return float(residual @ np.linalg.solve(innovation, residual)) <= self.cfg.fix_gate
+
     def observe_position(self, z, sigma, t, *, gate=True, allow_reset=True):
         R = np.eye(2) * float(sigma) ** 2
         blind_age = (float(t) - self.last_fix_at) if self.last_fix_at is not None else 0.0
@@ -237,11 +249,19 @@ class PositionFilter:
                 return False
         return True
 
+    def consistent_gate_pair(self, stamps):
+        """只读当前三票恢复队列中的两票；不写滤波器或定位时钟。"""
+        if len(stamps) != 2 or not self._consistent_rejections(min_count=2):
+            return None
+        pair = tuple(self._rejected)[-2:]
+        return pair if tuple(row[0] for row in pair) == stamps else None
+
     def observe_velocity(self, z, sigma, t):
         R = np.eye(2) * float(sigma) ** 2
         return self._insert(t, _H_VEL, z, R, self.cfg.velocity_gate)
 
     def reset(self, position, sigma, t, *, keep_velocity=False):
+        self.generation += 1
         x, P = self.state_at(t)
         nx = np.array([position[0], position[1], x[2] if keep_velocity else 0.0, x[3] if keep_velocity else 0.0])
         nP = np.diag([sigma ** 2, sigma ** 2, P[2, 2] if keep_velocity else 1.0, P[3, 3] if keep_velocity else 1.0])

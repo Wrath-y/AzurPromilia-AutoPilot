@@ -19,12 +19,14 @@ from src.map.patrol_recovery import FailureCode
 from src.map.wasd_navigation import NavigationError, SmoothAltitudeInterrupted
 from .aa_report import AAReportWriter, IOContext, ReportFreezer, FreezeBudgetExceeded
 from .aa_brain import AABrain
+from .aa_terrain_evidence import LocalTerrainResult, TerrainEvidence
 from src.map.patrol_routes import effective_altitude_mode
 from .aa_continuity import (has_stopping_room, native_progress, sift_speed, straight_heading,
                             altitude_room, transit_corner, shape_pause_room, shape_window)
 from .arrow import ROI_HALF
 from .brain import ALIGN, ANCHOR, CRUISE, Command
 from .geometry import MINIMAP_CENTER_RATIO, REF_HEIGHT, angle_diff, bearing
+from .localizer import Fix
 from .terrain_altitude import (
     TerrainAltitudeLoop,
     effective_waypoint_altitude_seconds,
@@ -45,6 +47,15 @@ class _AAReconfirmFix:
     started: float
     deadline: float
     released_since: float
+
+
+@dataclass(frozen=True)
+class _PivotFixWindow:
+    epoch: tuple
+    anchor_at: float
+    gates: tuple
+    center: tuple
+    radius: float
 
 
 class _AAPipeline:
@@ -79,6 +90,7 @@ class _AAPipeline:
 
 
 class AAPatrolRunner(AutopilotPatrolRunner):
+    VERTICAL_ARROW_GAP_DEG = 35.
     SUPPORTED_SCHEMES = (SCHEME_AA,)
     SCHEME_BACKENDS = {SCHEME_AA: 'sift'}
     CONTROL_SCHEMES = (SCHEME_AA,)
@@ -131,6 +143,10 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         self._async_report = selected['report'] == 'async'
         self._before_yaw = selected['hold'] == 'before_yaw'
         self._continuous_turn = selected['turn'] == 'continuous'
+        self._anchored_terrain = (TerrainEvidence() if selected.get('anchored_terrain_fix') == 'paired'
+                                  and self._continuous_turn and not getattr(task, '_patrol_recorded_path', False)
+                                  else None)
+        self._anchored_frame = None
         self._timely_intake = selected['intake'] == 'timely'
         self._vertical_queue = deque()
         self._deferred_passes = deque()
@@ -151,6 +167,8 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         self._reconfirm_local_results = None
         self._rejoin_sources = OrderedDict()
         self._rejoin_base = self._rejoin_pending = self._rejoin_ready = None
+        self._rejoin_observations = deque(maxlen=24)
+        self._rejoin_forward_receipt = None
         self._perception_mode = task.config.get(PERCEPTION_MODE_KEY, PERCEPTION_EXISTING)
         super().__init__(task, *args, **kwargs)
         trial = getattr(task, '_perception_trial', None)
@@ -163,20 +181,19 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         frozen = experiment_registry.snapshot(task.config, scheme_id=self.auto_report['scheme_id'],
                                                perception_mode=self._perception_mode)
         ordinary = self._continuous_turn and not getattr(task,'_patrol_recorded_path',False)
-        if not ordinary:
-            for row in frozen['modules']:
-                if row['module_id'] in ('ordinary_altitude','stopped_rejoin'):
-                    row['effective'] = 'not_applicable'
-        self.report['experiments'] = self.auto_report['experiments'] = frozen
+        unavailable = set() if ordinary else {'ordinary_altitude', 'stopped_rejoin', 'deferred_altitude_recovery'}
+        if not ordinary or self.backend != 'sift':
+            unavailable.update(('pivot_fix_window', 'pivot_quiet_origin'))
         actual = {item['id']: selected[item['id']] for item in experiment_registry.MODULES
                   if item['mode'] == 'live'}
-        if not ordinary:
-            actual.update(ordinary_altitude='not_applicable',stopped_rejoin='not_applicable')
+        for row in frozen['modules']:
+            if row['module_id'] in unavailable:
+                row['effective'] = actual[row['module_id']] = 'not_applicable'
+        self.report['experiments'] = self.auto_report['experiments'] = frozen
         if trial is None:
             actual['intake'] = 'not_applicable'
-        implementation = 'autopilot-aa-modular-v1:' + ','.join(f'{key}={value}' for key, value in actual.items())
-        self.report['implementation'] = self.auto_report['implementation'] = implementation
         self.auto_report['live_modules'] = actual
+        self._report_terrain_trim_selection()
         self.auto_report['aa_result_owner'] = self._timely_intake and trial is not None
         self.auto_report['aa_scope'] = 'AA逐模块选择；legacy复用A完整生命周期；影子结果不进入控制或发现；实机待验'
         self.writer = None
@@ -202,6 +219,25 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             self._shadow_requires_fix = any(selected[key] != 'off' for key in (
                 'localization_shadow', 'icon_mask_shadow', 'recovery_shadow'))
 
+    def _report_terrain_trim_selection(self):
+        available = (self._continuous_turn and self._terrain_alt is not None and self._terrain_alt.enabled
+                     and not getattr(self.task, '_patrol_recorded_path', False))
+        actual = self.auto_report['live_modules']
+        actual['queued_terrain_trim'] = self.experiment_selection['queued_terrain_trim'] if available else 'not_applicable'
+        actual['transit_climb_clearance'] = self.experiment_selection['transit_climb_clearance'] if available else 'not_applicable'
+        can_match = self._continuous_turn and self.backend == 'sift' and not getattr(self.task, '_patrol_recorded_path', False)
+        actual['anchored_terrain_fix'] = self.experiment_selection['anchored_terrain_fix'] if can_match else 'not_applicable'
+        can_escape = available and self.backend == 'sift' and self.experiment_selection['stopped_rejoin'] == 'shared'
+        actual['stopped_obstacle_clearance'] = self.experiment_selection['stopped_obstacle_clearance'] if can_escape else 'not_applicable'
+        departure = self.auto_report.get('departure_clearance', {})
+        actual['departure_clearance'] = departure.get('effective', 'not_applicable')
+        for row in self.auto_report['experiments']['modules']:
+            if row['module_id'] in ('queued_terrain_trim', 'transit_climb_clearance', 'stopped_obstacle_clearance',
+                                    'departure_clearance', 'anchored_terrain_fix'):
+                row['effective'] = actual[row['module_id']]
+        implementation = 'autopilot-aa-modular-v1:' + ','.join(f'{key}={value}' for key, value in actual.items())
+        self.report['implementation'] = self.auto_report['implementation'] = implementation
+
     def _check_experiments(self):
         try:
             current = experiment_registry.selection(self.task.config)
@@ -223,6 +259,8 @@ class AAPatrolRunner(AutopilotPatrolRunner):
     def _depart(self):
         self.task._patrol_aa_takeoff_smooth_supported = True
         self.task._patrol_deferred_takeoff_climb = None
+        selection = getattr(self, 'experiment_selection', {}).get('departure_clearance', 'deferred')
+        clearance = self.auto_report['departure_clearance'] = dict(effective='not_applicable', reason='route_shape')
         # 新版动作流（actions_version=1）起点若为 [起飞, 边飞边调升降] 且首段空间足够，
         # 先在起飞点只执行起飞，把边飞边调升降延迟到起步对准稳定前飞后执行，避免退化原地抬升。
         w0 = self.route[0] if self.route else None
@@ -238,9 +276,18 @@ class AAPatrolRunner(AutopilotPatrolRunner):
                 signed_s = raw_s if v_act.get('kind') == 'ascend' else -raw_s
                 if (v_act.get('mode') == 'smooth' and abs(signed_s) >= 0.25
                         and self._corner_smooth_room(0, signed_s)):
-                    saved_w0_actions = w0['actions']
-                    w0['actions'] = [acts[0]]
-                    deferred_w0 = {'index': 0, 'seconds': float(signed_s), 'corner': True}
+                    identity = v_act['id']
+                    if identity in getattr(self.task, '_patrol_action_unknown', ()):
+                        raise SmoothAltitudeInterrupted('起点升降已有未确认输入，停止本次出发')
+                    if (identity not in getattr(self.task, '_patrol_action_done', ())
+                            and identity not in getattr(self.task, '_patrol_retry_action_suppress', ())):
+                        saved_w0_actions = w0['actions']
+                        w0['actions'] = [acts[0]]
+                        deferred_w0 = {'index': 0, 'seconds': float(signed_s), 'corner': True}
+                        clearance.update(effective='deferred', reason='authored_smooth', action_id=identity,
+                                         planned_smooth_seconds=signed_s)
+                    else:
+                        clearance['reason'] = 'action_settled'
         try:
             position, sigma, departure = super()._depart()
         finally:
@@ -252,6 +299,11 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             getattr(self.task, '_patrol_map_id', None),
             departure,
         )
+        if (deferred_w0 and selection == 'split' and self._continuous_turn and self.cursor == 1
+                and not w0.get('must_reach') and not getattr(self.task, '_patrol_recorded_path', False)
+                and deferred_w0['seconds'] > 2.5):
+            self._split_departure_climb(w0, departure, sigma, deferred_w0, clearance)
+        self._report_terrain_trim_selection()
         # 若 w0 执行了原地起飞爬升（含旧 altitude_seconds 或新版 actions 动作流），将其计入 3D 高度估计器
         if self._deferred_takeoff_climb is not None:
             pop_s = float(self._deferred_takeoff_climb.get('pop_stop_seconds', 0.) or 0.)
@@ -265,7 +317,7 @@ class AAPatrolRunner(AutopilotPatrolRunner):
                 and a.get('id') in getattr(self.task, '_patrol_action_done', ())
                 for a in w0_acts
             )
-            if 0 in self.task._patrol_altitude_done or w0_act_done:
+            if clearance['reason'] != 'action_settled' and (0 in self.task._patrol_altitude_done or w0_act_done):
                 w0_sec = effective_waypoint_altitude_seconds(w0)
                 if w0_sec:
                     self._terrain_alt.on_stationary_vertical(w0_sec, departure)
@@ -291,6 +343,78 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         self._sprint_tap = make_nonblocking_key_tap(self.task)
         self.auto_report['sprint'] = dict(enabled=self._sprint_enabled, cd_s=self._sprint_cd_s, count=0)
         return position, sigma, departure
+
+    def _split_departure_climb(self, entry, departure, sigma, deferred, diag):
+        """同一原始动作先取得停车前缀的回执，再交回原有前飞动作队列。"""
+        task, terrain = self.task, self._terrain_alt
+        takeoff, ascent = entry['actions']
+        if takeoff['id'] not in getattr(task, '_patrol_action_done', ()):
+            diag['reason'] = 'takeoff_not_confirmed'
+            return
+        authored = deferred['seconds']
+        rise = vertical_delta_m(authored, 'smooth')
+        pop = 1.5
+        field = terrain.field or {}
+        bounds = field.get('bounds') or ()
+        x, y = departure
+        if (not terrain.enabled or terrain.est_z is None or not math.isfinite(terrain.est_z)
+                or type(field.get('ceiling_z')) not in (int,float) or not math.isfinite(field['ceiling_z'])
+                or len(bounds) != 4 or not math.isfinite(sigma)
+                or not bounds[0] <= x-sigma <= x+sigma <= bounds[2]
+                or not bounds[1] <= y-sigma <= y+sigma <= bounds[3]):
+            diag['reason'] = 'terrain_unavailable'
+            return
+        ground = terrain.ground_z(departure)
+        if (ground is None or not math.isfinite(ground) or ground >= terrain.est_z
+                or terrain.est_z + max(rise,vertical_delta_m(pop+.10,'stop')) > field['ceiling_z']):
+            diag['reason'] = 'height_clearance'
+            return
+        identity = ascent['id']
+        row = dict(action_version=1, action_id=identity, kind='ascend', route_id=self.auto_report['route_id'],
+                   waypoint_id=entry['point_id'], waypoint_index=0, seconds=authored, requested_mode='smooth',
+                   trigger='departure_before_first_leg', status='dispatched_or_unknown', timestamp=time.time())
+        self.report.setdefault('route_actions', []).append(row)
+        task._patrol_action_unknown.add(identity)
+        # 起飞子动作已签收，但 execute() 对临时单动作列表设置的航点完成位不代表完整出发。
+        task._patrol_altitude_done.discard(0)
+        stationary = {k:v for k,v in entry.items() if k not in ('actions','_actions_version')}
+        stationary.update(altitude_seconds=pop, altitude_mode='stop')
+        offset = len(self.report.get('altitude_actions', ()))
+        started = self.clock.monotonic()
+        diag.update(effective='split', reason='stationary_prefix', requested_stop_seconds=pop,
+                    planned_rise_m=rise, ground_z=ground, est_z_before=terrain.est_z, ceiling_z=field['ceiling_z'])
+        try:
+            self._report_terrain_trim_selection()
+            task._patrol_waypoint_altitude(stationary, 0, self.origin.position, brake=False)
+            issued = self.report.get('altitude_actions', ())[offset:]
+            proof = issued[0].get('hold_receipt') if len(issued) == 1 else None
+            if (not proof or issued[0].get('status') != 'completed' or proof.get('key') != self.flight.ascend_key
+                    or proof.get('requested') != pop or proof.get('release_confirmed') is not True
+                    or proof.get('reason') not in ('completed','deadline_expired')
+                    or not all(type(proof.get(k)) in (int,float) and math.isfinite(proof[k])
+                               for k in ('pressed_at','released_at','held_seconds'))
+                    or not started <= proof['pressed_at'] <= proof['released_at'] <= self.clock.monotonic()
+                    or abs(proof['released_at']-proof['pressed_at']-proof['held_seconds']) > .001
+                    or not pop-.05 <= proof['held_seconds'] <= pop+.10):
+                raise NavigationError('起点原地爬升的本次按键回执未确认')
+            held = proof['held_seconds']
+            remain = vertical_seconds_for_delta(rise-vertical_delta_m(held,'stop'), 'smooth')
+            if remain < .25:
+                raise NavigationError('起点爬升剩余量不足以安全派发')
+            deferred.update(seconds=remain, pop_stop_seconds=held, departure_action=row)
+            diag.update(reason='awaiting_smooth', remaining_smooth_seconds=remain, actual_stop_seconds=held)
+        except Exception as exc:
+            self._deferred_takeoff_climb = None
+            self._vertical_interrupted = True
+            terrain.end_vertical(unknown_height=True)
+            self.auto_report['terrain_altitude_loop'] = terrain.summary()
+            row['reason'] = diag['reason'] = str(exc)
+            raise SmoothAltitudeInterrupted(f'起点原地爬升未完整确认：{exc}') from exc
+        finally:
+            task._patrol_altitude_done.discard(0)
+            for record in self.report.get('altitude_actions', ())[offset:]:
+                record.update(action_id=identity, source='departure_clearance', segment='stationary_prefix')
+                row['stationary_receipt'] = diag['receipt'] = record.get('hold_receipt')
 
     def _start(self, position, sigma, departure):
         self._check_experiments()
@@ -321,7 +445,28 @@ class AAPatrolRunner(AutopilotPatrolRunner):
                 epoch=self._shadow_epoch, clock=self.clock, units_per_meter=self.units)
             self.task._aa_shadow_runner = self
 
+    def _read_current_arrow(self, frame, stamp, now):
+        reading = super()._read_current_arrow(frame, stamp, now)
+        action = self._vertical
+        if action is not None and reading.accepted:
+            source_at, previous = action['last_arrow']
+            if abs(angle_diff(reading.heading, previous)) > self.VERTICAL_ARROW_GAP_DEG:
+                # 在进入估计器和续证之前隔离跳变，原动作的方向基准和绝对截止均保留。
+                self._event(dict(event='aa_vertical_arrow_jump', at=now, captured_at=stamp,
+                                 source_at=source_at, previous_heading=previous, candidate=reading.heading,
+                                 source=reading.source, action_token=action['token'], cursor=action['cursor']))
+                return replace(reading, heading=None, raw_heading=reading.heading, reason='vertical_heading_jump')
+        return reading
+
     def _perceive(self, frame, stamp):
+        self._capture_quiet_origin(stamp)
+        terrain = getattr(self, '_anchored_terrain', None)
+        if terrain is not None:
+            # 父实现提交 private copy，须先从原捕获对象领取帧号，不能从副本伪造元数据。
+            getter = getattr(self.task, 'metadata_for_frame', None)
+            meta = getter(frame) if callable(getter) else None
+            self._anchored_frame = ((stamp, meta.sequence) if meta is not None and meta.timestamp == stamp
+                                    and type(meta.sequence) is int and meta.sequence > 0 else None)
         if self._shadow is not None and self._shadow_accepting:
             from src.inference.contracts import FrameContext
             from src.map.wasd_navigation import Context
@@ -384,6 +529,67 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             return brain._reconfirm
         return None
 
+    def _quiet_origin_token(self, recovery):
+        # 感知、领取工作结果、决策之间出现新融合时，不能凭前后两个低速值推断中途始终停稳。
+        if (self.act.holding or self.est.heading.holding or self.act.cancelled()
+                or not self.act.keys_released()):
+            return None
+        stats = self.auto_report['stats']
+        epoch = (self.brain.cursor, recovery['released_since'], self._resumed_at, self.act.stats['holds'])
+        fusions = (stats.get('vo_fused', 0), stats.get('fixes_fused', 0), stats.get('scale_retry_fused', 0))
+        return epoch, fusions
+
+    def _capture_quiet_origin(self, stamp):
+        recovery = self._aa_reconfirm()
+        if recovery is None:
+            return
+        recovery.pop('quiet_frame', None)
+        since = recovery['released_since']
+        if (getattr(self, 'experiment_selection', {}).get('pivot_quiet_origin') != 'capture_verified'
+                or self.backend != 'sift' or getattr(self.task, '_patrol_recorded_path', False)
+                or recovery.get('position_reanchor') or recovery.get('deferred_altitude') or since is None
+                or stamp != getattr(self, '_control_frame_stamp', None) or stamp is None
+                or not self.brain._last_t < stamp or not 0 <= self.clock.perf_counter()-stamp <= .3):
+            return
+        pos = self.est.pos
+        last = pos.latest
+        # state_at 只能从最新锚向前预测。旧帧/旧锚不可把当前速度倒签在曝光上。
+        if (not max(since, self._resumed_at, stamp-.3) <= last.t <= stamp
+                or last.vcmd != (0., 0.)):
+            return
+        token = self._quiet_origin_token(recovery)
+        if token is None:
+            return
+        velocity = pos.state_at(stamp)[0][2:4]
+        speed = math.hypot(*velocity)
+        if math.isfinite(speed):
+            recovery['quiet_frame'] = (stamp, speed, token)
+
+    def _verify_quiet_origin(self, now, st):
+        recovery = self._aa_reconfirm()
+        if recovery is None:
+            return
+        sample = recovery.pop('quiet_frame', None)
+        recovery.pop('quiet_source_at', None)
+        recovery.pop('quiet_source_rebound', None)
+        if sample is None:
+            return
+        stamp, speed, token = sample
+        if (stamp != getattr(self, '_control_frame_stamp', None) or not 0 <= now-stamp <= .3
+                or not self.brain._last_t < stamp
+                or not now < min(recovery['deadline'], self.brain._recovery_deadline)):
+            return
+        current = self._quiet_origin_token(recovery)
+        if current is None or current[0] != token[0]:
+            return
+        limit = self.bcfg.stop_speed_m*self.units
+        if speed > limit:
+            recovery['quiet_source_rebound'] = True
+        elif (recovery['quiet_since'] is None and not st.holding and 0 <= st.speed <= limit
+                and self._current_arrow(now, st) and self._world_airborne() is not None
+                and current == token):
+            recovery['quiet_source_at'] = stamp
+
     def _fix_prior(self, stamp):
         recovery = self._aa_reconfirm()
         if recovery is None:
@@ -392,6 +598,89 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         radius = min(60.*self.units, max(10.*self.units,
                      3.*recovery['origin_sigma']+6.*self.units))
         return recovery['origin'], radius
+
+    def _pivot_fix_epoch(self, now):
+        b = self.brain
+        if (not self._continuous_turn or not isinstance(b, AABrain) or b.phase != 'pivot'
+                or not b._pivot or b._reconfirm is not None or b._recovery_deadline is not None
+                or b._retry_used or b._alignment_deadline is None or now >= b._alignment_deadline
+                or getattr(self.task, '_patrol_recorded_path', False) or self.backend != 'sift'
+                or getattr(self, 'experiment_selection', {}).get('pivot_fix_window', 'bounded') != 'bounded'
+                or not self.act.holding or not self.est.heading.holding or self.act.cancelled()):
+            return None
+        since = self.est.heading.hold_since
+        if since is not None:
+            return (b.cursor, b._pivot['started'], self._resumed_at, since, self.act.stats['holds'])
+
+    def _note_pivot_fix(self, fix, fused):
+        if not isinstance(fix, Fix) or fix.backend != 'sift' or not fix.accepted:
+            return
+        fusion = getattr(self.est, '_last_fix_fusion', None)
+        if not fusion or fusion['captured_at'] != fix.captured_at:
+            return
+        if fused and not fusion['reason']:
+            self._pivot_native_anchor = fix.captured_at
+        elif fusion['reason'] == 'gate' and fusion['allow_reset']:
+            epoch = self._pivot_fix_epoch(self.clock.perf_counter())
+            if epoch is None or fix.captured_at <= max(epoch[1:4]):
+                return
+            previous, stamps = getattr(self, '_pivot_gate_stamps', (None, ()))
+            if previous != epoch:
+                stamps = ()
+            if not stamps or stamps[-1] < fix.captured_at:
+                self._pivot_gate_stamps = (epoch, stamps[-1:] + (fix.captured_at,))
+
+    def _pivot_fix_window(self, stamp, now, radius=None):
+        """两张近时原生门外定位只给下一张图选窗，不能更新 KF 或重置期限。"""
+        epoch, gates = getattr(self, '_pivot_gate_stamps', (None, ()))
+        if (epoch is None or len(gates) != 2 or not 0 <= now-stamp <= .3
+                or not 0 < stamp-gates[-1] <= .6 or epoch != self._pivot_fix_epoch(now)
+                or epoch == getattr(self, '_pivot_window_used', None)):
+            return None
+        pos = self.est.pos
+        anchor_at = getattr(self, '_pivot_native_anchor', None)
+        if (anchor_at is None or pos.last_fix_at != anchor_at or not anchor_at < gates[0]
+                or now-anchor_at > 1.5 or not self.est.recent_fixes):
+            return None
+        anchor = self.est.recent_fixes[-1]
+        pair = pos.consistent_gate_pair(gates)
+        if (pair is None or anchor['captured_at'] != anchor_at or anchor['source'] != 'sift'
+                or anchor.get('reset') or not 0 < anchor['sigma'] <= 4.*self.units):
+            return None
+        # 从真融合锚（非漂移后的 KF）检查两票的可达距离。速度取原一致性门的面板余量，
+        # 限制各点测量误差；单个远处纹理或两个彼此相近的远处纹理都不能搬动搜索中心。
+        speed = 1.2 * pos.cfg.speed
+        for at, xy, sigma in pair:
+            reach = speed*(at-anchor_at) + 2.*(anchor['sigma']+sigma)
+            if not (0 < sigma <= 4.*self.units and math.dist(xy, anchor['position']) <= reach):
+                return None
+        at, center, sigma = pair[-1]
+        if radius is None:
+            _, radius = super()._fix_prior(stamp)
+        radius = min(radius, max(10.*self.units, speed*(stamp-at) + 2.*sigma))
+        return _PivotFixWindow(epoch, anchor_at, gates, center, radius)
+
+    def _submit_local_fix(self, frame, stamp, prior, radius, now):
+        # 上一票的消费也用墙钟时间；接纳新图时不沿用领取该票之前的时刻。
+        window = self._pivot_fix_window(stamp, self.clock.perf_counter(), radius)
+        if window is None:
+            terrain = getattr(self, '_anchored_terrain', None)
+            if terrain is not None and self.backend == 'sift':
+                submitted = terrain.submit(self, frame, stamp, prior, radius, self._anchored_frame)
+                if submitted is not None:
+                    return submitted
+            return super()._submit_local_fix(frame, stamp, prior, radius, now)
+        # 基类已领取上个结果，当前工作槽只提交一次；提交失败不消耗本次持键的机会。
+        if not super()._submit_local_fix(frame, stamp, window.center, window.radius, now):
+            return False
+        self._pivot_window_used = window.epoch
+        self._pivot_window_pending = (stamp, window)
+        stats = self.auto_report['stats']
+        stats['pivot_fix_window_submitted'] = stats.get('pivot_fix_window_submitted', 0) + 1
+        self.auto_report['last_pivot_fix_window'] = dict(captured_at=stamp, cursor=window.epoch[0],
+            anchor_at=window.anchor_at, gated_at=window.gates, center=window.center,
+            radius_m=window.radius/self.units, result='pending')
+        return True
 
     def _submit_fix(self, frame, stamp, prior, radius, now):
         recovery = self._aa_reconfirm()
@@ -420,6 +709,24 @@ class AAPatrolRunner(AutopilotPatrolRunner):
                                cursor, started, deadline, since)
 
     def _on_fix(self, fix):
+        if isinstance(fix, LocalTerrainResult):
+            result = self._on_fix(fix.raw)
+            if self._anchored_terrain is not None:
+                self._anchored_terrain.receive(self, fix, result)
+            return result
+        pending = getattr(self, '_pivot_window_pending', None)
+        window_report = None
+        if pending is not None and isinstance(fix, Fix) and fix.captured_at == pending[0]:
+            self._pivot_window_pending = None
+            stamp, window = pending
+            now = self.clock.perf_counter()
+            window_report = self.auto_report['last_pivot_fix_window']
+            if (fix.backend != 'sift' or window.epoch != self._pivot_fix_epoch(now)
+                    or not 0 <= now-stamp <= .6 or now-window.anchor_at > 1.5
+                    or self.est.pos.last_fix_at != window.anchor_at
+                    or self.est.pos.consistent_gate_pair(window.gates) is None):
+                window_report['result'] = 'stale_context_or_non_native'
+                return False
         if isinstance(fix, _AAReconfirmFix):
             recovery = self._aa_reconfirm()
             now = self.clock.perf_counter()
@@ -443,6 +750,11 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             results[1].append(raw)
             fix = raw
         result = super()._on_fix(fix)
+        self._note_pivot_fix(fix, result)
+        if window_report is not None:
+            fusion = self.est._last_fix_fusion or {}
+            window_report['result'] = (fix.reason or 'no_candidate') if not fix.accepted else (
+                fusion.get('reason') or ('fused' if result else 'rejected'))
         sp = getattr(self, '_scan_pulse', None)
         if not result and not isinstance(fix, _DiscoveryFixResult) and not (sp is not None and sp.in_loc_grace(self.clock.perf_counter())):
             self._sdiag('anomaly_loc_reject', cursor=self.brain.cursor, min_interval_s=1.5,
@@ -459,8 +771,12 @@ class AAPatrolRunner(AutopilotPatrolRunner):
                     observed = observation(self,fix,seq,arrow,world_stamp,token=token)
                     if observed is not None:
                         self._rejoin_base = observed
+                        if self.experiment_selection.get('stopped_obstacle_clearance') == 'visual_once':
+                            history = getattr(self, '_rejoin_observations', None)
+                            if history is None:
+                                history = self._rejoin_observations = deque(maxlen=24)
+                            history.append(observed)
         if self._shadow is not None:
-            from .localizer import Fix
             raw = fix if isinstance(fix, Fix) else getattr(fix, 'fix', None)
             if isinstance(raw, Fix):
                 with self._shadow_lock:
@@ -530,6 +846,10 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         return True
 
     def _event(self, row):
+        if (row.get('event') == 'W_motion_receipt' and self._ordinary_rejoin_enabled()
+                and self.experiment_selection.get('stopped_obstacle_clearance') == 'visual_once'):
+            from .aa_rejoin import source_token
+            self._rejoin_forward_receipt = dict(row, token=source_token(self))
         if (self._continuous_turn and row.get('event') == 'yaw_dispatched'
                 and isinstance(self.brain, AABrain)):
             ppd = self.est.state(row['at']).pixels_per_degree
@@ -674,11 +994,15 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         return Command(request='stopped_rejoin',reason=reason)
 
     def _decide(self, now, st):
+        if isinstance(self.brain, AABrain):
+            self.brain._control_frame_missing = getattr(self, '_control_frame_stamp', None) is None
+            self._verify_quiet_origin(now, st)
         ready = getattr(self,'_rejoin_ready',None)
         if ready is not None:
-            from .aa_rejoin import source_token
+            from .aa_rejoin import ObstacleEscapeDenied, source_token
+            failure = ObstacleEscapeDenied if ready.get('obstacle_escape') else NavigationError
             if now >= ready['until'] or self.brain.cursor != ready['cursor'] or self.act.cancelled():
-                raise NavigationError('接回后的新帧准入已到原截止，不重新计时或补按')
+                raise failure('接回后的新帧准入已到原截止，不重新计时或补按')
             base = getattr(self,'_rejoin_base',None)
             if (not self._current_arrow(now,st) or self._control_frame_stamp <= ready['after']
                     or base is None or base.token != source_token(self)
@@ -693,7 +1017,7 @@ class AAPatrolRunner(AutopilotPatrolRunner):
                     self.brain._current_frame_arrow_ok = self._current_arrow(now, st)
                 return super()._decide(now, st)
             if abs(angle_diff(ready['aim'],st.arrow_heading)) > 12.:
-                raise NavigationError('接回后的实测方向改变，保持松键')
+                raise failure('接回后的实测方向改变，保持松键')
             self.brain._last_t = now
             self.brain._set(CRUISE,now)
             self.brain._progress = (self.brain._held_total,math.dist(st.position,self.brain.target.xy))
@@ -870,7 +1194,7 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         return super()._sync_hold(now)
 
     def _position_reanchor_allowed(self, now, recovery):
-        if (self._position_reanchor_used or self._reanchors >= self.MAX_REANCHORS
+        if (recovery.get('deferred_altitude') or self._position_reanchor_used or self._reanchors >= self.MAX_REANCHORS
                 or self.strategy != '大地图+小地图' or not self._tick_frame_fresh(now)
                 or self._world_airborne() is None or self.act.cancelled() or not self.act.keys_released()):
             return False
@@ -1236,17 +1560,18 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             return 'ordinary_auto_stopped'
         return None
 
-    def _live_vertical_evidence(self, now, st, *, age):
+    def _live_vertical_evidence(self, now, st, *, age, allow_terrain=True):
         if not st.holding or not self.act.holding or self.act.cancelled():
             return 'hold_not_owned'
         if not self._vertical_screen_guard():
             return 'flight_guard'
         if not self._tick_frame_fresh(now):
             return 'frame_stale'
+        stamp = TerrainEvidence.source_at(self, st) if allow_terrain else st.last_fix_at
         if (self._blind is not None or self.brain._recovery_deadline is not None or self.brain._lost(now, st)
-                or st.last_fix_at is None
-                or not (0 <= now-st.last_fix_at <= age
-                        or (st.position_sigma <= 10. * self.units and 0 <= now-st.last_fix_at <= 8.))):
+                or stamp is None
+                or not (0 <= now-stamp <= age
+                        or (st.position_sigma <= 10. * self.units and 0 <= now-stamp <= 8.))):
             return 'native_fix_missing'
         if not self._current_arrow(now, st) or st.arrow_sigma is None or not 0 < st.arrow_sigma <= 12.:
             return 'current_arrow_missing'
@@ -1264,9 +1589,30 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             stationary=lambda i: self._stationary_reason(i) is not None,
             barrier=lambda i: self.route[i].get('ground_arrival') or self.route[i].get('recording_gap_before'))
 
-    def _vertical_source_deadline(self, st):
+    def _vertical_source_deadline(self, st, *, allow_terrain=True):
         # 沿用巡航续持原先较短的源帧墙；处理耗时、同帧重判均不增加许可。
-        return min(self._control_frame_stamp + 1.25, st.last_fix_at + 8.)
+        stamp = TerrainEvidence.source_at(self, st) if allow_terrain else st.last_fix_at
+        return min(self._control_frame_stamp + 1.25, stamp + 8.)
+
+    def _trim_smooth_seconds(self, index, planned_seconds, position):
+        terrain = self._terrain_alt
+        if (terrain is None or not terrain.enabled or terrain.est_z is None
+                or getattr(self.task, '_patrol_recorded_path', False)):
+            return planned_seconds
+        if ((self._vertical or self._vertical_queue)
+                and getattr(self, 'experiment_selection', {}).get('queued_terrain_trim') == 'authored'):
+            return planned_seconds
+        pending = []
+        for item in (self._vertical, *self._vertical_queue):
+            if item is None or item['record'].get('height_update') or not item['seconds']:
+                continue
+            record = item['record']
+            pending.append((item['seconds'], (record['x'], record['y'])))
+        seconds = terrain.trim_waypoint_seconds(self.route, index, planned_seconds, 'smooth', position,
+            pending_smooth=pending, transit_crest=self._continuous_turn and
+            getattr(self,'experiment_selection',{}).get('transit_climb_clearance','next_point') == 'crest')
+        self.auto_report['terrain_altitude_loop'] = terrain.summary()
+        return seconds
 
     def _can_start_vertical(self, now, st):
         brain, index = self.brain, self.brain.cursor
@@ -1280,7 +1626,7 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         proof = brain._minimap_arrival_stamp(now, brain.target, fixes)
         if math.dist(st.position, brain.target.xy) > brain.target.radius + .6*max(st.speed, self.speed):
             return None, 'arrival_not_verified'
-        reason = self._live_vertical_evidence(now, st, age=4.)
+        reason = self._live_vertical_evidence(now, st, age=4., allow_terrain=False)
         if reason:
             return None, reason
         # 低纹理草地/海面允许光流+卡尔曼融合盲推入圈（sigma <= 6m 且未丢失定位），不再硬卡圈内双 SIFT 导致急刹卡顿。
@@ -1292,20 +1638,20 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             proof = st.last_fix_at
         if not transit_corner(brain, index, st):
             return None, 'not_straight'
-        seconds = self.route[index]['altitude_seconds']
-        if (self._terrain_alt is not None and self._terrain_alt.enabled
-                and not getattr(self.task, '_patrol_recorded_path', False)):
-            seconds = self._terrain_alt.trim_waypoint_seconds(self.route, index, float(seconds), 'smooth', st.position)
-            self.auto_report['terrain_altitude_loop'] = self._terrain_alt.summary()
-            if abs(seconds) < 0.25:
-                self.task._patrol_altitude_done.add(index)
-                return None, 'terrain_closed_loop_skip'
+        planned = self.route[index]['altitude_seconds']
+        seconds = self._trim_smooth_seconds(index, planned, st.position)
+        skip = abs(seconds) < 0.25 and seconds != planned
         work = self._work_seconds()+abs(seconds)+.35
         if (len(self._vertical_queue) >= 8 or work > 30.
-                or not self._room(st, index, self._vertical_source_deadline(st) - now)):
+                or not self._room(st, index, self._vertical_source_deadline(st, allow_terrain=False) - now)):
             return None, 'no_stopping_room'
-        return dict(cursor=index, proof=proof, seconds=seconds, epoch=self.act.stats['holds'],
-                    max_seconds=self.flight.MAX_ROUTE_VERTICAL_HOLD_SECONDS), ''
+        offer = dict(cursor=index, proof=proof, seconds=0. if skip else seconds, epoch=self.act.stats['holds'],
+                     max_seconds=self.flight.MAX_ROUTE_VERTICAL_HOLD_SECONDS)
+        if not skip and getattr(self, '_anchored_terrain', None) is not None:
+            self._anchored_terrain.bind(self, offer)
+        if skip:
+            offer['terrain_skip_planned_seconds'] = planned
+        return offer, ''
 
     def _queue_vertical(self, offer, st):
         index = offer['cursor']
@@ -1315,13 +1661,19 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             waypoint_index=index, altitude_seconds=offer['seconds'], mode='smooth', requested_mode='smooth',
             actual_mode=None, altitude_mode=self.route[index].get('altitude_mode'), smooth_max_seconds=offer['max_seconds'],
             x=st.position[0], y=st.position[1], arrival_fix_at=offer['proof'], timestamp=time.time(), status='queued')
+        record['source'] = 'terrain_boost' if offer.get('is_terrain_boost') else 'route'
+        if offer.get('is_terrain_boost'):
+            record.update(clearance_m=offer['clearance_m'], ahead_ground_z=offer['ahead_ground_z'])
         self.report.setdefault('altitude_actions', []).append(record)
         self._vertical_queue.append(dict(**offer, record=record))
 
     def _queue_deferred_climb(self, st):
         item = self._deferred_takeoff_climb
-        self._queue_vertical(dict(cursor=item['index'], proof=st.last_fix_at, seconds=float(item['seconds']),
-            epoch=self.act.stats['holds'], max_seconds=self.flight.MAX_ROUTE_VERTICAL_HOLD_SECONDS), st)
+        offer = dict(cursor=item['index'], proof=st.last_fix_at, seconds=float(item['seconds']),
+                     epoch=self.act.stats['holds'], max_seconds=self.flight.MAX_ROUTE_VERTICAL_HOLD_SECONDS)
+        if 'departure_action' in item:
+            offer['departure_action'] = item['departure_action']
+        self._queue_vertical(offer, st)
         self._deferred_takeoff_climb = None
 
     def _start_vertical(self, now, st, cmd):
@@ -1340,6 +1692,28 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         reason = self._vertical_path_block(actual, st, until, cmd=cmd)
         if reason:
             self._vertical_failure(reason)
+        if 'terrain_skip_planned_seconds' in offer:
+            # 前序已完成且模型已按回执结算。只复核“可免升降”，不按新时长补发。
+            planned = offer['terrain_skip_planned_seconds']
+            terrain = self._terrain_alt
+            if (terrain is None or not terrain.enabled or terrain.est_z is None
+                    or abs(terrain.trim_waypoint_seconds(self.route, index, planned, 'smooth',
+                              (record['x'], record['y']), record_trim=False,
+                              transit_crest=self._continuous_turn and not getattr(self.task,'_patrol_recorded_path',False)
+                              and getattr(self,'experiment_selection',{}).get('transit_climb_clearance','next_point') == 'crest')) >= .25):
+                self._vertical_failure('terrain_skip_unconfirmed')
+            self._vertical_queue.popleft()
+            record.update(status='skipped', mode_reason='已结算的模型高度确认本航点无需升降',
+                          planned_seconds=planned)
+            self.task._patrol_altitude_done.add(index)
+            action_id = self.route[index].get('_single_vertical_action')
+            if action_id:
+                self.task._patrol_action_done.add(action_id)
+                record['action_id'] = action_id
+            self._event(dict(event='aa_smooth_altitude_skipped', at=actual, cursor=index,
+                             reason='terrain_closed_loop_skip'))
+            self._publish_deferred_passes(actual)
+            return
         previous = self.flight.vertical_hold_snapshot()
         token = max(self._vertical_sequence, previous.action_token if previous is not None else 0)+1
         self._vertical_sequence = token
@@ -1348,6 +1722,8 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         record['status'] = 'started'
         is_terrain_boost = bool(offer.get('is_terrain_boost'))
         action_id = None if is_terrain_boost else self.route[index].get('_single_vertical_action')
+        if 'departure_action' in offer:
+            action_id = offer['departure_action']['action_id']
         if action_id:
             self.task._patrol_action_unknown.add(action_id)
             record['action_id'] = action_id
@@ -1367,7 +1743,7 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             if receipt is not None:
                 record['hold_receipt'] = asdict(receipt)
             guard_reason = action.get('guard_failure')
-            self._abort_vertical(guard_reason or 'no_dispatch')
+            self._abort_vertical(guard_reason or 'no_dispatch', not_dispatched=True)
             record['status'] = 'not_dispatched'
             if guard_reason == 'deferred_smooth_window_ended':
                 raise SmoothAltitudeInterrupted(
@@ -1390,9 +1766,15 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             record['mode_reason'] = self._ALTITUDE_MODE_REASONS['dispatch_not_confirmed']
             self._abort_vertical('dispatch_not_confirmed')
             raise SmoothAltitudeInterrupted('平滑升降派发未确认；停止且不重复执行')
-        record.update(actual_mode='smooth', mode_reason=self._ALTITUDE_MODE_REASONS['guarded_dispatch'])
+        action['direction_epoch'] = receipt.direction_epoch
+        record.update(actual_mode='smooth', mode_reason=(
+            '巡航前瞻净空不足，已确认地形自动补升派发' if is_terrain_boost
+            else self._ALTITUDE_MODE_REASONS['guarded_dispatch']))
         if self._terrain_alt is not None:
-            self._terrain_alt.begin_vertical(1.0 if seconds > 0 else -1.0, now, 'smooth')
+            self._terrain_alt.begin_vertical(1.0 if seconds > 0 else -1.0, now, 'smooth',
+                                             terrain_boost=is_terrain_boost)
+            if is_terrain_boost:
+                self.auto_report['terrain_altitude_loop'] = self._terrain_alt.summary()
         self._event(dict(event='aa_smooth_altitude_start', at=now, cursor=index, action_token=token))
         self._sdiag('smooth_alt_start', cursor=index, st=st,
                     extra=dict(seconds=float(seconds), is_terrain_boost=bool(action.get('is_terrain_boost'))))
@@ -1414,6 +1796,9 @@ class AAPatrolRunner(AutopilotPatrolRunner):
     def _vertical_failure(self, reason):
         action = self._vertical or (self._vertical_queue[0] if self._vertical_queue else None)
         reason = self._abort_vertical(reason)
+        if action is not None and reason == 'vertical_stuck':
+            stats = self.auto_report['stats']
+            stats['stuck'] = stats.get('stuck', 0) + 1
         self._event(dict(event='aa_smooth_altitude_interrupted', at=self.clock.perf_counter(),
                          cursor=action['cursor'] if action else self.brain.cursor, reason=reason))
         detail = (ALTITUDE_INTERRUPTION_REASONS.get(reason) or self._ALTITUDE_MODE_REASONS.get(reason)
@@ -1504,6 +1889,10 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             self._vertical_failure('evidence_deadline')
         active = receipt.status == 'active' and receipt.down_confirmed and receipt.vertical_owned
         reason = self._live_vertical_evidence(now, st, age=4.)
+        if (reason == 'current_arrow_missing' and self._tick_arrow is not None
+                and self._tick_arrow.reason == 'vertical_heading_jump'
+                and (not active or (pause and self._control_frame_stamp > pause[0]))):
+            self._vertical_failure('arrow_conflict')
         if reason == 'current_arrow_missing' and active:
             if not pause:
                 return self._pause_vertical_arrow(now, st, action, receipt)
@@ -1521,7 +1910,7 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         if reason:
             self._vertical_failure('arrow_pause_rejected' if pause and reason == 'current_arrow_missing' else reason)
         if pause:
-            if abs(angle_diff(st.arrow_heading,action['last_arrow'][1])) > 35.:
+            if abs(angle_diff(st.arrow_heading, action['last_arrow'][1])) > self.VERTICAL_ARROW_GAP_DEG:
                 self._vertical_failure('arrow_conflict')
             if not active or pause[2] != self.brain.cursor:
                 self._vertical_failure('hold_not_owned')
@@ -1533,6 +1922,7 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             if not self.flight.vertical_arrow_pause(action['token'], receipt.direction_epoch, pause[1], recover=True):
                 self._vertical_failure('arrow_pause_deadline' if self.clock.monotonic() >= pause[1] else 'hold_not_owned')
             action['pause'] = None
+            self._renew_vertical_evidence(self.clock.perf_counter(), st)
             self._event(dict(event='aa_vertical_arrow_resume', at=now, cursor=action['cursor'], action_token=action['token'],
                              captured_at=self._control_frame_stamp))
         if active:
@@ -1566,23 +1956,24 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         action['record'].update(status='completed', actual_hold_seconds=receipt.held_seconds,
                                 release_confirmed=True, hold_receipt=asdict(receipt))
         index = action['cursor']
-        if self._terrain_alt is not None:
-            sign = 1.0 if action['seconds'] > 0 else -1.0
-            held_s = float(receipt.held_seconds) if (receipt.held_seconds is not None and receipt.held_seconds > 0) else abs(float(action['seconds']))
-            self._terrain_alt.on_smooth_vertical(sign * held_s, st.position)
-            self.auto_report['terrain_altitude_loop'] = self._terrain_alt.summary()
+        self._settle_vertical_height(action, self._paired_hold_seconds(action, receipt), st.position)
         is_terrain_boost = bool(action.get('is_terrain_boost'))
         if not is_terrain_boost:
             self.task._patrol_altitude_done.add(index)
-            action_id = self.route[index].get('_single_vertical_action')
+            split = action.get('departure_action')
+            action_id = split['action_id'] if split else self.route[index].get('_single_vertical_action')
             if action_id:
                 self.task._patrol_action_done.add(action_id)
                 self.task._patrol_action_unknown.discard(action_id)
-                self.report.setdefault('route_actions', []).append(dict(action_version=1, action_id=action_id,
-                    route_id=self.auto_report['route_id'], waypoint_id=self.route[index]['point_id'],
-                    waypoint_index=index, kind='ascend' if action['seconds'] > 0 else 'descend',
-                    seconds=abs(action['seconds']), status='completed', mode='smooth',
-                    hold_receipt=asdict(receipt), trigger='after_arrival_before_next_leg'))
+                if split:
+                    split.update(status='completed', mode='split', hold_receipt=asdict(receipt))
+                    self.auto_report['departure_clearance'].update(reason='completed', smooth_receipt=asdict(receipt))
+                else:
+                    self.report.setdefault('route_actions', []).append(dict(action_version=1, action_id=action_id,
+                        route_id=self.auto_report['route_id'], waypoint_id=self.route[index]['point_id'],
+                        waypoint_index=index, kind='ascend' if action['seconds'] > 0 else 'descend',
+                        seconds=abs(action['seconds']), status='completed', mode='smooth',
+                        hold_receipt=asdict(receipt), trigger='after_arrival_before_next_leg'))
             self.auto_report['stats']['actions'] += 1
         self._publish_deferred_passes(now)
         self._vertical = None
@@ -1608,7 +1999,36 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             return action.get('guard_failure', 'flight_guard')
         return receipt.safety_reason or 'hold_not_owned'
 
-    def _abort_vertical(self, reason):
+    @staticmethod
+    def _paired_hold_seconds(action, receipt):
+        paired = (
+            receipt is not None and receipt.action_token == action['token']
+            and receipt.direction_epoch == action.get('direction_epoch')
+            and receipt.requested_seconds == abs(action['seconds'])
+            and receipt.direction == ('ascend' if action['seconds'] > 0 else 'descend')
+            and receipt.status == 'ended' and receipt.down_confirmed and receipt.release_confirmed
+            and all(isinstance(v, (int, float)) and math.isfinite(v)
+                    for v in (receipt.pressed_at, receipt.released_at, receipt.held_seconds))
+            and receipt.released_at >= receipt.pressed_at and receipt.held_seconds >= 0
+            and math.isclose(receipt.held_seconds, receipt.released_at - receipt.pressed_at, abs_tol=1e-6)
+        )
+        return receipt.held_seconds if paired else None
+
+    def _settle_vertical_height(self, action, held, position=None):
+        """模型只结算同一动作已确认的持键时长；路线完成状态另由导航判定。"""
+        terrain = self._terrain_alt
+        record = action['record']
+        if terrain is None or not terrain.enabled or 'height_update' in record:
+            return
+        if held is not None:
+            terrain.on_smooth_vertical(held if action['seconds'] > 0 else -held, position)
+            record['height_update'] = 'paired_hold'
+        else:
+            terrain.end_vertical(unknown_height=True)
+            record['height_update'] = 'unconfirmed'
+        self.auto_report['terrain_altitude_loop'] = terrain.summary()
+
+    def _abort_vertical(self, reason, *, not_dispatched=False):
         action = getattr(self, '_vertical', None)
         if action is not None:
             # 硬看门狗可能先于主循环（drain/守卫/退出）松键，保留首个实际原因。
@@ -1631,22 +2051,37 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             self.flight.release_all()  # 硬中断只松键，不调用刹车或任何额外动作。
         finally:
             record = action['record']
-            record.update(status='interrupted', interruption_reason=reason)
+            record.update(status='interrupted', interruption_reason=reason, release_confirmed=False,
+                          actual_hold_seconds=None)
+            held = None
             try:
                 receipt = self.flight.vertical_hold_snapshot(action['token'])
                 if receipt is not None:
-                    record.update(hold_receipt=asdict(receipt), actual_hold_seconds=receipt.held_seconds,
-                                  release_confirmed=receipt.release_confirmed)
+                    held = self._paired_hold_seconds(action, receipt)
+                    record.update(hold_receipt=asdict(receipt), actual_hold_seconds=held,
+                                  release_confirmed=bool(receipt.release_confirmed
+                                      and receipt.action_token == action['token']
+                                      and receipt.direction_epoch == action.get('direction_epoch')))
             except Exception:
                 record['release_confirmed'] = False
-            if self._terrain_alt is not None:
-                self._terrain_alt.end_vertical()
+            if not_dispatched:
+                record['height_update'] = 'not_dispatched'
+            else:
+                # 前进受阻时，按键回执仍可计时，无法据此推算碰撞期间的垂向位移。
+                self._settle_vertical_height(action, None if reason == 'vertical_stuck' else held)
         return reason
 
     def run(self):
         try:
             result = super().run()
         except NavigationError as exc:
+            departure = self.auto_report.get('departure_clearance', {})
+            if (departure.get('effective') == 'split' and departure.get('receipt') is not None
+                    and departure.get('action_id') in getattr(self.task, '_patrol_action_unknown', ())
+                    and (not isinstance(exc, SmoothAltitudeInterrupted) or not exc.dispatched)):
+                # 批次按整个原始动作判断能否回传送点重试；只有前飞余量未按，停车前段已经按过。
+                raise SmoothAltitudeInterrupted(str(exc), reason=getattr(exc, 'reason', None), dispatched=True,
+                    release_confirmed=getattr(exc, 'release_confirmed', False)) from exc
             # 有些门控在升降轮询前抛错；退出已清理按键，仍不能回 TP 重放。
             if self._vertical_interrupted and not isinstance(exc, SmoothAltitudeInterrupted):
                 raise SmoothAltitudeInterrupted(str(exc)) from exc
@@ -1731,12 +2166,7 @@ class AAPatrolRunner(AutopilotPatrolRunner):
                 and self._stationary_reason(index) is None
                 and (entry.get('_actions_version') != 1 or entry.get('_single_vertical_action'))):
             st_now = self.est.state(self.clock.perf_counter())
-            defer_sec = planned_sec
-            if (self._terrain_alt is not None and self._terrain_alt.enabled
-                    and not getattr(self.task, '_patrol_recorded_path', False)):
-                defer_sec = self._terrain_alt.trim_waypoint_seconds(
-                    self.route, index, planned_sec, 'smooth', st_now.position)
-                self.auto_report['terrain_altitude_loop'] = self._terrain_alt.summary()
+            defer_sec = self._trim_smooth_seconds(index, planned_sec, st_now.position)
             if abs(defer_sec) < 0.25:
                 corner_deferred = True
                 self.task._patrol_altitude_done.add(index)
@@ -1970,7 +2400,9 @@ class AAPatrolRunner(AutopilotPatrolRunner):
 
     def _safety(self, now, st, cmd):
         coord = self._vertical_coord()
-        coord.check_deferred_safety(now, st, cmd)
+        stationary = coord.check_deferred_safety(now, st, cmd)
+        if stationary is not None:
+            return stationary
         if cmd.reason == 'rejoin_fresh_start' and self._envelope(st) != 'ok':
             self.act.release()
             raise NavigationError('接回起步未通过原安全包络，保持原游标停止')
@@ -1978,7 +2410,13 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             return cmd  # 准入已查过净空；不能用拒绝帧改写源证据墙。
         if coord.admit_and_check_active_safety(now, st, cmd):
             return cmd
-        return super()._safety(now, st, cmd)
+        safe = super()._safety(now, st, cmd)
+        if safe is not cmd and self._deferred_takeoff_climb is not None and coord.recovery_enabled():
+            # 基础包络/卡住保护也可能在本拍改成刹车、重锚或跳过。
+            stationary = coord.check_deferred_safety(now, st, safe)
+            if stationary is not None:
+                return stationary
+        return safe
 
     def _actuate(self, now, st, cmd):
         if getattr(self,'_rejoin_ready',None) is not None:
@@ -2177,6 +2615,13 @@ class AAPatrolRunner(AutopilotPatrolRunner):
     def _release(self, now, reason):
         if getattr(self, '_vertical', None) or getattr(self, '_vertical_queue', None):
             self._vertical_failure(reason)
+        if (reason == 'frame_miss' and self._deferred_takeoff_climb is not None
+                and self._vertical_coord().recovery_enabled()
+                and self.brain.phase in (ALIGN, 'pivot', CRUISE)):
+            super()._release(now, reason)
+            released = self.clock.perf_counter()
+            self._vertical_coord().begin_stopped_recovery(released, self.est.state(released), reason)
+            return
         if self._ordinary_rejoin_enabled() and reason in ('frame_miss','guard_stale','aa_renewal_stale'):
             self._request_stopped_rejoin(now,reason)
         return super()._release(now, reason)
@@ -2384,6 +2829,9 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         self._visit_flushed_at = now
 
     def _halt(self):
+        if getattr(self, '_anchored_terrain', None) is not None:
+            self._anchored_terrain = TerrainEvidence()
+            self._anchored_frame = None
         if self._shadow is not None:
             self.act.release()
             self._pause_shadow()

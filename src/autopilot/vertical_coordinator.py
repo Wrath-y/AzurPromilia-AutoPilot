@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 
+from src.map.patrol_recovery import FailureCode
 from .brain import ALIGN, CRUISE, Command
 from .guidance import stop_distance
 
@@ -47,6 +48,42 @@ class MobileVerticalCoordinator:
         if deadline is None:
             return False
         return float(actual) >= deadline
+
+    def recovery_enabled(self):
+        r = self.r
+        return (getattr(r, 'experiment_selection', {}).get('deferred_altitude_recovery') == 'same_leg_once'
+                and r._continuous_turn and not getattr(r.task, '_patrol_recorded_path', False))
+
+    def close_deferred(self, st, cmd=None):
+        r = self.r
+        if cmd and cmd.brake and r.act.holding:
+            released_at = r.clock.perf_counter()
+            tapped = r.act.brake()
+            if tapped and r.est is not None and hasattr(r.est, 'on_brake'):
+                r.est.on_brake(released_at, getattr(r, 'brake_seconds', 0.12) + 0.06)
+        r._queue_deferred_climb(st)
+        recovery = getattr(r.brain, '_reconfirm', None) or {}
+        missing_position = (cmd and cmd.route_failure == FailureCode.RECONFIRM_TIMEOUT
+                            and recovery.get('diagnostics', {}).get('fix_count') == 0)
+        r._vertical_failure('deferred_pivot_position_missing' if missing_position else 'deferred_smooth_window_ended')
+
+    def begin_stopped_recovery(self, now, st, reason):
+        """只在原航段原地取证；不交给可移动或可改写航段的重锚流程。"""
+        r = self.r
+        brain = r.brain
+        deferred = r._deferred_takeoff_climb
+        target = deferred.get('target_cursor', deferred['index'] + 1)
+        if (brain.cursor != target or brain.target is None or self.past_brake_boundary(now, st, target)
+                or 'recover_until' in deferred or brain._retry_used or brain._recovery_deadline is not None
+                or r._vertical or r._vertical_queue or r._vertical_interrupted
+                or r.act.cancelled() or not r.act.keys_released() or st.holding
+                or st.last_fix_at is None or not 0 <= now - st.last_fix_at <= r.bcfg.lost_fix_age_s
+                or not all(math.isfinite(v) for v in (*st.position, st.position_sigma)) or brain._lost(now, st)):
+            self.close_deferred(st)
+        brain.begin_stationary_reconfirm(now, st, deferred_altitude=True)
+        deferred.update(recover_started=now, recover_until=brain._recovery_deadline, recovery_leg=brain.leg(target))
+        r._event(dict(event='aa_deferred_altitude_reconfirm', at=now, cursor=target, reason=reason,
+                      deadline=brain._reconfirm['deadline'], hard_deadline=brain._recovery_deadline))
 
     def build_active_guard(self, action, pre_brake_deadline=None):
         """Unified lock-level & watchdog guard shared by all 4 mobile vertical paths."""
@@ -87,17 +124,29 @@ class MobileVerticalCoordinator:
             and wp is not None
             and not past_boundary
         )
+        recovering = 'recover_until' in deferred
+        if recovering and (now >= deferred['recover_until'] or r.brain.cursor != target_cursor or past_boundary
+                           or r.brain.leg(target_cursor) != deferred['recovery_leg']):
+            self.close_deferred(st, cmd)
+        if recovering and not st.holding and not cmd.request and (cmd.hold or cmd.yaw_pixels):
+            if r._envelope(st) != 'ok':
+                self.close_deferred(st, cmd)
+            world = r._world_airborne()
+            if (world is None or world.stamp <= deferred['recover_started']
+                    or not r._current_arrow(now, st)):
+                return Command()
+        if self.recovery_enabled() and wp is not None and r.brain.cursor == target_cursor and not past_boundary:
+            if cmd.request == 'anchor' and cmd.reason == 'stuck' and r.brain.phase == 'anchor':
+                self.begin_stopped_recovery(now, st, 'stuck')
+                return Command()
+            if (not recovering and not cmd.request and r.brain.phase in ('stopping', 'stopped')
+                    and r.brain._after_stop == 'anchor' and stop_reason == 'stuck'):
+                return  # 先完成原来的刹车和停稳，再在收到重锚请求时取证。
         if (r.brain.cursor != target_cursor
                 or past_boundary
                 or (r.brain.phase not in (ALIGN, 'pivot', CRUISE) and not same_leg_realign)
                 or cmd.request):
-            if cmd.brake and r.act.holding:
-                released_at = r.clock.perf_counter()
-                tapped = r.act.brake()
-                if tapped and r.est is not None and hasattr(r.est, 'on_brake'):
-                    r.est.on_brake(released_at, getattr(r, 'brake_seconds', 0.12) + 0.06)
-            r._queue_deferred_climb(st)
-            r._vertical_failure('deferred_smooth_window_ended')
+            self.close_deferred(st, cmd)
 
     def admit_and_check_active_safety(self, now, st, cmd):
         """Path 1 & Path 4 safety gate: admit transit offer and verify active/queued vertical hold."""
@@ -136,14 +185,16 @@ class MobileVerticalCoordinator:
                 and st.hold_seconds >= 0.6 and st.speed >= 3.0 * r.units):
             return False
         actual = r.clock.perf_counter()
-        if self.past_brake_boundary(actual, st, target_cursor):
-            r._queue_deferred_climb(st)
-            r._vertical_failure('deferred_smooth_window_ended')
+        recovery_deadline = deferred.get('recover_until', math.inf)
+        if actual >= recovery_deadline or self.past_brake_boundary(actual, st, target_cursor):
+            self.close_deferred(st)
         continuation = replace(cmd, continue_only=True, yaw_pixels=0)
         if (r._live_vertical_evidence(actual, st, age=4.) is None
                 and r._vertical_path_block(actual, st, r._vertical_source_deadline(st),
                                            cmd=continuation) is None):
             brake_dl = self.brake_deadline(st, target_cursor)
+            if recovery_deadline < math.inf:
+                brake_dl = min(brake_dl if brake_dl is not None else math.inf, recovery_deadline)
             r._queue_deferred_climb(st)
             if r._vertical_queue and brake_dl is not None:
                 r._vertical_queue[-1]['pre_dispatch_brake_deadline'] = brake_dl
@@ -170,12 +221,12 @@ class MobileVerticalCoordinator:
         if hit is None:
             return False
         boost_s, clearance_m, ahead_g = hit
+        r.auto_report['terrain_altitude_loop'] = r._terrain_alt.summary()
         continuation = Command(hold=True, continue_only=True)
         if (not r._room(st, r.brain.cursor, boost_s + 0.35)
                 or r._vertical_path_block(actual, st, r._vertical_source_deadline(st),
                                           cmd=continuation) is not None):
             return False
-        r.auto_report['terrain_altitude_loop'] = r._terrain_alt.summary()
         r.task.log_info(
             f"3D 地形闭环前瞻净空 {clearance_m:.1f}m < 12m（前方地表 {ahead_g:.1f}m），自动边飞边补升 {boost_s:.1f}s",
             notify=True,
@@ -190,6 +241,8 @@ class MobileVerticalCoordinator:
             epoch=r.act.stats['holds'],
             max_seconds=r.flight.MAX_ROUTE_VERTICAL_HOLD_SECONDS,
             is_terrain_boost=True,
+            clearance_m=clearance_m,
+            ahead_ground_z=ahead_g,
         )
         if brake_dl is not None:
             offer['pre_dispatch_brake_deadline'] = brake_dl

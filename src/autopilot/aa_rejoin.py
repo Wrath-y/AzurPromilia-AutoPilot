@@ -8,6 +8,7 @@ from src.map.input_timeline import require
 from src.map.wasd_navigation import NavigationError
 from .geometry import angle_diff
 from .guidance import project
+from .obstacle_escape import ObstacleEscapeDenied, clear_once
 from .stopped_rejoin import rejoin_route, MAX_REJOIN_SECONDS, MAX_TOTAL_SECONDS, MIN_RETRY_PROGRESS_M
 
 
@@ -206,8 +207,10 @@ class AAObserver:
     def accept(self, fix):
         self.accepted = fix
 
-    def observe_rejoin(self, *, expanded):
+    def observe_rejoin(self, *, expanded, clearance=False):
         r = self.r
+        if clearance:
+            self.escape_direction = None
         r._check_context()
         r._check_experiments()
         r.task._patrol_budget()
@@ -215,6 +218,8 @@ class AAObserver:
         require(not expanded or r.act.keys_released(), '扩大搜索前必须确认所有按键已松开')
         frame, stamp = r._capture(r.clock.perf_counter())
         if frame is None:
+            return None
+        if stamp <= getattr(self, 'after_vertical', -math.inf):
             return None
         r._control_frame_stamp = stamp
         meta = r.task.metadata_for_frame(frame)
@@ -248,7 +253,11 @@ class AAObserver:
                 elif now_obs - self.arrow_miss_since >= 1.5:
                     raise RuntimeError('arrow_occluded_stationary')
         # guard 与位置都使用本帧；耗时后仍必须满足普通 .3s 期限。
-        return observation(r,fix,meta.sequence,arrow,stamp,token=self.token)
+        observed = observation(r,fix,meta.sequence,arrow,stamp,token=self.token)
+        if clearance and observed is not None and r.clock.perf_counter() < observed.expires:
+            from .canopy_clearance import escape_direction
+            self.escape_direction = escape_direction(frame)
+        return observed
 
 
 class FrozenLeg:
@@ -290,8 +299,14 @@ def perform(r, base, reason, *, started_at=None):
     plan = FrozenLeg(r,base)
     report = r.auto_report.setdefault('stopped_recovery', dict(attempts=[],spent_seconds=0.,last_resume=None))
     last = report['last_resume']
-    require(report['spent_seconds'] < MAX_TOTAL_SECONDS and
-            (last is None or last[0] != r.brain.cursor or plan.distance-last[1] >= MIN_RETRY_PROGRESS_M*r.units),
+    repeated = last is not None and last[0] == r.brain.cursor and plan.distance-last[1] < MIN_RETRY_PROGRESS_M*r.units
+    previous = report['attempts'][-1] if report['attempts'] else {}
+    escape = (repeated and reason == 'stuck' and previous.get('state') == 'ready'
+              and previous.get('reason') == 'stuck' and previous.get('cursor') == r.brain.cursor
+              and previous.get('resumed_at') == r._resumed_at and 'obstacle_escape' not in report
+              and getattr(r,'experiment_selection',{}).get('stopped_obstacle_clearance') == 'visual_once'
+              and r._ordinary_rejoin_enabled() and r.backend == 'sift')
+    require(report['spent_seconds'] < MAX_TOTAL_SECONDS and (not repeated or escape),
             '原航段尚未取得足够实测进展，不反复停车接回')
     until = min(begun+MAX_REJOIN_SECONDS,begun+MAX_TOTAL_SECONDS-report['spent_seconds'],
                 getattr(r.task,'_patrol_deadline',math.inf))
@@ -301,6 +316,9 @@ def perform(r, base, reason, *, started_at=None):
     if r.brain._recovery_deadline is not None:
         until = min(until,r.brain._recovery_deadline)
     row = dict(reason=reason,cursor=r.brain.cursor,version='shared-stopped-rejoin-v66')
+    if escape:
+        maneuver = report['obstacle_escape'] = dict(state='checking', cursor=r.brain.cursor,
+            direction=None, receipt=None, observations=[], until=until, previous_ready=previous['ready_at'])
     report['attempts'].append(row)
     observer = AAObserver(r,token,until,base)
     old = AAOwner(observer,observer.allowed,until,clock=clock)
@@ -309,10 +327,12 @@ def perform(r, base, reason, *, started_at=None):
         # 保留原报告/感知暂停屏障；截止从停车请求计起，不从屏障结束后重计。
         r._halt()
         require(clock() < until and observer.allowed(), '停车屏障超时或运行已改变')
+        if escape:
+            clear_once(r,plan,observer,maneuver)
         result = rejoin_route(plan,plan,old,observer,base,base,phase='air',next_action=0,
             cutoff=until,units=r.units,record=row,clock=clock,wait=r.clock.sleep,watch=False,
             owner_factory=AAOwner,source='sift',ready_without_w=True,
-            allow_align_resume=True)
+            allow_align_resume=True, max_cross_track_m=8. if escape else 15.)
         require(r.brain.cursor == cursor and r.brain._leg_start == legs and r.act.keys_released(),
                 '停车接回改变了原游标或仍有按键')
         fix = result.fix
@@ -333,12 +353,21 @@ def perform(r, base, reason, *, started_at=None):
         r._blind = None
         r._stage = None
         r._resume()
+        row['resumed_at'] = r._resumed_at
         r._rejoin_ready = dict(cursor=cursor,until=until,after=r._resumed_at,aim=row['aim'],
                                needs_align=bool(row.get('needs_align')))
-        report['last_resume'] = (cursor,result.distance)
+        if escape:
+            r._rejoin_ready['obstacle_escape'] = True
+            maneuver.update(state='reconfirmed', reconfirmed_frame=fix.frame_seq)
+        else:
+            report['last_resume'] = (cursor,result.distance)
         r._event(dict(event='aa_rejoin_ready',at=clock(),cursor=cursor,source_at=fix.stamp,
                       until=until,frame_seq=fix.frame_seq,needs_align=bool(row.get('needs_align'))))
     except Exception as exc:
+        if escape:
+            maneuver.update(state='failed', reason=str(exc))
+            row.update(state='failed', failure_reason=str(exc))
+            raise ObstacleEscapeDenied(f'普通导航同航段脱困停止：{exc}') from exc
         # 仅在真正因箭头/朝向读取超时（非持键续期或执行器确认异常）且未处于冷却/同航段重复触发时，
         # 轻挪 0.4s（约 6~8m）脱离遮挡区并用两点位移确认朝向，彻底杜绝反复盲飞乱窜。
         exc_msg = str(exc or '')

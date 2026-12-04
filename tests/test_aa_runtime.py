@@ -104,6 +104,7 @@ class AARuntimeTests(unittest.TestCase):
         self.assertNotIn('smooth_altitude', aa.experiment_selection)
         self.assertNotIn('smooth_altitude', aa.auto_report['live_modules'])
         self.assertEqual(next(m for m in frozen['modules'] if m['module_id']=='scale_retry')['effective'], 'off')
+        self.assertEqual(next(m for m in frozen['modules'] if m['module_id']=='pivot_fix_window')['effective'], 'bounded')
         self.assertEqual(aa.experiment_selection,experiments.selection({}))
         self.assertIn('report=async',aa.auto_report['implementation'])
         task.config[experiments.HOLD_KEY]='legacy'
@@ -116,9 +117,24 @@ class AARuntimeTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             aa.experiment_selection['hold']='legacy'
 
+    def test_queued_trim_reports_selected_version_only_with_applicable_terrain(self):
+        route = [fixtures.wp('tp', 0, 0), fixtures.wp('end', 40, 0)]
+        aa, task, _, _ = self.aa(route, config={experiments.QUEUED_TERRAIN_TRIM_KEY: 'authored'})
+        row = next(m for m in aa.report['experiments']['modules'] if m['module_id'] == 'queued_terrain_trim')
+        self.assertEqual((row['requested'], row['effective']), ('authored', 'not_applicable'))
+        aa._terrain_alt = SimpleNamespace(enabled=True)
+        for recorded, expected in ((False, 'authored'), (True, 'not_applicable')):
+            task._patrol_recorded_path = recorded
+            aa._report_terrain_trim_selection()
+            self.assertEqual(row['effective'], expected)
+            self.assertEqual(aa.auto_report['live_modules']['queued_terrain_trim'], expected)
+            self.assertIn(f'queued_terrain_trim={expected}', aa.report['implementation'])
+
     def test_turn_legacy_and_hold_legacy_are_independent(self):
         route=[fixtures.wp('tp',0,0),fixtures.wp('end',40,0)]
         aa,_,_,_=self.aa(route,config={experiments.TURN_KEY:'legacy'})
+        self.assertEqual(aa.auto_report['live_modules']['pivot_fix_window'], 'not_applicable')
+        self.assertEqual(aa.auto_report['live_modules']['stopped_obstacle_clearance'], 'not_applicable')
         aa._start((0.,0.),1.,(0.,0.))
         try:
             self.assertIs(type(aa.brain),Brain)
