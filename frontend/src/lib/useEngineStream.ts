@@ -43,7 +43,11 @@ export function useEngineStream() {
             realTaskSeen = true
             void refreshConfigSchema(qc)
           }
-        } else if (msg.type === 'boot') setBoot(msg.stage, msg.error)
+        } else if (msg.type === 'boot') {
+          setBoot(msg.stage, msg.error)
+        } else if (msg.type === 'config_changed') {
+          void refreshConfigSchema(qc)
+        }
       }
       active.onclose = () => {
         if (disposed || socket !== active) return

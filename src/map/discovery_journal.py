@@ -1289,13 +1289,18 @@ class DiscoveryJournal:
                             pixel_offset=(ox, oy),
                             bearing_deg=bearing,
                         )
-                        recs = self.sightings.record(frame, [obs], pose=pose, timestamp=stamp,
-                                                     pose_error=pose_error, pose_verified=verified)
-                        for rec in (recs or ()):
-                            if isinstance(rec, dict):
+                        # 走现有的 observe 通道，才能复用坐标门控、截图与落盘；
+                        # 以前调用的 record() 在本类不存在，异常被吞掉导致疑似记录从未保存。
+                        self.sightings.observe([obs], frame, pose=pose, pose_error=pose_error,
+                                               pose_verified=verified, timestamp=stamp,
+                                               world_visible=True, confirmed=False, persist=False)
+                        for rec in reversed(getattr(self.sightings, 'records', ())):
+                            if (rec.get('last_seen') == stamp
+                                    and tuple((rec.get('icon') or {}).get('center', ())) == tuple(obs.center)):
                                 rec['classification'] = 'special_kibo_suspected'
                                 rec['suspected'] = True
                                 rec['suspected_reason'] = 'cnn_borderline'
+                                break
                     except Exception:
                         pass
         # 闪烁但未被 CNN 归类为蛋/特殊的中性光斑：同位置出现 >=2 次（0.3s~3.5s）且附近无已确认/疑似/近期蛋目标时，记为 unknown_flashing（地图显示圈+问号）
@@ -1332,12 +1337,15 @@ class DiscoveryJournal:
                                 pixel_offset=(ox, oy),
                                 bearing_deg=bearing,
                             )
-                            recs = self.sightings.record(frame, [obs], pose=pose, timestamp=stamp,
-                                                         pose_error=pose_error, pose_verified=verified)
-                            for rec in (recs or ()):
-                                if isinstance(rec, dict):
+                            self.sightings.observe([obs], frame, pose=pose, pose_error=pose_error,
+                                                   pose_verified=verified, timestamp=stamp,
+                                                   world_visible=True, confirmed=False, persist=False)
+                            for rec in reversed(getattr(self.sightings, 'records', ())):
+                                if (rec.get('last_seen') == stamp
+                                        and tuple((rec.get('icon') or {}).get('center', ())) == tuple(obs.center)):
                                     rec['classification'] = 'unknown_flashing'
                                     rec['suspected'] = True
+                                    break
                         except Exception:
                             pass
         # 共享模块自己保有限轨迹；适配历史也不能无限累计。

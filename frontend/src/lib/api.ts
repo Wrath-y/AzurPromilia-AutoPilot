@@ -105,8 +105,9 @@ export const api = {
   resourceSetup: () => get<ResourceSetupStatus>('/api/setup/resources'),
   resourceSetupStart: (packageIds: string[], source?: string) => post<ResourceSetupStatus>('/api/setup/resources/start', source ? { package_ids: packageIds, source } : { package_ids: packageIds }),
   resourceSetupCancel: () => post<ResourceSetupStatus>('/api/setup/resources/cancel'),
+  windowState: () => get<{ ok: boolean; maximized: boolean; error?: string }>('/api/native/window'),
   windowCommand: (action: 'minimize' | 'maximize' | 'close' | 'drag') =>
-    post<{ ok: boolean; maximized: boolean }>(`/api/native/window/${action}`),
+    post<{ ok: boolean; maximized: boolean; error?: string }>(`/api/native/window/${action}`),
   logs: () =>
     get<{ ok: boolean; data: { text: string; note?: string; truncated?: boolean } }>('/api/logs').then(
       (result) => result.data,

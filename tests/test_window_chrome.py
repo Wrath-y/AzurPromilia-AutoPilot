@@ -36,6 +36,13 @@ class WindowChromeContracts(unittest.TestCase):
         self.chrome.command('maximize');self.window.restore.assert_called_once()
         self.window.events.restored.emit();self.assertFalse(self.chrome.maximized)
 
+    def test_maximize_toggles_without_host_events(self):
+        # 无边框窗口可能不派发 maximized/restored：按钮再次点击仍须还原。
+        self.assertEqual(self.chrome.command('maximize'),{'ok':True,'maximized':True})
+        self.assertEqual(self.chrome.command('maximize'),{'ok':True,'maximized':False})
+        self.window.maximize.assert_called_once();self.window.restore.assert_called_once()
+        self.assertEqual(self.chrome.state(),{'ok':True,'maximized':False})
+
     def test_unknown_action_is_rejected(self):
         with self.assertRaises(ValueError):self.chrome.command('execute')
         self.window.destroy.assert_not_called()
@@ -44,8 +51,10 @@ class WindowChromeContracts(unittest.TestCase):
         with TemporaryDirectory() as directory:
             api=Api(MockRuntime(),Path(directory),readonly=True)
             self.assertFalse(api.window_command('close')['ok'])
+            self.assertFalse(api.window_state()['ok'])
             api.desktop_chrome=self.chrome
             self.assertTrue(api.window_command('minimize')['ok'])
+            self.assertEqual(api.window_state(),{'ok':True,'maximized':False})
 
     def test_host_uses_frameless_without_dragging_map(self):
         text=(Path(__file__).resolve().parents[1]/'app_desktop.py').read_text(encoding='utf-8')

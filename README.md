@@ -64,6 +64,14 @@ uv sync --locked
 - 默认以演示模式启动（不连接游戏）。
 - 实机运行请以管理员权限添加 `--real` 参数启动，并按上方说明准备好大地图底图。
 
+### 本机 Agent 巡航接口
+
+启动 APAP 时用 `--port` 指定固定端口，并在启动环境中设置 `KIBO_TOKEN`。Agent 连接同一台机器的 `http://127.0.0.1:<端口>`，写请求携带 `X-Kibo-Token` 请求头。工具定义见 `/openapi.json`。
+
+1. 用 `GET /api/maps` 获取地图 ID，再用 `GET /api/maps/{mid}/routes` 查询对应的路线 ID。
+2. 调用 `POST /api/maps/{mid}/patrol/selection`，传入 `{"route_ids": ["路线ID"]}`，一次设定执行地图和勾选路线。
+3. 确认 `GET /api/gates` 返回的各项检查通过，再用相同地图和路线列表调用 `POST /api/maps/{mid}/patrol/start`。两个接口都要求至少传一条路线。启动成功表示引擎接受请求，实际进度可用 `GET /api/snapshot` 查询。如需停止，调用 `POST /api/engine/stop`。
+
 ---
 
 ## 💬 交流与反馈

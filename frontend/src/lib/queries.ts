@@ -262,7 +262,24 @@ export function useResourceSetupCancel() {
 
 export const useLogs = (enabled: boolean) =>
   useQuery({ queryKey: ['logs'], queryFn: api.logs, enabled, refetchInterval: enabled ? 2_000 : false, retry: false })
-export const useWindowCommand = () => useMutation({ mutationKey: ['desktop-window'], mutationFn: api.windowCommand })
+export const useWindowState = (enabled = true) => useQuery({
+  queryKey: ['desktop-window-state'],
+  queryFn: api.windowState,
+  enabled,
+  staleTime: Infinity,
+})
+
+/** 窗口命令的返回值即新状态；同步写回查询缓存，让按钮图标和提示立即切换。 */
+export const useWindowCommand = () => {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationKey: ['desktop-window'],
+    mutationFn: api.windowCommand,
+    onSuccess: (result) => {
+      if (result.ok) queryClient.setQueryData(['desktop-window-state'], { ok: true, maximized: result.maximized })
+    },
+  })
+}
 
 export const useOpenOutput = () => useMutation({ mutationFn: api.openOutput })
 

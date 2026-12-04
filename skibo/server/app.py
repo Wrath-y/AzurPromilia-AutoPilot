@@ -18,8 +18,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
-from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Request, Security, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.security import APIKeyHeader
 import mimetypes
 from fastapi.staticfiles import StaticFiles
 
@@ -29,7 +30,7 @@ mimetypes.add_type('application/javascript', '.mjs')
 mimetypes.add_type('text/css', '.css')
 mimetypes.add_type('image/svg+xml', '.svg')
 mimetypes.add_type('application/wasm', '.wasm')
-from pydantic import BaseModel, StrictBool, StrictInt, StrictStr, model_validator
+from pydantic import BaseModel, Field, StrictBool, StrictInt, StrictStr, model_validator
 
 from skibo.server.events import EventHub
 from skibo.server.api import DESKTOP_LAYERS, RAINBOW, Api
@@ -40,6 +41,7 @@ from src.map.map_upload import MAX_MAP_REQUEST
 
 ALLOWED_HOSTS = {'127.0.0.1', 'localhost'}
 TOKEN_HEADER = 'x-kibo-token'
+PATROL_TOKEN = Security(APIKeyHeader(name=TOKEN_HEADER, scheme_name='KiboToken'))
 
 
 class EngineCommandBody(BaseModel):
@@ -114,6 +116,10 @@ class ConfigSetBody(BaseModel):
 
 class ConfigResetBody(BaseModel):
     key: str | None = None
+
+
+class PatrolSelectionBody(BaseModel):
+    route_ids: list[StrictStr] = Field(min_length=1)
 
 
 class TakeoffConfirmBody(BaseModel):
@@ -602,6 +608,22 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
     def routes(mid: str):
         return _route_call(api.route_store, mid)
 
+    @app.post('/api/maps/{mid}/patrol/selection', operation_id='select_patrol_routes', dependencies=[PATROL_TOKEN])
+    def select_patrol_routes(mid: str, body: PatrolSelectionBody):
+        """设定执行地图并保存选中的巡航路线。"""
+        result = api.config_set('地图', mid, patrol_routes=body.route_ids)
+        if result['ok']:
+            hub.publish({'type': 'config_changed'})
+        return JSONResponse(jsonable(result), 200 if result['ok'] else 400)
+
+    @app.post('/api/maps/{mid}/patrol/start', operation_id='start_patrol_routes', dependencies=[PATROL_TOKEN])
+    def start_patrol_routes(mid: str, body: PatrolSelectionBody):
+        """启动与当前选择一致的航点位巡航。"""
+        result = api.command('start', expected_patrol=(mid, body.route_ids))
+        hub.publish({'type': 'config_changed'})
+        result['snapshot'] = runtime.snapshot()
+        return JSONResponse(jsonable(result), 200 if result['ok'] else 400)
+
     @app.post('/api/maps/{mid}/routes')
     def save_routes(mid: str, body: RouteSaveBody):
         return _route_call(api.save_routes, mid, body.route, body.activate)
@@ -771,6 +793,10 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
     @app.get('/api/logs')
     def logs():
         return _ok(api.logs())
+
+    @app.get('/api/native/window')
+    def window_state():
+        return _ok(api.window_state())
 
     @app.post('/api/native/window/{action}')
     def window_command(action: str):

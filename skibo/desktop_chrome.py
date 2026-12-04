@@ -19,6 +19,9 @@ class DesktopChrome:
     def _restored(self, *_args):
         self.maximized = False
 
+    def state(self):
+        return {'ok': True, 'maximized': bool(self.maximized)}
+
     def _start_native_drag(self):
         """使用 Windows 原生 WM_NCLBUTTONDOWN(HTCAPTION) 拖动窗口，绕开 pywebview JS 拖动状态卡死。"""
         if sys.platform != 'win32':
@@ -54,8 +57,12 @@ class DesktopChrome:
     def command(self, action):
         if action == 'minimize':self.window.minimize()
         elif action == 'maximize':
-            if self.maximized:self.window.restore()
-            else:self.window.maximize()
+            # 无边框窗口上 maximized/restored 事件可能不派发；不能只靠事件记录状态，
+            # 否则再次点击仍会执行“最大化”，按钮看着没有变化。按当前状态显式切换并乐观记录。
+            target = not self.maximized
+            if target:self.window.maximize()
+            else:self.window.restore()
+            self.maximized = target
         elif action == 'close':self.window.destroy()
         elif action == 'drag':self._start_native_drag()
         else:raise ValueError('未知窗口操作')

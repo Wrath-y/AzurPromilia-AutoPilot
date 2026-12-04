@@ -629,6 +629,20 @@ def _rough_estimate(record, units):
     bearing = icon.get('bearing_deg')
     if not finite_number(bearing):
         bearing = record.get('bearing_deg')
+    # 顶层位姿只保留最近一帧，最后一帧可能没有可用位姿；方位轨迹里仍有同源历史位姿可用。
+    track_dist = None
+    if pose is None and isinstance(record.get('bearing_track'), list):
+        for entry in reversed(record['bearing_track']):
+            if not isinstance(entry, dict):
+                continue
+            candidate = xy(entry.get('player_pose'))
+            if candidate is None:
+                continue
+            pose = candidate
+            if finite_number(entry.get('bearing_deg')):
+                bearing = entry.get('bearing_deg')
+            track_dist = entry.get('apparent_m')
+            break
     # 1. 优先取记录内已算出的未验证世界坐标估计
     for key in ('coordinate_anchor', 'best_interior_estimate'):
         sub = mapping(record.get(key))
@@ -662,6 +676,10 @@ def _rough_estimate(record, units):
                     cand_m = d_px * rad_m / eff_r
                     if 1.0 <= cand_m <= 60.0:
                         dist_m = cand_m
+        if not (finite_number(dist_m) and 1.0 <= dist_m <= 400.0):
+            dist_m = track_dist
+        if not (finite_number(dist_m) and 1.0 <= dist_m <= 400.0):
+            dist_m = record.get('apparent_distance_m')
         if not (finite_number(dist_m) and 1.0 <= dist_m <= 400.0):
             dist_m = 60.0
         rad = math.radians(float(bearing))

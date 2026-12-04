@@ -944,7 +944,12 @@ class Api:
             raise ValueError('任务地图不可用，请选择已加载的地图')
         return matches[0]
 
-    def config_set(self, key: str, value) -> dict:
+    def _validate_patrol_routes(self, mid, route_ids):
+        options = {route['id'] for route in self._vd().route_store_state(mid)['routes']}
+        if not isinstance(route_ids, list) or any(not isinstance(rid, str) or rid not in options for rid in route_ids):
+            raise ValueError('巡航航线必须是当前地图内的航线ID列表')
+
+    def config_set(self, key: str, value, *, patrol_routes=None) -> dict:
         if error := self._config_write_error():
             return {'ok': False, 'error': error}
         task = self._task()
@@ -967,7 +972,10 @@ class Api:
                         previous_mid, _ = self._resolve_task_map(current.get('地图'))
                     except ValueError:
                         pass
-                    if '巡航航线' in task.default_config and mid != previous_mid:
+                    if patrol_routes is not None:
+                        self._validate_patrol_routes(mid, patrol_routes)
+                        patch['巡航航线'] = patrol_routes
+                    elif '巡航航线' in task.default_config and mid != previous_mid:
                         patch['巡航航线'] = list(self._route_selections.get(mid, []))
                     preference = self._exploration_preference(current, mid)
                     if mid != previous_mid:
@@ -1003,9 +1011,7 @@ class Api:
                         raise ValueError('航线失败处理必须选择三种策略之一')
                 elif key == '巡航航线':
                     mid, _ = self._resolve_task_map(current.get('地图'))
-                    options = {r['id'] for r in self._vd().route_store_state(mid)['routes']}
-                    if not isinstance(value, list) or any(not isinstance(rid, str) or rid not in options for rid in value):
-                        raise ValueError('巡航航线必须是当前地图内的航线ID列表')
+                    self._validate_patrol_routes(mid, value)
                 elif key == PIVOT_TAP_SCALE_CONFIG_KEY:
                     if (type(value) not in (int, float) or not 0.60 <= value <= 1.60
                             or not math.isfinite(value)):
@@ -2072,7 +2078,8 @@ class Api:
         return service is not None and service.status()['status'] in ('running', 'cancelling')
 
     def command(self, action: str, *, allowed=None, expected_perception=None, recovery_token=None,
-                mode=None, map_id=None, route_id=None, launch_token=None) -> dict:
+                mode=None, map_id=None, route_id=None, launch_token=None,
+                expected_patrol: tuple[str, list[str]] | None = None) -> dict:
         recorded_start = any(value is not None for value in (mode, map_id, route_id, launch_token))
         if recorded_start and (action != 'start' or mode != RECORDED_FOLLOW_MODE or recovery_token is not None
                 or not all(isinstance(value, str) and value for value in (map_id, route_id, launch_token))
@@ -2159,6 +2166,23 @@ class Api:
                     start_state = self.runtime.snapshot()
                     task = self._task()
                     current = deepcopy(self._current_config(task, getattr(task, 'default_config', {}))) if task else None
+                    if expected_patrol is not None:
+                        if current is None:
+                            raise ValueError('任务元数据未就绪')
+                        if any(start_state.get(key) for key in ('paused', 'preparing', 'running', 'enabled')):
+                            raise ValueError('巡航已启动，请先结束当前任务')
+                        mid, route_ids = expected_patrol
+                        current_mid, _ = self._resolve_task_map(current['地图'])
+                        if (current_mid, current['巡航航线']) != expected_patrol:
+                            raise ValueError('执行地图或路线选择已变化，请重新选择')
+                        if (current['运行模式'], current['扫描方式']) != ('全地图巡航', '航点位巡航'):
+                            raise ValueError('请先将任务设为全地图的航点位巡航模式')
+                        self._validate_patrol_routes(mid, route_ids)
+                        if current[SCHEME_CONFIG_KEY] == SCHEME_DEFAULT and current['校准策略'] != '大地图+小地图':
+                            calibration = self.config_set('校准策略', '大地图+小地图')
+                            if not calibration['ok']:
+                                return calibration
+                            current['校准策略'] = calibration['value']
                 if recovery_token is not None:
                     prepare_recovery = getattr(self.runtime, 'prepare_recovery', None)
                     if (not callable(prepare_recovery) or getattr(self.runtime, 'simulate', False)
@@ -2220,7 +2244,8 @@ class Api:
                     if allowed is not None and not allowed():
                         return {'ok': False, 'error': '操作已取消'}
                     snapshot = self.runtime.snapshot()
-                    if snapshot.get('preparing') or (not snapshot.get('paused') and (snapshot.get('running') or snapshot.get('enabled'))):
+                    if (snapshot.get('preparing') or (expected_patrol is not None and snapshot.get('paused'))
+                            or (not snapshot.get('paused') and (snapshot.get('running') or snapshot.get('enabled')))):
                         return {'ok': False, 'error': '巡航已启动，请先结束当前任务'}
                 if action == 'start' and not snapshot.get('paused'):
                     task = self._task()
@@ -2307,6 +2332,12 @@ class Api:
         store = self._gather_store()
         store.clear_records()
         return {'ok': True, 'summary': store.summary()}
+
+    def window_state(self):
+        """原生窗口当前是否最大化；浏览器/无桌面宿主明确返回没有窗口。"""
+        if self.desktop_chrome is None:
+            return {'ok': False, 'maximized': False, 'error': '当前为浏览器页面，没有原生窗口'}
+        return self.desktop_chrome.state()
 
     def window_command(self, action):
         if self.desktop_chrome is None:

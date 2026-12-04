@@ -119,7 +119,7 @@ export interface LastResultResponse {
 }
 
 export type ServerEvent =
-  { type: 'state'; data: Snapshot } | { type: 'boot'; stage: string; error: string } | { type: 'ping' }
+  { type: 'state'; data: Snapshot } | { type: 'boot'; stage: string; error: string } | { type: 'ping' | 'config_changed' }
 
 export interface MapSummary {
   revision?: string
@@ -957,6 +957,8 @@ export interface Discovery {
   vanished_at?: number | null
   observations: number
   suspected: boolean | null
+  /** 疑似原因，例如 cnn_borderline（CNN 处于疑似区间）。 */
+  suspected_reason?: string | null
   /** 靠近已知 boss、旁边普通刷新点也说得通：标“疑似”。spawns 是这些刷新点坐标。 */
   boss_suspect?: { name?: string; kind?: string; site?: [number, number] | null; spawns: [number, number][] } | null
   /** 确定是已知 boss 点位的图标（已排除出特殊奇波档案）。 */

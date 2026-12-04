@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 import tempfile
 import unittest
@@ -209,3 +210,18 @@ class DiscoveryEvidenceContracts(unittest.TestCase):
                     records=result.json()['data']['sightings' if kind=='sightings' else 'records']
                     self.assertTrue(all('classification_provenance' in row for row in records))
         self.assertEqual(snapshot_tree(self.root),before)
+
+    def test_rough_estimate_falls_back_to_bearing_track_pose(self):
+        # 最近一帧没有顶层位姿时，仍可用同记录方位轨迹里最后一条有位姿的观测估算。
+        from viewer.data import _rough_estimate
+        record = {'icon': {'bearing_deg': 175.9}, 'player_pose': None,
+                  'bearing_track': [
+                      {'player_pose': [100.0, 200.0], 'bearing_deg': 175.0, 'apparent_m': 48.0},
+                      {'player_pose': None, 'bearing_deg': 176.0, 'apparent_m': 47.0},
+                  ]}
+        pos, source, pose = _rough_estimate(record, 3.2768)
+        self.assertEqual(source, 'bearing_projection')
+        self.assertEqual(pose, [100.0, 200.0])
+        expected = [round(100.0 + math.sin(math.radians(175.0)) * 48.0 * 3.2768, 1),
+                    round(200.0 + math.cos(math.radians(175.0)) * 48.0 * 3.2768, 1)]
+        self.assertEqual(pos, expected)
