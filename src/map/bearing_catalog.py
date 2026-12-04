@@ -33,7 +33,7 @@ def _range_evidence(value, snapshot, label):
     text, distance, confidence = (proof.get(key) for key in ('text', 'distance_m', 'confidence'))
     match = _DISTANCE.fullmatch(text) if isinstance(text, str) and len(text) <= 32 else None
     if (match is None or not _number(distance) or distance != int(match[1])
-            or not _number(confidence) or not .85 <= confidence <= 1.
+            or not _number(confidence) or not .70 <= confidence <= 1.
             or proof['distance_semantics'] != '3d_straight_line'
             or proof['pairing'] != 'same_frame_single_category'
             or proof['tolerance'] != 'max(3m,5%)'
@@ -53,15 +53,15 @@ def _range_evidence(value, snapshot, label):
     scale = height / 1080.
     cx, cy = center
     bx, by, bw, bh = box
-    # 与采样端相同的图标下方局部ROI；有限数字不等于合法的同帧配对。
+    # 与采样端（主裁区 84x42 / 兜底 108x56）共用一致的坐标契约，不因旧窄窗互相否决。
     if not (0 <= cx < width and 0 <= cy < height):
         return None
-    x, y = max(0, int(cx - 42 * scale)), max(0, int(cy + 12 * scale))
-    w, h = min(width - x, round(84 * scale)), min(height - y, round(48 * scale))
-    if (w <= 0 or h <= 0 or not 6 * scale <= bh <= 40 * scale
-            or not 0 < bw <= 100 * scale
+    x, y = max(0, int(cx - 58 * scale)), max(0, int(cy + 6 * scale))
+    w, h = min(width - x, round(116 * scale)), min(height - y, round(64 * scale))
+    if (w <= 0 or h <= 0 or not 6 * scale <= bh <= 42 * scale
+            or not 0 < bw <= 112 * scale
             or not x <= bx < bx + bw <= x + w or not y <= by < by + bh <= y + h
-            or abs(bx + bw / 2 - cx) > 32 * scale):
+            or abs(bx + bw / 2 - cx) > 46 * scale):
         return None
     import json
     try:
@@ -83,7 +83,7 @@ def _hits(snapshot, sites, units, policy):
     lower = max(35., float(policy.get('discover_m') or 50.) - 15.)
     if evidence is not None:
         upper = min(upper, evidence['horizontal_upper_bound_m'])
-        ev_dist = evidence.get('distance_m')
+        ev_dist = (evidence.get('proof') or {}).get('distance_m', evidence.get('distance_m'))
         if isinstance(ev_dist, (int, float)) and math.isfinite(ev_dist) and ev_dist > 0:
             lower = max(lower, float(ev_dist) * 0.5 - projection['pose_allowance_m'])
     rows = []

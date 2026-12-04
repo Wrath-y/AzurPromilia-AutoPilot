@@ -1,8 +1,8 @@
 """纯按键+鼠标时间轴宏执行器（100% 自研）：
-- 绝对时钟 + 1ms Windows 定时器精度（timeBeginPeriod(1)），彻底消除高频鼠标事件累积时漂；
-- 回放全程临时关闭 Windows 指针加速（finally 自动恢复），确保鼠标 (dx, dy) 与录制 Raw Input 严格 1:1 线性复现；
-- 直接走底层输入层精确回放全部按键（W/A/S/D/Space/Ctrl/Shift/T/F）与鼠标相对位移 (dx, dy)；
-- 纯只读前台检测（绝不抢前台）：切出游戏窗口、按急停热键或点击停止后 15ms 内立即松开全部按键并安全退出；
+- 绝对时钟 + 1ms Windows 定时器精度（timeBeginPeriod(1)），消除高频鼠标事件累积时漂；
+- 回放前将 Windows 指针加速还原为录制时快照（finally 自动恢复），整包复现 Raw Input 位移；旧宏无快照时退化为线性小步；
+- 启动前逐帧闭环对齐录制起始朝向，后台 4Hz 世界画面守卫防弹菜单盲发键，超大鼠标位移按总位移不变拆分；
+- 纯只读前台检测（绝不抢前台）：切出游戏窗口、失去世界画面、按急停热键或点击停止后立即松开全部按键并安全退出；
 - 后台异步小地图被动定位线程，实时绘制「实际航线」与「实际覆盖」带，完全不阻塞宏时间轴。
 """
 from __future__ import annotations
@@ -27,59 +27,280 @@ _KEY_MAP = {
     'F': 'f',
 }
 
+_MOUSE_EVENT_CAP = 360
+_ALIGN_TOLERANCE_DEG = 8.0
+_ALIGN_HARD_REJECT_DEG = 25.0
+_ALIGN_PIXEL_CAP = 360
+
 
 def _macro_can_continue(task) -> bool:
     """只读检查：任务未停止/未暂停 且 游戏窗口仍在前台（绝不抢前台）。"""
     return bool(game_input_allowed(task))
 
 
-def _segment_speed_scale(t: float, straight_segments: list[dict], *,
-                         ref_flight: float | None, cur_flight: float | None,
-                         ref_ground: float | None, cur_ground: float | None) -> float:
-    """若当前时刻落在可变速直线段内且录/播双方面板速度均有效，返回时间缩放系数 [0.5, 2.0]。"""
-    for seg in straight_segments or ():
-        if not seg.get('scalable'):
+def _split_oversized(dx: int, dy: int, *, cap: int = _MOUSE_EVENT_CAP):
+    """把超过单事件上限的位移按总位移不变原则拆成若干等份；(0, 0) 返回空元组。"""
+    if not dx and not dy:
+        return ()
+    span = max(abs(dx), abs(dy))
+    n = max(1, (span + cap - 1) // cap)
+    if n == 1:
+        return ((dx, dy),)
+    px = py = 0
+    out = []
+    for i in range(1, n + 1):
+        tx = int(round(dx * i / n))
+        ty = int(round(dy * i / n))
+        sx, sy = tx - px, ty - py
+        px, py = tx, ty
+        if sx or sy:
+            out.append((sx, sy))
+    return tuple(out)
+
+
+def _macro_speed_mismatch(macro_track: dict, task) -> str:
+    """检查录制参考速度与当前面板速度是否一致；不一致返回可读拒跑原因，旧宏无参考速度时放行。"""
+    checks = (
+        ('reference_flight_speed', '飞行速度(单位)', '空中'),
+        ('reference_ground_speed', '地面速度(单位)', '地面'),
+    )
+    for ref_key, cfg_key, label in checks:
+        ref = macro_track.get(ref_key)
+        cur = task.config.get(cfg_key) if hasattr(task, 'config') and isinstance(task.config, dict) else None
+        if not isinstance(ref, (int, float)) or isinstance(ref, bool):
             continue
-        if float(seg.get('start', 0.0)) <= t <= float(seg.get('end', 0.0)):
-            phase = seg.get('phase')
-            ref = ref_flight if phase == 'airborne' else ref_ground
-            cur = cur_flight if phase == 'airborne' else cur_ground
-            if (isinstance(ref, (int, float)) and isinstance(cur, (int, float))
-                    and math.isfinite(ref) and math.isfinite(cur) and ref > 0 and cur > 0):
-                return max(0.5, min(2.0, float(ref) / float(cur)))
-    return 1.0
+        if not isinstance(cur, (int, float)) or isinstance(cur, bool):
+            continue
+        if not (math.isfinite(ref) and math.isfinite(cur)) or ref <= 0 or cur <= 0:
+            continue
+        if abs(float(cur) - float(ref)) > 0.5:
+            return (
+                f'该按键宏录制时{label}速度 {float(ref):.0f}，当前 {float(cur):.0f}。'
+                f'时间轴宏在改变速度后会导致直线与转弯错位，请把速度改回录制值，或重新录制。'
+            )
+    return ''
 
 
-def _align_start_heading(task, start_heading: float | None) -> None:
-    """宏启动前先用小地图箭头把镜头对准录制起始朝向（误差 <= 4°）；切出前台立即跳过，不抢前台。"""
-    if start_heading is None or not math.isfinite(start_heading):
-        return
+def _fresh_world_frame(task):
+    """取一张当前世界帧；任何失败或非世界画面返回 None。绝不抢前台、不抛异常。"""
     try:
-        from src.autopilot.arrow import ArrowReader
-        reader = ArrowReader(asset_dir=task.storage_root / 'assets/map')
-        cfg = task._patrol_control_config()
-        px_per_deg = float(cfg.get('pixels_per_degree', 15.0) or 15.0)
-        for _ in range(10):
-            task._patrol_budget()
-            if not _macro_can_continue(task):
-                break
-            frame = getattr(task, '_patrol_last_world_frame', None)
-            if frame is None:
-                break
-            arr = reader.read_robust_frame(frame)
-            if not arr.accepted or arr.heading is None:
-                break
-            diff = ((float(arr.heading) - float(start_heading) + 180.0) % 360.0) - 180.0
-            # TP 落地朝向由游戏引擎决定（精度 0°），视觉/CNN 读箭头有 ±5° 误差；仅当偏差 > 25°（非同向起手）才纠偏，绝不把准确的 TP 朝向调歪。
-            if abs(diff) <= 25.0:
-                break
-            dx = max(-360, min(360, int(round(diff * px_per_deg))))
-            if not dx:
-                break
-            task.active_and_send_mouse_delta(dx, 0, activate=False, steps=3, delay=0.005)
-            time.sleep(0.06)
-    except Exception as exc:
-        task.log_info(f"按键宏起始朝向对齐跳过：{type(exc).__name__}: {exc}")
+        task._patrol_budget()
+    except Exception:
+        return None
+    try:
+        frame = task.next_frame()
+    except Exception:
+        return None
+    if frame is None:
+        return None
+    try:
+        if task._diagnostic_screen(frame) != 'world':
+            return None
+    except Exception:
+        return None
+    return frame
+
+
+def _resolve_expected_start_heading(route, start_heading: float | None) -> tuple[float | None, str]:
+    """优先取起点 departure_ref 对应的官方 TP 落地朝向（0 误差），未命中再回退到录制记录值。"""
+    if isinstance(route, (list, tuple)) and route and isinstance(route[0], dict):
+        dep_ref = route[0].get('departure_ref')
+        if dep_ref is not None:
+            from src.map.tp_baseline import official_heading_for_departure_ref
+            official = official_heading_for_departure_ref(dep_ref)
+            if official is not None:
+                return official, 'official_table'
+    if start_heading is not None and not isinstance(start_heading, bool):
+        try:
+            val = float(start_heading)
+            if math.isfinite(val):
+                return val, 'recorded'
+        except (TypeError, ValueError):
+            pass
+    return None, 'none'
+
+
+def _align_start_heading(task, start_heading: float | None, *, route=None) -> dict:
+    """一次性核对起始朝向（锚定官方 TP 落地朝向）：
+    - |diff| <= 8°：在箭头识别噪声内，直接放行、不发任何鼠标转动；
+    - |diff| > 25°：直接拒跑（录制起点与本次传送点不符）；
+    - 8° < |diff| <= 25°：仅在转镜头模式且具备标定灵敏度时发单次修正并复核，固定镜头模式直接拒跑。
+    """
+    expected, expected_source = _resolve_expected_start_heading(route, start_heading)
+    row = dict(
+        requested=expected,
+        expected_source=expected_source,
+        status='skipped',
+        reason='',
+        control_mode=None,
+        pulses=[],
+        final_heading=None,
+        final_error=None,
+    )
+    if expected is None:
+        row['reason'] = 'no_start_heading'
+        task.log_info('跳过宏起始朝向核对：该线路既无官方传送点基准也无录制起始朝向')
+        return row
+
+    from src.autopilot.arrow import ArrowReader
+    reader = ArrowReader(asset_dir=task.storage_root / 'assets/map')
+    cfg = task._patrol_control_config()
+    mode = cfg.get('mode') if isinstance(cfg, dict) else None
+    row['control_mode'] = mode
+
+    task._patrol_budget()
+    if not _macro_can_continue(task):
+        row['status'] = 'rejected'
+        row['reason'] = 'focus_lost'
+        raise RuntimeError('按键宏未启动：起始朝向核对失败（focus_lost）')
+    frame = _fresh_world_frame(task)
+    if frame is None:
+        row['status'] = 'rejected'
+        row['reason'] = 'no_world_frame'
+        raise RuntimeError('按键宏未启动：起始朝向核对失败（no_world_frame）')
+    arr = reader.read_robust_frame(frame)
+    if not arr.accepted or arr.heading is None:
+        row['status'] = 'rejected'
+        row['reason'] = 'arrow_unreadable'
+        raise RuntimeError('按键宏未启动：起始朝向核对失败（arrow_unreadable）')
+
+    diff = ((float(arr.heading) - float(expected) + 180.0) % 360.0) - 180.0
+    row['final_heading'] = float(arr.heading)
+    row['final_error'] = float(diff)
+
+    if abs(diff) <= _ALIGN_TOLERANCE_DEG:
+        row['status'] = 'already_aligned'
+        return row
+
+    if abs(diff) > _ALIGN_HARD_REJECT_DEG:
+        row['status'] = 'rejected'
+        row['reason'] = 'heading_mismatch'
+        raise RuntimeError(
+            f'按键宏未启动：录制起点与本次传送点不符（实测 {float(arr.heading):.1f}°，期望 {float(expected):.1f}°，偏差 {diff:+.1f}°）'
+        )
+
+    raw_ppd = cfg.get('pixels_per_degree') if isinstance(cfg, dict) else None
+    has_calibrated_ppd = (
+        mode is not None
+        and mode != 'fixed_wasd'
+        and isinstance(raw_ppd, (int, float))
+        and not isinstance(raw_ppd, bool)
+        and math.isfinite(float(raw_ppd))
+        and 0.1 <= float(raw_ppd) <= 50.0
+    )
+    if not has_calibrated_ppd:
+        row['status'] = 'rejected'
+        row['reason'] = 'fixed_camera_heading_drift'
+        raise RuntimeError(
+            f'按键宏未启动：固定镜头模式下初始朝向偏离 {diff:+.1f}°（超过 {_ALIGN_TOLERANCE_DEG:.0f}° 容差且无标定灵敏度，拒绝盲转）'
+        )
+
+    px_per_deg = float(raw_ppd)
+    dx = max(-_ALIGN_PIXEL_CAP, min(_ALIGN_PIXEL_CAP, int(round(diff * px_per_deg))))
+    if not dx:
+        row['status'] = 'rejected'
+        row['reason'] = 'pixel_rounding_zero'
+        raise RuntimeError('按键宏未启动：起始朝向修正像素为零（pixel_rounding_zero）')
+    if task.active_and_send_mouse_delta(dx, 0, activate=False, steps=3, delay=0.005) is False:
+        row['status'] = 'rejected'
+        row['reason'] = 'yaw_dispatch_denied'
+        raise RuntimeError('按键宏未启动：起始朝向修正派发失败（yaw_dispatch_denied）')
+    row['pulses'].append(dict(
+        attempt=0,
+        heading=round(float(arr.heading), 2),
+        error=round(diff, 2),
+        pixels=dx,
+    ))
+    if hasattr(task, 'sleep'):
+        task.sleep(0.06)
+    else:
+        time.sleep(0.06)
+
+    task._patrol_budget()
+    if not _macro_can_continue(task):
+        row['status'] = 'rejected'
+        row['reason'] = 'focus_lost'
+        raise RuntimeError('按键宏未启动：起始朝向复核失败（focus_lost）')
+    frame2 = _fresh_world_frame(task)
+    if frame2 is None:
+        row['status'] = 'rejected'
+        row['reason'] = 'no_world_frame'
+        raise RuntimeError('按键宏未启动：起始朝向复核失败（no_world_frame）')
+    arr2 = reader.read_robust_frame(frame2)
+    if not arr2.accepted or arr2.heading is None:
+        row['status'] = 'rejected'
+        row['reason'] = 'arrow_unreadable'
+        raise RuntimeError('按键宏未启动：起始朝向复核失败（arrow_unreadable）')
+    diff2 = ((float(arr2.heading) - float(expected) + 180.0) % 360.0) - 180.0
+    row['final_heading'] = float(arr2.heading)
+    row['final_error'] = float(diff2)
+    if abs(diff2) <= _ALIGN_TOLERANCE_DEG:
+        row['status'] = 'aligned'
+        return row
+
+    row['status'] = 'rejected'
+    row['reason'] = 'correction_unconverged'
+    raise RuntimeError(
+        f'按键宏未启动：单次朝向修正后仍偏离 {diff2:+.1f}°（correction_unconverged）'
+    )
+
+
+class _WorldGuardProbe:
+    """独立线程 4Hz 采样是否仍在游戏世界画面；回放线程只读布尔状态，零阻塞时间轴。"""
+
+    def __init__(self, task, *, period: float = 0.25, stale_limit: float = 1.5):
+        self.task = task
+        self.period = period
+        self.stale_limit = stale_limit
+        self._stop = threading.Event()
+        self._ok_at = time.perf_counter()
+        self._checked = 0
+        self._failed = 0
+        self._thread: threading.Thread | None = None
+        self.last_reason = ''
+
+    def start(self):
+        def _worker():
+            while not self._stop.wait(self.period):
+                if not _macro_can_continue(self.task):
+                    return
+                try:
+                    ok = bool(self.task._patrol_ground_guard())
+                except Exception as exc:
+                    self.last_reason = f'{type(exc).__name__}: {exc}'
+                    ok = False
+                self._checked += 1
+                if ok:
+                    self._ok_at = time.perf_counter()
+                else:
+                    self._failed += 1
+                    failure = getattr(self.task, '_patrol_guard_failure', None)
+                    if isinstance(failure, dict) and failure.get('reason'):
+                        self.last_reason = str(failure['reason'])
+                    elif not self.last_reason:
+                        self.last_reason = 'world_guard_rejected'
+        self._thread = threading.Thread(target=_worker, name='macro-world-guard', daemon=True)
+        self._thread.start()
+        return self
+
+    def alive(self) -> bool:
+        if not self._checked:
+            return True
+        return (time.perf_counter() - self._ok_at) <= self.stale_limit
+
+    def summary(self) -> dict:
+        return dict(
+            checked=self._checked,
+            failed=self._failed,
+            period=self.period,
+            stale_limit=self.stale_limit,
+            last_reason=self.last_reason,
+        )
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join(timeout=0.6)
 
 
 def _schedule_async_loot_ocr(task, *, expected_item: str, gather_seconds: float,
@@ -122,9 +343,13 @@ def _schedule_async_loot_ocr(task, *, expected_item: str, gather_seconds: float,
     threading.Thread(target=_worker, name=f'macro-loot-ocr-{seq_num}', daemon=True).start()
 
 
-def _send_linear_mouse_delta(task, dx: int, dy: int) -> None:
-    """用 SendInput 将合并后的相对位移拆成 <=4 计数的小步提交，彻底避开 Windows 指针加速阈值(6)的非线性放大。"""
+def _send_linear_mouse_delta(task, dx: int, dy: int, *, split: bool = True) -> None:
+    """split=False 时整包发送（与录制加速曲线 1:1）；split=True 时拆成 <=4 计数小步（旧宏兼容）。"""
     from src.interaction.mouse import send_relative_mouse_batch
+    can = lambda: _macro_can_continue(task)
+    if not split:
+        send_relative_mouse_batch([(dx, dy)], can)
+        return
     step_cap = 4
     n = max(1, (max(abs(dx), abs(dy)) + step_cap - 1) // step_cap)
     chunks = []
@@ -137,7 +362,7 @@ def _send_linear_mouse_delta(task, dx: int, dy: int) -> None:
         if sx or sy:
             chunks.append((sx, sy))
     for i in range(0, len(chunks), 24):
-        send_relative_mouse_batch(chunks[i:i + 24], lambda: _macro_can_continue(task))
+        send_relative_mouse_batch(chunks[i:i + 24], can)
 
 
 def _start_passive_tracker(task, route, stop_event: threading.Event) -> threading.Thread | None:
@@ -221,23 +446,29 @@ def _start_passive_tracker(task, route, stop_event: threading.Event) -> threadin
 
 
 def run_macro_route(task, route, macro_track: dict, report: dict) -> dict:
-    """执行已保存的纯按键+鼠标宏路线（绝对时钟无漂移、线性鼠标、绝不抢前台、后台绘制实际航线）。"""
+    """执行已保存的纯按键+鼠标宏路线（绝对时钟无漂移、加速快照还原、后台世界守卫与实时轨迹）。"""
     events = list(macro_track.get('events') or ())
-    straight_segments = list(macro_track.get('straight_segments') or ())
-    ref_flight = macro_track.get('reference_flight_speed')
-    ref_ground = macro_track.get('reference_ground_speed')
-    cur_flight = task.config.get('飞行速度(单位)')
-    cur_ground = task.config.get('地面速度(单位)')
     start_heading = macro_track.get('start_heading')
     interaction = task.executor.interaction
 
-    report['motion_model'] = 'macro_track_v3: absolute-clock linear key+mouse macro + passive live trace'
+    report['motion_model'] = 'macro_track_v5: absolute-clock accel-restored key+mouse macro + world guard + passive trace'
     task._first_stage(f"按键宏回放：共 {len(events)} 条输入事件（切出游戏窗口或按急停热键立即停止）")
     task._flight.release_all()
     if not _macro_can_continue(task):
         raise RuntimeError('按键宏未启动：游戏窗口不在前台或任务已停止')
 
-    # 1) 全程启用 1ms Windows 定时器精度；保持系统鼠标加速设置与录制时完全一致（同 AHK 机制，避免录制开加速/回放关加速导致转向角度差一倍）。
+    mismatch = _macro_speed_mismatch(macro_track, task)
+    if mismatch:
+        report['macro_rejected'] = dict(reason='speed_mismatch', detail=mismatch)
+        raise RuntimeError(mismatch)
+
+    # 1) 1ms 定时器精度；若宏包含录制时指针加速快照则临时还原（finally 自动恢复），确保鼠标响应曲线 1:1 一致。
+    from src.interaction.flight import FlightController
+    recorded_accel = macro_track.get('pointer_acceleration')
+    has_snapshot = isinstance(recorded_accel, (list, tuple)) and len(recorded_accel) == 3
+    accel_saved: list[int] | None = None
+    accel_set = False
+    accel_ok = False
     winmm = None
     timer_set = False
     try:
@@ -246,6 +477,36 @@ def run_macro_route(task, route, macro_track: dict, report: dict) -> dict:
             timer_set = True
     except Exception:
         winmm = None
+    if has_snapshot:
+        try:
+            if any(isinstance(v, bool) or v is None for v in recorded_accel):
+                raise ValueError('pointer_acceleration contains invalid element')
+            want = [int(v) for v in recorded_accel]
+            current = FlightController._read_pointer_acceleration()
+            if current == want:
+                accel_ok = True
+            elif isinstance(current, list) and len(current) == 3:
+                accel_saved = list(current)
+                if FlightController._write_pointer_acceleration(want) is not True:
+                    raise RuntimeError('按键宏未启动：无法把指针加速还原成录制时的设置')
+                accel_set = True
+                accel_ok = True
+            else:
+                accel_ok = False
+                task.log_info('无法读取当前系统指针加速，回放退化为线性小步模式')
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            accel_ok = False
+            task.log_info(f'指针加速还原失败，回放退化为线性小步模式：{type(exc).__name__}: {exc}')
+    else:
+        report['legacy_macro_acceleration'] = True
+        task.log_info('该按键宏没有录制时的指针加速快照（旧版本保存）；本次按线性小步回放，大角度转向可能与录制存在差异')
+    report['acceleration'] = dict(
+        snapshot=list(recorded_accel) if has_snapshot else None,
+        applied=accel_set,
+        ok=accel_ok,
+    )
 
     executed = 0
     f_presses = 0
@@ -253,6 +514,7 @@ def run_macro_route(task, route, macro_track: dict, report: dict) -> dict:
     held_now: set[str] = set()
     stop_event = threading.Event()
     tracker = None
+    guard: _WorldGuardProbe | None = None
 
     def _release_local():
         for k in list(held_now):
@@ -267,12 +529,11 @@ def run_macro_route(task, route, macro_track: dict, report: dict) -> dict:
             pass
 
     try:
-        _align_start_heading(task, start_heading)
+        report['start_alignment'] = _align_start_heading(task, start_heading, route=route)
+        guard = _WorldGuardProbe(task).start()
         tracker = _start_passive_tracker(task, route, stop_event)
 
         run_start = time.perf_counter()
-        prev_t = 0.0
-        target_elapsed = 0.0
 
         # 优先走独立原生 C# 高精度回放主机（彻底脱离 Python GIL / GC，微秒级守时）
         game_hwnd = int(getattr(getattr(task, 'executor', None), 'hwnd', 0) or 0)
@@ -288,35 +549,26 @@ def run_macro_route(task, route, macro_track: dict, report: dict) -> dict:
         if game_hwnd and find_native_input_host() is not None:
             scaled_rows = []
             st_prev = 0.0
-            st_acc = 0.0
             for ev in events:
-                ev_t = float(ev.get('t', st_prev) or st_prev)
-                dt = max(0.0, ev_t - st_prev)
-                if dt > 0.0:
-                    sc = _segment_speed_scale(
-                        (st_prev + ev_t) * 0.5, straight_segments,
-                        ref_flight=ref_flight, cur_flight=cur_flight,
-                        ref_ground=ref_ground, cur_ground=cur_ground,
-                    )
-                    st_acc += dt * sc
+                ev_t = max(st_prev, float(ev.get('t', st_prev) or st_prev))
                 st_prev = ev_t
                 knd = ev.get('kind')
                 if knd == 'key_down' and str(ev.get('key') or '') in _KEY_MAP:
-                    scaled_rows.append((f'{st_acc:.6f}', 'D', str(ev.get('key')), str(ev.get('item') or '').replace('\t', ' ')))
+                    scaled_rows.append((f'{ev_t:.6f}', 'D', str(ev.get('key')), str(ev.get('item') or '').replace('\t', ' ')))
                 elif knd == 'key_up' and str(ev.get('key') or '') in _KEY_MAP:
-                    scaled_rows.append((f'{st_acc:.6f}', 'U', str(ev.get('key')), str(ev.get('item') or '').replace('\t', ' ')))
+                    scaled_rows.append((f'{ev_t:.6f}', 'U', str(ev.get('key')), str(ev.get('item') or '').replace('\t', ' ')))
                 elif knd == 'mouse':
                     dx = int(ev.get('dx', 0) or 0)
                     dy = int(ev.get('dy', 0) or 0)
                     if dx or dy:
-                        scaled_rows.append((f'{st_acc:.6f}', 'M', dx, dy))
+                        scaled_rows.append((f'{ev_t:.6f}', 'M', dx, dy))
                 elif knd == 'gather':
                     dur = max(0.1, min(3.0, float(ev.get('seconds', 0.2) or 0.2)))
-                    scaled_rows.append((f'{st_acc:.6f}', 'G', f'{dur:.3f}', str(ev.get('item') or '').replace('\t', ' ')))
+                    scaled_rows.append((f'{ev_t:.6f}', 'G', f'{dur:.3f}', str(ev.get('item') or '').replace('\t', ' ')))
 
             def _guard_ok() -> bool:
                 task._patrol_budget()
-                return _macro_can_continue(task)
+                return _macro_can_continue(task) and guard.alive()
 
             def _on_loot(seq_num: int, dur: float, item_name: str):
                 _schedule_async_loot_ocr(
@@ -327,12 +579,14 @@ def run_macro_route(task, route, macro_track: dict, report: dict) -> dict:
                     stop_event=stop_event,
                 )
 
-            report['motion_model'] = 'macro_track_v4: native-csharp-host absolute-clock + passive live trace'
+            report['motion_model'] = 'macro_track_v5: native-csharp-host accel-restored + world guard + passive trace'
             ok, n_exec, n_f, n_elapsed, abort_reason = run_native_macro_playback(
-                game_hwnd, scaled_rows, _guard_ok, on_loot=_on_loot
+                game_hwnd, scaled_rows, _guard_ok, on_loot=_on_loot, split=not accel_ok,
             )
             if not ok:
                 if abort_reason != 'unavailable':
+                    if not guard.alive():
+                        raise RuntimeError('按键宏回放失去游戏世界画面，已安全松键停止')
                     raise RuntimeError('游戏窗口已切出前台或任务已停止，按键宏已安全松键退出')
             else:
                 task.log_info(f"按键宏原生回放完成：执行 {n_exec} 条事件、{n_f} 次按 F，用时 {n_elapsed:.2f}s", notify=True)
@@ -344,20 +598,16 @@ def run_macro_route(task, route, macro_track: dict, report: dict) -> dict:
                     'macro_elapsed_seconds': round(n_elapsed, 2),
                 }
 
+        prev_t = 0.0
         for ev in events:
             task._patrol_budget()
             if not _macro_can_continue(task):
                 raise RuntimeError('游戏窗口已切出前台或任务已停止，按键宏已安全松键退出')
-            ev_t = float(ev.get('t', prev_t) or prev_t)
-            dt = max(0.0, ev_t - prev_t)
-            if dt > 0.0:
-                scale = _segment_speed_scale(
-                    (prev_t + ev_t) * 0.5, straight_segments,
-                    ref_flight=ref_flight, cur_flight=cur_flight,
-                    ref_ground=ref_ground, cur_ground=cur_ground,
-                )
-                target_elapsed += dt * scale
-                deadline = run_start + target_elapsed
+            if not guard.alive():
+                raise RuntimeError('按键宏回放失去游戏世界画面，已安全松键停止')
+            ev_t = max(prev_t, float(ev.get('t', prev_t) or prev_t))
+            if ev_t > prev_t:
+                deadline = run_start + ev_t
                 while True:
                     rem = deadline - time.perf_counter()
                     if rem <= 0.0:
@@ -365,6 +615,8 @@ def run_macro_route(task, route, macro_track: dict, report: dict) -> dict:
                     task._patrol_budget()
                     if not _macro_can_continue(task):
                         raise RuntimeError('游戏窗口已切出前台或任务已停止，按键宏已安全松键退出')
+                    if not guard.alive():
+                        raise RuntimeError('按键宏回放失去游戏世界画面，已安全松键停止')
                     if rem > 0.004:
                         time.sleep(min(0.015, rem - 0.002))
                     else:
@@ -377,6 +629,8 @@ def run_macro_route(task, route, macro_track: dict, report: dict) -> dict:
                 if mapped and mapped not in held_now:
                     if not _macro_can_continue(task):
                         raise RuntimeError('游戏窗口已切出前台或任务已停止，按键宏已安全松键退出')
+                    if not guard.alive():
+                        raise RuntimeError('按键宏回放失去游戏世界画面，已安全松键停止')
                     if interaction.send_key_down(mapped, activate=False) is not False:
                         held_now.add(mapped)
                         if mapped == 'f':
@@ -404,13 +658,17 @@ def run_macro_route(task, route, macro_track: dict, report: dict) -> dict:
                 dx = int(ev.get('dx', 0) or 0)
                 dy = int(ev.get('dy', 0) or 0)
                 if dx or dy:
-                    dx_clamped = max(-360, min(360, dx))
-                    dy_clamped = max(-360, min(360, dy))
-                    if _macro_can_continue(task):
-                        _send_linear_mouse_delta(task, dx_clamped, dy_clamped)
-                        executed += 1
+                    if not _macro_can_continue(task):
+                        raise RuntimeError('游戏窗口已切出前台或任务已停止，按键宏已安全松键退出')
+                    if not guard.alive():
+                        raise RuntimeError('按键宏回放失去游戏世界画面，已安全松键停止')
+                    for part_dx, part_dy in _split_oversized(dx, dy, cap=_MOUSE_EVENT_CAP):
+                        _send_linear_mouse_delta(task, part_dx, part_dy, split=not accel_ok)
+                    executed += 1
             elif kind == 'gather':
                 dur = max(0.1, min(3.0, float(ev.get('seconds', 0.2) or 0.2)))
+                if not guard.alive():
+                    raise RuntimeError('按键宏回放失去游戏世界画面，已安全松键停止')
                 if _macro_can_continue(task) and interaction.send_key_down('f', activate=False) is not False:
                     held_now.add('f')
                     time.sleep(min(0.15, dur))
@@ -428,6 +686,16 @@ def run_macro_route(task, route, macro_track: dict, report: dict) -> dict:
     finally:
         stop_event.set()
         _release_local()
+        if accel_set and accel_saved is not None:
+            try:
+                accel_restored = FlightController._write_pointer_acceleration(accel_saved) is True
+            except Exception:
+                accel_restored = False
+            if not accel_restored:
+                task.log_info('按键宏结束时指针加速未能恢复；请手动检查「设置→鼠标→指针精度」', notify=True)
+        if guard is not None:
+            report['world_guard'] = guard.summary()
+            guard.stop()
         if timer_set and winmm is not None:
             try:
                 winmm.timeEndPeriod(1)

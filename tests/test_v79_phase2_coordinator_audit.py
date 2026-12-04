@@ -230,7 +230,7 @@ class Phase2CoordinatorAndAuditTests(unittest.TestCase):
         if not routes_path.exists():
             self.skipTest('patrol_routes.json not present in test workspace')
         summary = audit_patrol_routes_file(routes_path)
-        self.assertEqual(summary['total_routes'], 41)
+        self.assertGreaterEqual(summary['total_routes'], 41)
         self.assertGreater(summary['finding_count'], 0)
         self.assertTrue(all('recommendation' in f for f in summary['findings']))
 

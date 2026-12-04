@@ -192,7 +192,14 @@ class ShapePreviewBody(BaseModel):
 
 class DiagExportBody(BaseModel, extra='forbid'):
     run_id: StrictStr | None = None
+    run_ids: list[StrictStr] | None = None
     open_folder: StrictBool = True
+
+
+class DiscoveryEvidenceExportBody(BaseModel, extra='forbid'):
+    map_id: StrictStr
+    items: list[dict[str, Any]]
+    run_ids: list[StrictStr] = []
 
 
 class RouteResetBody(BaseModel):
@@ -297,6 +304,7 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
             return JSONResponse({'ok': False, 'error': 'forbidden host'}, 403)
         read_path = request.url.path.rstrip('/')
         protected_read = (read_path.startswith('/api/map-icons/')
+                          or read_path.startswith('/api/runs/export/')
                           or read_path in ('/api/environment', '/api/perception/models', '/api/setup/resources',
                                            '/api/recording', '/api/manual-observation', '/api/special-kibo-alarm',
                                            '/api/updates/check', '/api/updates/download/status')
@@ -332,6 +340,8 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
 
     @app.post('/api/updates/download')
     def updates_download_start(body: UpdateDownloadBody):
+        if api.readonly:
+            raise HTTPException(403, '只读模式下不可下载更新包')
         try:
             result = update_downloader.start(body.url, body.file_name)
         except (ValueError, RuntimeError) as exc:
@@ -348,6 +358,8 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
 
     @app.post('/api/updates/apply')
     def updates_apply():
+        if api.readonly:
+            raise HTTPException(403, '只读模式下不可安装更新')
         try:
             result = update_downloader.apply_downloaded()
         except (ValueError, RuntimeError) as exc:
@@ -356,6 +368,8 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
 
     @app.post('/api/runs/export')
     def runs_export(body: DiagExportBody | None = None):
+        if api.readonly:
+            raise HTTPException(403, '只读模式下不可写出诊断包')
         from skibo.diag_export import export_diagnostic_bundle
         try:
             env_info = api.environment()
@@ -365,6 +379,7 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
             result = export_diagnostic_bundle(
                 root,
                 run_id=body.run_id if body else None,
+                run_ids=body.run_ids if body else None,
                 environment=env_info,
                 open_folder=bool(body.open_folder) if body else True,
             )
@@ -382,6 +397,27 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
         except FileNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
         return FileResponse(target, media_type='application/zip', filename=target.name)
+
+    @app.post('/api/discoveries/evidence-export')
+    def discoveries_evidence_export(body: DiscoveryEvidenceExportBody):
+        if api.readonly:
+            raise HTTPException(403, '只读模式下不可写出证据诊断包')
+        from skibo.diag_export import export_discovery_evidence_bundle
+        try:
+            env_info = api.environment()
+        except Exception:
+            env_info = None
+        try:
+            result = export_discovery_evidence_bundle(
+                root,
+                map_id=body.map_id,
+                items=body.items,
+                run_ids=body.run_ids,
+                environment=env_info,
+            )
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return JSONResponse(result, headers={'Cache-Control': 'no-store'})
 
     @app.get('/api/setup/resources')
     def resource_setup_status():
@@ -462,6 +498,10 @@ def create_app(runtime, root: Path, *, token: str, readonly: bool | None = None,
     @app.delete('/api/special-kibo-alarm/sound')
     def reset_special_kibo_alarm_sound():
         return _ok(api.change_special_kibo_alarm(reset=True))
+
+    @app.post('/api/special-kibo-alarm/test')
+    def test_special_kibo_alarm_sound():
+        return _ok(api.test_special_kibo_alarm())
 
     @app.get('/api/config/schema')
     def config_schema():

@@ -1,8 +1,8 @@
 import { Badge } from '@/components/ui/badge'
-import { isGatherRoute, isRecordedRoute, routeKind, routeKindLabel, shortRouteId } from '@/lib/route-departure'
+import { isFarmRoute, isGatherRoute, isRecordedRoute, routeKind, routeKindLabel, shortRouteId } from '@/lib/route-departure'
 import type { Route } from '@/lib/types'
 
-export { isGatherRoute, isRecordedRoute, shortRouteId }
+export { isFarmRoute, isGatherRoute, isRecordedRoute, shortRouteId }
 
 const kindStyle: Record<ReturnType<typeof routeKind>, { tone: 'neutral' | 'warning'; className: string }> = {
   waypoint: { tone: 'neutral', className: 'border border-border/70 bg-muted/60 text-muted-foreground' },
@@ -35,24 +35,27 @@ export function RecordedRouteBadge({ route }: { route?: Route | null }) {
 
 export function RoutePurposeBadge({ route }: { route?: Route | null }) {
   if (!route) return null
-  const gather = isGatherRoute(route)
+  const farm = isFarmRoute(route)
+  const gather = !farm && isGatherRoute(route)
   return (
     <Badge
       tone="neutral"
       className={
-        gather
-          ? 'h-4.5 shrink-0 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 text-[10px] font-medium text-emerald-700 dark:text-emerald-400'
-          : 'h-4.5 shrink-0 rounded-full border border-primary/30 bg-primary/10 px-2 text-[10px] font-medium text-primary'
+        farm
+          ? 'h-4.5 shrink-0 rounded-full border border-orange-500/35 bg-orange-500/12 px-2 text-[10px] font-medium text-orange-700 dark:text-orange-400'
+          : gather
+            ? 'h-4.5 shrink-0 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 text-[10px] font-medium text-emerald-700 dark:text-emerald-400'
+            : 'h-4.5 shrink-0 rounded-full border border-primary/30 bg-primary/10 px-2 text-[10px] font-medium text-primary'
       }
     >
-      {gather ? '采集' : '巡航'}
+      {farm ? '刷怪' : gather ? '采集' : '巡航'}
     </Badge>
   )
 }
 
 export function routeLibraryOption(route: Route, draft = false) {
   const name = route.name || route.id
-  const purpose = isGatherRoute(route) ? '采集' : '巡航'
+  const purpose = isFarmRoute(route) ? '刷怪' : isGatherRoute(route) ? '采集' : '巡航'
   const kindText = route.macro_track ? '按键宏' : isRecordedRoute(route) ? '录制跟飞' : routeKindLabel[routeKind(route)]
   return {
     value: route.id,

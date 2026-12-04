@@ -28,6 +28,24 @@ def is_foreground(hwnd) -> bool:
         return False
 
 
+def is_window_hung_or_ghost(hwnd, foreground=None) -> bool:
+    """判断游戏窗口是否因加载过图短暂无响应，或被 Windows DWM 替换为 Ghost 幽灵窗口。"""
+    try:
+        if hwnd and ctypes.windll.user32.IsHungAppWindow(int(hwnd)):
+            return True
+    except Exception:
+        pass
+    try:
+        fg = win32gui.GetForegroundWindow() if foreground is None else foreground
+        if fg and fg != hwnd:
+            cls = win32gui.GetClassName(int(fg))
+            if cls == 'Ghost':
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def request_foreground_once(hwnd):
     """只发一个 Windows 前台请求；不注入 ALT，不绕过系统前台限制。"""
     try:
@@ -79,6 +97,8 @@ def force_foreground(hwnd, *, bring_to_front=None, sleep=time.sleep, single_atte
     """
     if is_foreground(hwnd):
         return True
+    if is_window_hung_or_ghost(hwnd):
+        return False
     if single_attempt:
         request_foreground_once(hwnd)
         return is_foreground(hwnd)

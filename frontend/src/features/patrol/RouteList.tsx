@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, Eye, EyeOff } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Button } from '@/components/ui/button'
-import { isGatherRoute, isRecordedRoute, RecordedRouteBadge, RoutePurposeBadge, shortRouteId } from '@/features/routes/RecordedRouteBadge'
+import { isFarmRoute, isGatherRoute, isRecordedRoute, RecordedRouteBadge, RoutePurposeBadge, shortRouteId } from '@/features/routes/RecordedRouteBadge'
 import { useConfigItem, useConfigSchema, useConfigSet, useRoutes } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
@@ -10,7 +10,7 @@ import { useUi } from '@/stores/ui'
 export const ROUTE_KEY = '巡航航线'
 const PREFS_STORAGE_KEY = 'apap_route_prefs_v1'
 
-type RoutePurposeTab = 'patrol' | 'gather'
+type RoutePurposeTab = 'patrol' | 'gather' | 'farm'
 type RouteFilter = 'all' | 'ordinary' | 'recorded'
 
 interface MapRoutePrefs {
@@ -104,8 +104,10 @@ export function RouteList({ locked, following = false }: { locked: boolean; foll
     })
   }
 
-  // Split patrol vs gather, and for patrol auto-filter between 78m QuickScan vs 45m Classic
-  const allPatrolOptions = orderedOptions.filter((id) => !isGatherRoute(byId.get(id)))
+  // Split patrol vs gather vs farm, and for patrol auto-filter between 78m QuickScan vs 45m Classic
+  const farmOptions = orderedOptions.filter((id) => isFarmRoute(byId.get(id)))
+  const gatherOptions = orderedOptions.filter((id) => !isFarmRoute(byId.get(id)) && isGatherRoute(byId.get(id)))
+  const allPatrolOptions = orderedOptions.filter((id) => !isFarmRoute(byId.get(id)) && !isGatherRoute(byId.get(id)))
   const hasQuickScan = allPatrolOptions.some(isQuickScanId)
   const patrolOptions = hasQuickScan
     ? allPatrolOptions.filter((id) => {
@@ -113,8 +115,7 @@ export function RouteList({ locked, following = false }: { locked: boolean; foll
         return !isQuickScanId(id)
       })
     : allPatrolOptions
-  const gatherOptions = orderedOptions.filter((id) => isGatherRoute(byId.get(id)))
-  const tabOptions = purpose === 'gather' ? gatherOptions : patrolOptions
+  const tabOptions = purpose === 'farm' ? farmOptions : purpose === 'gather' ? gatherOptions : patrolOptions
 
   const activeTabOptions = tabOptions.filter((id) => !hiddenSet.has(id))
   const hiddenTabOptions = tabOptions.filter((id) => hiddenSet.has(id))
@@ -192,6 +193,7 @@ export function RouteList({ locked, following = false }: { locked: boolean; foll
           {([
             ['patrol', `巡航 ${activeTabOptions.length === patrolOptions.length && purpose === 'patrol' ? patrolOptions.length : patrolOptions.filter((id) => !hiddenSet.has(id)).length}`],
             ['gather', `采集 ${gatherOptions.filter((id) => !hiddenSet.has(id)).length}`],
+            ['farm', `刷怪 ${farmOptions.filter((id) => !hiddenSet.has(id)).length}`],
           ] as const).map(([key, label]) => (
             <button
               key={key}
@@ -225,7 +227,9 @@ export function RouteList({ locked, following = false }: { locked: boolean; foll
           <span className="text-[11px] text-muted-foreground">
             {purpose === 'patrol'
               ? (quickScanOn ? '当前显示：78m 快扫航线（旧 50m 已隐藏）' : '当前显示：50m 标准航线（78m 快扫已隐藏）')
-              : '当前显示：采集航线'}
+              : purpose === 'farm'
+                ? '当前显示：自动刷怪航线（左键 / E / R 可循环）'
+                : '当前显示：采集航线'}
           </span>
           <div className="flex items-center gap-1">
             <Button
@@ -270,12 +274,38 @@ export function RouteList({ locked, following = false }: { locked: boolean; foll
         ))}
       </div>
 
+      {(() => {
+        const allMapSel = schema.data?.map_route_selections ?? {}
+        const otherMapTotal = Object.entries(allMapSel).reduce(
+          (acc, [mid, rids]) => (mid !== activeMapId && Array.isArray(rids) ? acc + rids.length : acc),
+          0,
+        )
+        if (otherMapTotal <= 0) return null
+        return (
+          <div
+            role="status"
+            className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-primary/35 bg-primary/10 px-2.5 py-1.5 text-xs text-primary"
+          >
+            <span>另有 {otherMapTotal} 条非当前地图线路处于勾选状态</span>
+            {!locked && (
+              <button
+                type="button"
+                onClick={() => set.mutate({ key: '_多图巡航航线', value: validSelected.length ? { [activeMapId]: validSelected } : {} })}
+                className="shrink-0 rounded bg-primary/20 px-1.5 py-0.5 text-[11px] font-medium hover:bg-primary/30"
+              >
+                仅保留当前
+              </button>
+            )}
+          </div>
+        )
+      })()}
+
       {hiddenOrOtherSelected.length > 0 && (
         <div
           role="status"
           className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-warning/35 bg-warning/10 px-2.5 py-1.5 text-xs text-warning"
         >
-          <span>另有 {hiddenOrOtherSelected.length} 条非当前列表航线处于勾选状态</span>
+          <span>另有 {hiddenOrOtherSelected.length} 条非当前列表线路处于勾选状态</span>
           {!locked && (
             <button
               type="button"

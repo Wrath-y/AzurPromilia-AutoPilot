@@ -21,6 +21,29 @@ import threading
 import time
 from pathlib import Path
 
+
+def _configure_compute_threads() -> int:
+    """限制 OpenCV / BLAS / OpenMP 底层线程池上限，防止与游戏及 WGC 抢占全部 CPU 核心。"""
+    raw = os.environ.get('APAP_CV_THREADS', '').strip()
+    if raw.isdigit() and int(raw) > 0:
+        limit = int(raw)
+    else:
+        cpus = os.cpu_count() or 8
+        limit = min(4, max(2, cpus // 4))
+    for name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS',
+                 'NUMEXPR_NUM_THREADS', 'OPENCV_FOR_THREADS_NUM', 'BLIS_NUM_THREADS',
+                 'VECLIB_MAXIMUM_THREADS'):
+        os.environ.setdefault(name, str(limit))
+    try:
+        import cv2
+        cv2.setNumThreads(limit)
+    except Exception:
+        pass
+    return limit
+
+
+_configure_compute_threads()
+
 from skibo.desktop import (WEBVIEW2_DOWNLOAD, DesktopInstance, StartupFeedback, StartupTrace,
                            data_root, is_admin, notify_error, resource_root, webview2_version)
 
@@ -406,6 +429,64 @@ def main(args, startup):
             while True:
                 time.sleep(1)
         else:
+            icon = ROOT / 'assets/brand/apap.ico'
+            webview_storage = root / 'desktop-profile' / 'webview2'
+            webview_storage.mkdir(parents=True, exist_ok=True)
+            native_host = ROOT / 'native' / 'apap_desktop_host.exe'
+            use_native_host = (
+                not args.smoke_test
+                and os.environ.get('APAP_NATIVE_DESKTOP', '1').strip() != '0'
+                and native_host.is_file()
+            )
+            if use_native_host:
+                import subprocess
+                feedback.update('APAP 正在打开原生 C# 桌面窗口…')
+                cmd = [
+                    str(native_host),
+                    '--url', url,
+                    '--storage', str(webview_storage),
+                    '--title', TITLE,
+                    '--parent-pid', str(os.getpid()),
+                ]
+                if icon.is_file():
+                    cmd.extend(['--icon', str(icon)])
+                if args.debug:
+                    cmd.append('--debug')
+                trace.event('native_desktop_host', 'spawn')
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    text=True,
+                    encoding='utf-8',
+                    errors='replace',
+                    bufsize=1,
+                )
+                hwnd = 0
+                try:
+                    line = proc.stdout.readline().strip() if proc.stdout else ''
+                    if line.startswith('HWND:'):
+                        hwnd = int(line[5:].strip())
+                except Exception:
+                    hwnd = 0
+                from skibo.desktop_chrome import NativeDesktopChrome
+                app.state.api.desktop_chrome = NativeDesktopChrome(proc, hwnd)
+                feedback.close()
+                try:
+                    proc.wait()
+                finally:
+                    app.state.api.desktop_chrome = None
+                    if proc.poll() is None:
+                        try:
+                            proc.terminate()
+                            proc.wait(timeout=2)
+                        except Exception:
+                            try:
+                                proc.kill()
+                            except Exception:
+                                pass
+                trace.event('native_desktop_host', 'end')
+                return 0
             feedback.update('APAP 正在打开桌面窗口…')
             with trace.phase('webview_create'):
                 import webview

@@ -525,6 +525,7 @@ class Timeline:
     ground_space_confirmed: bool = False
     stable_origin: bool = False
     comparison_reference: ComparisonReference | None = None
+    origin_heading_source: str = 'recorded'
 
     def _source_position(self, t):
         i = min(len(self.times)-1, max(0, bisect_right(self.times, t)-1))
@@ -708,9 +709,15 @@ def compile_timeline(raw, waypoints, *, air_speed, ground_speed=None, allowed=No
     edges.extend(Edge(mapped[r['t']], 'turn', (r['dx'],r['dy']), source_at=r['t']) for r in raw['turns'])
     order = {'up':0, 'down':1, 'turn':2}
     edges.sort(key=lambda e:(e.at, order[e.kind]))
+    dep_ref = waypoints[0].get('departure_ref') if waypoints else None
+    from src.map.tp_baseline import official_heading_for_departure_ref
+    official_h = official_heading_for_departure_ref(dep_ref)
+    resolved_heading = official_h if official_h is not None else origin.heading
+    heading_src = 'official_table' if official_h is not None else 'recorded'
     return Timeline(tuple(mapped[t] for t in ts), tuple(samples), tuple(edges), tuple(shape),
-                    mapped[ts[-1]], scaled, origin.heading, frozenset(required), base,
-                    departure_ref=waypoints[0].get('departure_ref') if waypoints else None,
+                    mapped[ts[-1]], scaled, resolved_heading, frozenset(required), base,
+                    departure_ref=dep_ref,
                     stable_origin=not origin.snapshot,
                     comparison_reference=build_comparison_reference(raw, start_index=origin.index,
-                                                                     allowed=allowed, clearance=clearance))
+                                                                     allowed=allowed, clearance=clearance),
+                    origin_heading_source=heading_src)

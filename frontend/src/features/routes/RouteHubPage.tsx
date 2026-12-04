@@ -3,12 +3,13 @@ import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
+import { PRODUCT_VERSION } from '@/lib/product'
 import type { Route } from '@/lib/types'
 import { useUi, type RouteHubIntent } from '@/stores/ui'
 
 export const ROUTE_HUB_URL = 'https://ap.88480721.xyz/'
 const ROUTE_HUB_ORIGIN = 'https://ap.88480721.xyz'
-const CLIENT_APP_VERSION = 'v0.2.4-79'
+const CLIENT_APP_VERSION = PRODUCT_VERSION
 
 async function collectAllLocalRoutes(extra?: { mapId: string; route: Route }) {
   const maps = await api.maps()
@@ -45,6 +46,21 @@ export function RouteHubPage() {
     const win = iframeRef.current?.contentWindow
     if (!pending || !win || !hubReadyRef.current) return
     pendingIntentRef.current = null
+    if (pending.action === 'upload_diag') {
+      win.postMessage(
+        {
+          type: 'apap:prefill-diag-upload',
+          filename: pending.filename,
+          bytes: pending.bytes,
+          title: pending.title,
+          description: pending.description,
+          category: pending.category,
+          appVersion: CLIENT_APP_VERSION,
+        },
+        ROUTE_HUB_ORIGIN,
+      )
+      return
+    }
     try {
       const bundleDoc = await collectAllLocalRoutes({ mapId: pending.mapId, route: pending.route })
       win.postMessage(
@@ -88,10 +104,10 @@ export function RouteHubPage() {
   useEffect(() => {
     const onMessage = async (event: MessageEvent) => {
       if (event.origin !== ROUTE_HUB_ORIGIN) return
+      const targetWin = iframeRef.current?.contentWindow
+      if (!targetWin || event.source !== targetWin) return
       const data = event.data
       if (!data || typeof data !== 'object' || typeof data.type !== 'string') return
-      const targetWin = iframeRef.current?.contentWindow
-      if (!targetWin) return
 
       if (data.type === 'apap:hub-ready') {
         hubReadyRef.current = true
@@ -134,14 +150,18 @@ export function RouteHubPage() {
           data.conflictMode === 'overwrite' || data.conflictMode === 'copy' ? data.conflictMode : 'ask'
 
         try {
-          // 1. 预检每条线路并加载对应地图的本地已有线路
+          // 1. 校验目标地图白名单，预检每条线路并加载对应地图的本地已有线路
+          const allowedMaps = new Set((await api.maps()).map((m) => m.id))
           const prepared: { item: any; targetMap: string; route: Route }[] = []
           const existingByMap = new Map<string, Route[]>()
 
           for (const item of items) {
             const doc = item?.document
             if (!doc || typeof doc !== 'object') continue
-            const targetMap = String(item.map_id || doc.map_id || 'sprout_valley')
+            const targetMap = String(item.map_id || doc.map_id || 'sprout_valley').trim()
+            if (!allowedMaps.has(targetMap)) {
+              throw new Error(`不支持的目标地图：${targetMap || '(空)'}`)
+            }
             const checked = await api.routeImport(targetMap, doc)
             prepared.push({ item, targetMap, route: { ...checked.route } })
             if (!existingByMap.has(targetMap)) {

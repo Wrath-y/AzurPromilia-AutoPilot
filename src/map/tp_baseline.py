@@ -5,6 +5,7 @@ from copy import deepcopy
 import json
 import math
 from pathlib import Path
+import sys
 
 VERSION = 'tp-official-v2'
 _OFFICIAL_CACHE: dict | None = None
@@ -36,6 +37,9 @@ def _find_official_tp_file() -> Path | None:
         Path(__file__).resolve().parents[2] / 'assets' / 'map' / 'official_tables' / 'map_scale_and_tp.json',
         Path(__file__).resolve().parents[3] / 'data' / 'assets' / 'map' / 'official_tables' / 'map_scale_and_tp.json',
     ]
+    meipass = getattr(sys, '_MEIPASS', None)
+    if meipass:
+        candidates.insert(0, Path(meipass) / 'assets' / 'map' / 'official_tables' / 'map_scale_and_tp.json')
     for p in candidates:
         if p.is_file():
             return p
@@ -124,3 +128,26 @@ def sample(map_id: str, identity: str, *, camera_id: str = 'manual-fixed-camera'
 
 # 兼容历史模块直接导入 SAMPLES（如记录页/诊断回溯）
 SAMPLES = _FALLBACK_SAMPLES
+
+
+def official_heading_for_departure_ref(departure_ref: dict | None) -> float | None:
+    """按航线起点 departure_ref 查官方固定 TP 落地朝向（精确到 0.01°），未命中返回 None。"""
+    if not isinstance(departure_ref, dict):
+        return None
+    map_id = departure_ref.get('map_id')
+    x, y = departure_ref.get('x'), departure_ref.get('y')
+    if not map_id or x is None or y is None:
+        return None
+    try:
+        identity = f'{float(x):.1f},{float(y):.1f}'
+    except (TypeError, ValueError):
+        return None
+    entry = sample(str(map_id), identity)
+    if not isinstance(entry, dict):
+        return None
+    if (entry.get('heading_quality') or {}).get('source') != 'official_table':
+        return None
+    heading = entry.get('heading_deg')
+    if isinstance(heading, (int, float)) and not isinstance(heading, bool) and math.isfinite(float(heading)):
+        return float(heading)
+    return None

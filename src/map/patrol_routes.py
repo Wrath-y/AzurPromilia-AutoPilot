@@ -110,6 +110,13 @@ class RouteWaypoint:
     #: 到达该航点后按 F 采集的时长（秒）；0 表示不采集。支持普通线路与录制线路。
     gather_seconds: float = 0.0
     gather_item: str = ''
+    #: 到达该航点后执行自动刷怪战斗循环的时长（秒）；0 表示不刷怪。
+    farm_seconds: float = 0.0
+    #: 刷怪模式：'orbit'（聚集区转圈刷怪）或 'spot'（定点刷怪）。
+    farm_mode: str = ''
+    #: 可自选循环战斗动作序列（如 ('e', 'r', 'lmb', 'lmb', 'lmb')）。
+    farm_actions: tuple[str, ...] = ()
+    farm_target: str = ''
 
 
 def effective_altitude_mode(seconds, mode=None):
@@ -121,6 +128,10 @@ def effective_altitude_mode(seconds, mode=None):
 LANDING_SECONDS_MAX = 10.0
 #: 单次按 F 采集时长上限（秒）。
 GATHER_SECONDS_MAX = 30.0
+#: 单航点自动刷怪时长上限（秒）。
+FARM_SECONDS_MAX = 180.0
+FARM_MODES = frozenset(('orbit', 'spot'))
+FARM_ACTION_TOKENS = frozenset(('lmb', 'e', 'r', 'f', '1', '2', '3'))
 
 
 def is_recorded_path(route_id, follow_mode=None):
@@ -171,7 +182,11 @@ class PatrolRoute:
              **({'altitude_mode': p.altitude_mode} if p.altitude_mode is not None else {}),
              **({'sprint_intervals': [item.to_dict() for item in p.sprint_intervals]} if p.sprint_intervals else {}),
              **({'gather_seconds': p.gather_seconds} if p.gather_seconds > 0 else {}),
-             **({'gather_item': p.gather_item} if p.gather_item else {})}
+             **({'gather_item': p.gather_item} if p.gather_item else {}),
+             **({'farm_seconds': p.farm_seconds} if p.farm_seconds > 0 else {}),
+             **({'farm_mode': p.farm_mode} if p.farm_mode else {}),
+             **({'farm_actions': list(p.farm_actions)} if p.farm_actions else {}),
+             **({'farm_target': p.farm_target} if p.farm_target else {})}
             for p in self.waypoints]}
 
 
@@ -383,6 +398,9 @@ def validate_route(data, world_map=None):
             ground_arrival = False
         if not isinstance(ground_arrival, bool):
             fail('ground_arrival must be a boolean', 'ground_arrival_type', f'第{index+1}个航点的到达方式标记须为布尔值。', field='ground_arrival', **context)
+        if index == 0 and ground_arrival:
+            # 首点为传送起点没有入段，自动归零避免巡航落地后触发非法陆行报错
+            ground_arrival = False
         landing_seconds = p.get('landing_seconds', 0.0)
         if landing_seconds is None:
             landing_seconds = 0.0
@@ -446,9 +464,47 @@ def validate_route(data, world_map=None):
             fail('gather_item must be a string up to 80 chars', 'gather_item',
                  f'第{index+1}个航点的采集物名称须为80字以内文本。', field='gather_item', **context)
         gather_item = gather_item.strip() if gather_seconds > 0 else ''
+        farm_seconds = p.get('farm_seconds', 0.0)
+        if farm_seconds is None:
+            farm_seconds = 0.0
+        if (isinstance(farm_seconds, bool) or not isinstance(farm_seconds, (int, float))
+                or not math.isfinite(farm_seconds) or not 0 <= farm_seconds <= FARM_SECONDS_MAX):
+            fail(f'farm_seconds must be a finite number in [0, {FARM_SECONDS_MAX:g}] seconds',
+                 'farm_seconds', f'第{index+1}个航点的刷怪时长须在 0~{FARM_SECONDS_MAX:g} 秒之间。',
+                 field='farm_seconds', **context)
+        farm_mode = str(p.get('farm_mode', '') or '').strip().lower()
+        if farm_seconds > 0:
+            if not farm_mode:
+                farm_mode = 'orbit'
+            elif farm_mode not in FARM_MODES:
+                fail('farm_mode must be orbit or spot', 'farm_mode',
+                     f'第{index+1}个航点的刷怪模式仅支持 orbit（转圈）或 spot（定点）。',
+                     field='farm_mode', **context)
+        else:
+            farm_mode = ''
+        raw_farm_actions = p.get('farm_actions')
+        farm_actions: tuple[str, ...] = ()
+        if farm_seconds > 0 and raw_farm_actions is not None:
+            if not isinstance(raw_farm_actions, list) or len(raw_farm_actions) > 24:
+                fail('farm_actions must be a list of up to 24 actions', 'farm_actions',
+                     f'第{index+1}个航点的战斗动作列表最多 24 步。', field='farm_actions', **context)
+            cleaned_actions = []
+            for tok in raw_farm_actions:
+                val = str(tok or '').strip().lower()
+                if val not in FARM_ACTION_TOKENS:
+                    fail(f'unsupported farm action: {tok}', 'farm_actions',
+                         f'第{index+1}个航点包含不支持的战斗动作：{tok}。', field='farm_actions', **context)
+                cleaned_actions.append(val)
+            farm_actions = tuple(cleaned_actions)
+        farm_target = p.get('farm_target', '') or ''
+        if not isinstance(farm_target, str) or len(farm_target.strip()) > 80:
+            fail('farm_target must be a string up to 80 chars', 'farm_target',
+                 f'第{index+1}个航点的刷怪目标名称须为80字以内文本。', field='farm_target', **context)
+        farm_target = farm_target.strip() if farm_seconds > 0 else ''
         result.append(RouteWaypoint(pid, float(p['x']), float(p['y']), point_name, must_reach, float(altitude_seconds),
                                     ground_arrival, float(landing_seconds), altitude_mode, intervals, ref, gap, track_t,
-                                    actions, float(gather_seconds), gather_item))
+                                    actions, float(gather_seconds), gather_item,
+                                    float(farm_seconds), farm_mode, farm_actions, farm_target))
     mode, digest = data.get('departure_input'), data.get('departure_input_digest')
     if 'departure_input' in data or 'departure_input_digest' in data:
         from src.map.input_origin import departure_digest

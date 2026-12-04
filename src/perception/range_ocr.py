@@ -39,4 +39,8 @@ class IndependentRangeOCR:
     def __call__(self, *, frame, box, threshold=.85, log=False):
         if not self.initialize():
             return []
+        try_fn = getattr(self.engine, 'try_ocr_with_status', None)
+        if callable(try_fn):
+            boxes, status = try_fn(frame, box=box, threshold=threshold)
+            return boxes if status == 'ok' else []
         return self.engine.ocr(frame, box=box, threshold=threshold)

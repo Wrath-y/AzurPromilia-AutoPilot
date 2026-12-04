@@ -21,7 +21,8 @@ class PreferencesTests(unittest.TestCase):
         self.store = UiPreferences(self.root)
 
     def test_read_is_independent_and_does_not_create_seed(self):
-        self.assertEqual(self.store.read(), dict(last_map_id='sprout_valley', last_routes={}, persistent_coordinates=False))
+        self.assertEqual(self.store.read(), dict(last_map_id='sprout_valley', last_routes={},
+                         persistent_coordinates=False, persistent_scan=False, persistent_auto_refresh=False))
         self.assertEqual(list(self.root.iterdir()), [])
         prefs = self.store.patch({'last_map_id': 'forest', 'persistent_coordinates': True})
         self.assertTrue(prefs['persistent_coordinates'])

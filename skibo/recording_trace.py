@@ -211,6 +211,16 @@ class _SegmentDraft:
         return rows
 
 
+def _read_pointer_acceleration():
+    """读取 SPI_GETMOUSE 三元组 [threshold1, threshold2, acceleration]；失败返回 None。"""
+    try:
+        from src.interaction.flight import FlightController
+        value = FlightController._read_pointer_acceleration()
+        return list(value) if isinstance(value, list) and len(value) == 3 else None
+    except Exception:
+        return None
+
+
 class Trace:
     """采样与识别由外层锁串行提交；视觉晚于按键返回，语义按原帧时刻而非返回时刻求交。"""
 
@@ -242,6 +252,7 @@ class Trace:
         self.macro_open: dict[str, float] = {}
         self.macro_key_events: list[dict] = []
         self.macro_mouse_events: list[tuple[float, int, int]] = []
+        self.pointer_acceleration = _read_pointer_acceleration()
         self.live_segment = False
         self.origin_window = OriginWindow()
         self.first_control = math.inf
@@ -596,9 +607,6 @@ class Trace:
         t0 = min(t0_candidates)
 
         events = []
-        straight_segments = []
-        w_down_at = None
-        other_held: set[str] = set()
         for ev in self.macro_key_events:
             st = round(max(0.0, float(ev['t']) - t0), 4)
             kind = ev['kind']
@@ -616,29 +624,6 @@ class Trace:
                 events.append({'t': st, 'kind': 'key_up', 'key': 'F', **({'item': item_name} if item_name else {})})
             else:
                 events.append({'t': st, 'kind': kind, 'key': key})
-            # 标注纯 W 直线段（持续 >= 1.5s 且期间无其他移动键、鼠标偏航极小）
-            if key == 'W':
-                if kind == 'key_down' and not other_held:
-                    w_down_at = ev['t']
-                elif kind == 'key_up' and w_down_at is not None:
-                    if (ev['t'] - w_down_at) >= 1.5:
-                        yaw_sum = sum(abs(dx) for mt, dx, _dy in self.macro_mouse_events if w_down_at <= mt <= ev['t'])
-                        if yaw_sum < 30:
-                            ph = self.phase(self.segment, (w_down_at + ev['t']) * 0.5)
-                            if ph in ('airborne', 'ground'):
-                                straight_segments.append({
-                                    'start': round(max(0.0, w_down_at - t0), 4),
-                                    'end': st,
-                                    'phase': ph,
-                                    'scalable': True,
-                                })
-                    w_down_at = None
-            elif key in ('A', 'S', 'D', 'Space', 'Ctrl', 'Shift'):
-                if kind == 'key_down':
-                    other_held.add(key)
-                    w_down_at = None
-                else:
-                    other_held.discard(key)
 
         for mt, dx, dy in self.macro_mouse_events:
             if mt < t0 - 0.05:
@@ -664,8 +649,10 @@ class Trace:
             'reference_flight_speed': self.reference_speed,
             'reference_ground_speed': self.ground_reference_speed,
             'start_heading': start_heading,
+            'pointer_acceleration': (list(self.pointer_acceleration)
+                                     if self.pointer_acceleration is not None else None),
+            'acceleration_policy': 'restore_on_playback_v1',
             'events': events,
-            'straight_segments': straight_segments,
             'recovery_anchors': recovery_anchors,
         }
         clean = validate_route(route).to_dict()
@@ -676,7 +663,6 @@ class Trace:
             stats=dict(
                 events=len(events),
                 duration=duration,
-                straight_segments=len(straight_segments),
                 recovery_anchors=len(recovery_anchors),
                 waypoints=len(clean.get('waypoints', ())),
             ),

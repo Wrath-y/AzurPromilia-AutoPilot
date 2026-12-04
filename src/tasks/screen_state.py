@@ -34,7 +34,6 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from src.map.patrol_motion import fast_bigmap
 
 #: 左上角：地图层级标题（"冒险地图" / "世界地图"）。
 TOPLEFT = (0.01, 0.01, 0.25, 0.15)
@@ -305,7 +304,7 @@ class FollowWorldProbe:
             return False
         if not 0. <= now-source.stamp < self._max_age:
             return False
-        crop = _crop(frame, TOPLEFT)
+        crop = _crop(frame, BOTTOM_RIGHT)
         if crop is None or not crop.size or not self._worker.submit(self._read, crop.copy(), source):
             return False
         self._pending = source
@@ -320,8 +319,8 @@ class FollowWorldProbe:
             try:
                 boxes, status = self._ocr(crop)
                 if status in ('ok', 'empty'):
-                    level = map_level_from_texts(_ocr_texts(boxes, MIN_CONFIDENCE))
-                    kind = 'bigmap' if level else 'world'
+                    joined = ''.join(t for t, _ in _ocr_texts(boxes, 0.75))
+                    kind = 'bigmap' if ('世界地图' in joined or '创建并追踪' in joined) else 'world'
             except Exception as exc:
                 kind, status = 'unknown', 'ocr_error:'+type(exc).__name__
         completed = self._clock()
@@ -364,7 +363,7 @@ class ScreenClassifier:
       （开图确认、传送前）用 ``force=True`` 绕过时窗缓存。
     """
 
-    def __init__(self, *, cache_size: int = 8, ttl: float = 0.20):
+    def __init__(self, *, cache_size: int = 8, ttl: float = 0.40):
         self._cache: dict[int, tuple[ScreenState, object]] = {}
         self._order: list[int] = []
         self._cache_size = max(1, int(cache_size))
@@ -429,27 +428,56 @@ class ScreenClassifier:
                 return replace(prev, source='cache')
 
         if not allow_ocr or ocr is None:
-            # 没有 OCR 可用时才退回像素签名（此时只能给出"是否大图"，
-            # 说不出地图层级）。正常路径下 OCR 永远是权威判据。
-            state = ScreenState("bigmap" if fast_bigmap(frame) else "world",
-                                None, "", (), "pixel")
+            state = ScreenState("unknown", None, "", (), "no_ocr")
             self._remember(frame, state)
             return state
 
-        # 权威判据：左上角 OCR 文本；若半透明底图高亮导致左上角 OCR 偶发漏读，
-        # 用正向像素签名 fast_bigmap 兜底确认，绝不把正在操作的大地图误判为 world。
-        texts = read_texts(ocr, frame, TOPLEFT)
+        # 1) 冒险地图主判据：右下角深色底板“世界地图”按钮（或标点面板“创建并追踪”），
+        #    完全替代透明背景易受底图文字重叠干扰的左上角“冒险地图”与三点取色。
+        br_texts = read_texts(ocr, frame, BOTTOM_RIGHT, min_confidence=0.75)
         self.ocr_calls += 1
-        level = map_level_from_texts(texts)
-        if level is None:
-            if fast_bigmap(frame):
-                state = ScreenState("bigmap", None, "", tuple(t for t, _ in texts), "pixel")
-            else:
-                state = ScreenState("world", None, "", tuple(t for t, _ in texts), "ocr")
-        else:
-            name, conflict = _adventure_title(ocr, frame) if level == ADVENTURE_MAP else ('', False)
-            state = ScreenState("bigmap", level, name,
-                                tuple(t for t, _ in texts), "ocr", title_conflict=conflict)
+        br_joined = "".join(t for t, _ in br_texts)
+        if "世界地图" in br_joined or "创建并追踪" in br_joined:
+            name, conflict = _adventure_title(ocr, frame)
+            state = ScreenState("bigmap", ADVENTURE_MAP, name,
+                                tuple(t for t, _ in br_texts), "ocr", title_conflict=conflict)
+            self._remember(frame, state)
+            return state
+
+        # 1b) 大世界快速短路：右下角出现飞行键（Space/Shift）或地面战斗键（Q/E/R），直接确认大世界，跳过中部与顶部横幅 OCR
+        if ('Space' in br_joined or 'Shift' in br_joined or ('Q' in br_joined and 'E' in br_joined and 'R' in br_joined)):
+            state = ScreenState("world", None, "", tuple(t for t, _ in br_texts), "ocr")
+            self._remember(frame, state)
+            return state
+
+        # 2) 世界地图主判据：不可拖动的白底黑字中部区域入口（同时出现“新芽山谷”与“弗利斯城邦”，
+        #    或中部命中至少一张区域名且左上角读到“世界地图”）。
+        if "Space" not in br_joined and "Shift" not in br_joined:
+            mid_texts = read_texts(ocr, frame, MIDDLE, min_confidence=0.75)
+            mid_joined = "".join(t for t, _ in mid_texts)
+            mid_hits = [title for title in ADVENTURE_TITLES if title in mid_joined or any(name_matches(t, title) for t, _ in mid_texts)]
+            if len(mid_hits) >= 2:
+                state = ScreenState("bigmap", WORLD_MAP, "",
+                                    tuple(t for t, _ in mid_texts), "ocr")
+                self._remember(frame, state)
+                return state
+            if len(mid_hits) == 1:
+                tl_texts = read_texts(ocr, frame, TOPLEFT)
+                if map_level_from_texts(tl_texts) == WORLD_MAP:
+                    state = ScreenState("bigmap", WORLD_MAP, "",
+                                        tuple(t for t, _ in mid_texts), "ocr")
+                    self._remember(frame, state)
+                    return state
+
+        # 3) 顶部居中横幅兜底（防止右下角被临时浮层遮挡时仍能识别冒险地图）
+        banner_name, banner_conflict = _adventure_title(ocr, frame)
+        if banner_name and not banner_conflict:
+            state = ScreenState("bigmap", ADVENTURE_MAP, banner_name,
+                                tuple(t for t, _ in br_texts), "ocr", title_conflict=False)
+            self._remember(frame, state)
+            return state
+
+        state = ScreenState("world", None, "", tuple(t for t, _ in br_texts), "ocr")
         self._remember(frame, state)
         return state
 

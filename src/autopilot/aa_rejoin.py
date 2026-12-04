@@ -293,7 +293,11 @@ def perform(r, base, reason, *, started_at=None):
     require(report['spent_seconds'] < MAX_TOTAL_SECONDS and
             (last is None or last[0] != r.brain.cursor or plan.distance-last[1] >= MIN_RETRY_PROGRESS_M*r.units),
             '原航段尚未取得足够实测进展，不反复停车接回')
-    until = min(begun+MAX_REJOIN_SECONDS,begun+MAX_TOTAL_SECONDS-report['spent_seconds'],
+    # 有大地图重锚兜底时，低纹理草地/水面原地干等 8s 无意义，缩短至 2.5s 快速转入大地图重锚
+    can_bigmap_anchor = (getattr(r, 'strategy', '') != '仅小地图'
+                         and getattr(r, '_reanchors', 0) < getattr(r, 'MAX_REANCHORS', 0))
+    rejoin_cap = min(MAX_REJOIN_SECONDS, 2.5) if can_bigmap_anchor else MAX_REJOIN_SECONDS
+    until = min(begun+rejoin_cap,begun+MAX_TOTAL_SECONDS-report['spent_seconds'],
                 getattr(r.task,'_patrol_deadline',math.inf))
     endpoint = getattr(r.brain,'_endpoint_deadline',None)
     if endpoint is not None:
@@ -370,7 +374,13 @@ def perform(r, base, reason, *, started_at=None):
                 f2, t2 = r._capture(clock())
                 if f2 is None or t2 is None:
                     f2 = r.task.next_frame()
-                    t2 = clock()
+                    meta2 = r.task.metadata_for_frame(f2) if f2 is not None else None
+                    now_f2 = clock()
+                    if (meta2 is not None and isinstance(getattr(meta2, 'timestamp', None), (int, float))
+                            and math.isfinite(meta2.timestamp) and 0.0 <= now_f2 - float(meta2.timestamp) <= 0.6):
+                        t2 = float(meta2.timestamp)
+                    else:
+                        f2, t2 = None, None
                 if f2 is not None and t2 is not None:
                     fix2 = r.localizer.locate(f2, t2, prior=p1, search_radius=60.0 * r.units)
                     if fix2.accepted and fix2.position is not None:
@@ -378,14 +388,10 @@ def perform(r, base, reason, *, started_at=None):
                         dist_u = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
                         if dist_u >= 2.0 * r.units:
                             from .geometry import bearing as _bearing
-                            from .arrow import ArrowReading as _ArrowReading
                             disp_hdg = _bearing(p2[0] - p1[0], p2[1] - p1[1])
+                            # 仅以显式位移重锚来源写入位置与朝向先验，绝不伪造高分小地图箭头读数。
                             r.est.observe_anchor(p2, max(float(fix2.sigma), 2.5 * r.units), t2,
                                                  heading=disp_hdg, source='rejoin_nudge')
-                            r.est.observe_arrow(_ArrowReading(
-                                heading=disp_hdg, score=0.95, margin=0.35,
-                                source='rejoin_two_point_nudge', sigma_deg=4.0,
-                            ), t2)
                             r.brain._pending = None
                             r.brain._anchor_reason = None
                             r.brain._plan = r.brain._steer_leg = r.brain._pivot = None

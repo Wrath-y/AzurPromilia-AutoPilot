@@ -206,6 +206,19 @@ namespace ApapNativeInput
             SendInput(1, inp, Marshal.SizeOf(typeof(INPUT)));
         }
 
+        private static void SendWholeMouse(int dx, int dy, IntPtr targetHwnd)
+        {
+            if (_stopRequested || GetForegroundWindow() != targetHwnd) return;
+            INPUT[] inp = new INPUT[1];
+            inp[0].type = INPUT_MOUSE;
+            inp[0].u.mi = new MOUSEINPUT
+            {
+                dx = dx, dy = dy,
+                mouseData = 0, dwFlags = MOUSEEVENTF_MOVE, time = 0, dwExtraInfo = UIntPtr.Zero
+            };
+            SendInput(1, inp, Marshal.SizeOf(typeof(INPUT)));
+        }
+
         private static void SendLinearMouse(int dx, int dy, IntPtr targetHwnd)
         {
             const int stepCap = 4;
@@ -347,7 +360,7 @@ namespace ApapNativeInput
 
         private struct MacroEvent { public double T; public char Kind; public int A; public int B; public double Extra; public string Text; }
 
-        private static int RunPlay(IntPtr targetHwnd, string tsvPath)
+        private static int RunPlay(IntPtr targetHwnd, string tsvPath, bool split)
         {
             Console.OutputEncoding = Encoding.UTF8;
             StartStdinStopWatcher();
@@ -438,9 +451,25 @@ namespace ApapNativeInput
                     }
                     else if (ev.Kind == 'M')
                     {
-                        int dx = Math.Max(-360, Math.Min(360, ev.A));
-                        int dy = Math.Max(-360, Math.Min(360, ev.B));
-                        if (dx != 0 || dy != 0) { SendLinearMouse(dx, dy, targetHwnd); executed++; }
+                        int dx = ev.A;
+                        int dy = ev.B;
+                        if (dx != 0 || dy != 0)
+                        {
+                            int span = Math.Max(Math.Abs(dx), Math.Abs(dy));
+                            int parts = Math.Max(1, (span + 359) / 360);
+                            int px = 0, py = 0;
+                            for (int p = 1; p <= parts; p++)
+                            {
+                                int tx = (int)Math.Round((double)dx * p / parts);
+                                int ty = (int)Math.Round((double)dy * p / parts);
+                                int sx = tx - px, sy = ty - py;
+                                px = tx; py = ty;
+                                if (sx == 0 && sy == 0) continue;
+                                if (split) SendLinearMouse(sx, sy, targetHwnd);
+                                else SendWholeMouse(sx, sy, targetHwnd);
+                            }
+                            executed++;
+                        }
                     }
                     else if (ev.Kind == 'G')
                     {
@@ -467,7 +496,7 @@ namespace ApapNativeInput
 
         public static int Main(string[] args)
         {
-            if (args.Length < 2) { Console.Error.WriteLine("Usage: apap_input_host.exe capture <hwnd> | play <hwnd> <tsv>"); return 1; }
+            if (args.Length < 2) { Console.Error.WriteLine("Usage: apap_input_host.exe capture <hwnd> | play <hwnd> <tsv> [split]"); return 1; }
             string mode = args[0].ToLowerInvariant();
             IntPtr hwnd = new IntPtr(long.Parse(args[1], CultureInfo.InvariantCulture));
             try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.High; } catch { }
@@ -476,7 +505,11 @@ namespace ApapNativeInput
             try
             {
                 if (mode == "capture") return RunCapture(hwnd);
-                if (mode == "play" && args.Length >= 3) return RunPlay(hwnd, args[2]);
+                if (mode == "play" && args.Length >= 3)
+                {
+                    bool split = !(args.Length >= 4 && args[3] == "0");
+                    return RunPlay(hwnd, args[2], split);
+                }
                 return 1;
             }
             finally { if (timerSet) timeEndPeriod(1); }

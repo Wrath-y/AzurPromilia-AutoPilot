@@ -84,10 +84,30 @@ class OCREngine:
                         if not path.is_file() or path.stat().st_size == 0:
                             raise FileNotFoundError(f'缺少本地OCR文件：{path}')
                     options = {key: str(path) for key, path in paths.items()}
-                self._ocr_model = ONNXPaddleOcr(
-                    **options, use_angle_cls=False, use_openvino=True, use_npu=False,
-                    save_crop_res=False, drop_score=0.0, logger=logger,
-                )
+                _ov = None
+                _orig_compile = None
+                try:
+                    import openvino as _ov
+                    _orig_compile = _ov.Core.compile_model
+                    def _limited_compile(core_self, model, device_name=None, config=None, *a, **kw):
+                        cfg = dict(config) if isinstance(config, dict) else {}
+                        if device_name is None or 'CPU' in str(device_name).upper():
+                            cfg.setdefault('INFERENCE_NUM_THREADS', 2)
+                            cfg.setdefault('NUM_STREAMS', '1')
+                        if device_name is not None:
+                            return _orig_compile(core_self, model, device_name, cfg, *a, **kw)
+                        return _orig_compile(core_self, model, config=cfg, *a, **kw)
+                    _ov.Core.compile_model = _limited_compile
+                except Exception:
+                    _ov = None
+                try:
+                    self._ocr_model = ONNXPaddleOcr(
+                        **options, use_angle_cls=False, use_openvino=True, use_npu=False,
+                        save_crop_res=False, drop_score=0.0, logger=logger,
+                    )
+                finally:
+                    if _ov is not None and _orig_compile is not None:
+                        _ov.Core.compile_model = _orig_compile
             except Exception as exc:
                 self._ocr_model = None
                 self._initialization_error = f"{type(exc).__name__}: {exc}"

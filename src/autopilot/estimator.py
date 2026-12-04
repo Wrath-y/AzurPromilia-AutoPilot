@@ -201,22 +201,35 @@ class PositionFilter:
         return True, nis, ""
 
     def observe_position(self, z, sigma, t, *, gate=True, allow_reset=True):
-        R = np.eye(2) * float(sigma) ** 2
+        # 高速飞行期间存在帧延迟与速度增益波动，按当前预测速度引入动态观测方差，
+        # 避免 14~20 单位的正常巡航残差被过窄的 1.7u 先验方差误判为野点（静止时附加项为 0，不影响定点精度）。
+        x_pred, _ = self.state_at(float(t))
+        v_est = math.hypot(float(x_pred[2]), float(x_pred[3]))
+        eff_sigma = math.hypot(float(sigma), 0.14 * v_est)
+        R = np.eye(2) * eff_sigma ** 2
         blind_age = (float(t) - self.last_fix_at) if self.last_fix_at is not None else 0.0
-        # 盲推超过 3.5s 后重新抓到 SIFT 绝对定位时放宽门限，首帧即平滑拉回，避免把真实重连当“瞬移”拒掉。
-        eff_gate = (self.cfg.fix_gate * 4.0 if blind_age >= 3.5 else self.cfg.fix_gate) if gate else None
+        # 盲推超过 2.0s / 3.5s 后重新抓到绝对定位时平滑放宽门限，避免把真实重连当“瞬移”拒掉。
+        if gate:
+            if blind_age >= 3.5:
+                eff_gate = self.cfg.fix_gate * 4.0
+            elif blind_age >= 2.0:
+                eff_gate = self.cfg.fix_gate * 3.0
+            else:
+                eff_gate = self.cfg.fix_gate
+        else:
+            eff_gate = None
         ok, nis, reason = self._insert(t, _H_POS, z, R, eff_gate)
         if ok:
             self.last_fix_at = max(self.last_fix_at or -math.inf, float(t))
             self._rejected.clear()
             return True, nis, ""
         if not allow_reset:
-            # bridge 复核候选不可污染普通三一致恢复队列，也不能靠重复拒绝续租预算。
+            # bridge 复核候选不可污染普通一致恢复队列，也不能靠重复拒绝续租预算。
             self._rejected.clear()
             return False, nis, reason
         if reason == "gate":
             self._rejected.append((float(t), tuple(z), float(sigma)))
-            min_consistent = 2 if blind_age >= 3.5 else 3
+            min_consistent = 2 if blind_age >= 1.5 else 3
             if self._consistent_rejections(min_count=min_consistent):
                 self.reset(z, max(float(sigma) * 1.5, 2.0 * self.cfg.units), t, keep_velocity=True)
                 self.events.append(dict(event="position_reset", at=float(t), x=z[0], y=z[1],
@@ -346,7 +359,11 @@ class HeadingFilter:
                 self.character_var = min(self.character_var + 0.5 * dt, self.camera_var() + 4.0)
             else:
                 self.character = wrap360(self.character + math.copysign(step, gap))
-                self.character_var += (0.35 * step) ** 2 + 1.0 * dt
+                if abs(gap) >= 135.0:
+                    # 近 180° 转身存在顺/逆时针二义性，放大预测方差以信任实测箭头。
+                    self.character_var += (0.85 * step) ** 2 + 25.0 * dt
+                else:
+                    self.character_var += (0.35 * step) ** 2 + 1.0 * dt
         else:
             self.character_var += 0.2 * dt
 
@@ -361,17 +378,30 @@ class HeadingFilter:
         innov = angle_diff(heading, self.character)
         s = self.character_var + r
         if innov * innov > (self.cfg.heading_gate_sigma ** 2) * s:
-            if float(sigma) <= 4.0:
-                self._reject_streak = [x for x in self._reject_streak if t - x[0] <= 2.0] + [(t, heading, source)]
+            if float(sigma) <= 8.0:
+                self._reject_streak = [x for x in self._reject_streak if t - x[0] <= 2.0] + [(t, heading, source, float(sigma))]
                 streak = self._reject_streak[-3:]
-                if len(streak) == 3 and max(abs(angle_diff(a[1], b[1])) for a in streak for b in streak) <= 10.0:
-                    mean = wrap360(streak[-1][1] + sum(angle_diff(x[1], streak[-1][1]) for x in streak) / 3.0)
-                    self.character, self.character_var = mean, r + 9.0
-                    self._reject_streak = []
-                    self.events.append(dict(event="character_reset", at=t, heading=mean, source=source))
-                    if self.steady(t):
-                        self._camera_update(mean, r + 9.0, t, force=True)
-                    return True, innov
+                if len(streak) == 3:
+                    steady_ok = (all(x[3] <= 4.0 for x in streak)
+                                 and max(abs(angle_diff(a[1], b[1])) for a in streak for b in streak) <= 10.0)
+                    if steady_ok:
+                        mean = wrap360(streak[-1][1] + sum(angle_diff(x[1], streak[-1][1]) for x in streak) / 3.0)
+                        self.character, self.character_var = mean, r + 9.0
+                        self._reject_streak = []
+                        self.events.append(dict(event="character_reset", at=t, heading=mean, source=source))
+                        if self.steady(t):
+                            self._camera_update(mean, r + 9.0, t, force=True)
+                        return True, innov
+                    if self.holding and streak[-1][0] - streak[0][0] <= 0.8:
+                        d1 = angle_diff(streak[1][1], streak[0][1])
+                        d2 = angle_diff(streak[2][1], streak[1][1])
+                        if d1 * d2 >= 0.0 and abs(d1) <= 55.0 and abs(d2) <= 55.0 and abs(d1) + abs(d2) <= 95.0:
+                            latest = wrap360(streak[-1][1])
+                            self.character, self.character_var = latest, r + 16.0
+                            self._reject_streak = []
+                            self.events.append(dict(event="character_reset", at=t, heading=latest,
+                                                    source=source, reason="turning_arrow_track"))
+                            return True, innov
             return False, innov
         self._reject_streak = []
         k = self.character_var / s

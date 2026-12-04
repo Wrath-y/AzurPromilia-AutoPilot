@@ -18,7 +18,17 @@ MAX_ZIP_BYTES = 150 * 1024 * 1024       # 单次导出包上限 150 MiB
 MAX_LOG_FILES = 6                        # 最多附带最近 6 份非空日志
 MAX_SINGLE_LOG_BYTES = 2 * 1024 * 1024   # 单份日志最多取末尾 2 MiB
 RUN_ID_RE = re.compile(r'^[A-Za-z0-9._-]{1,96}$')
-EXPORT_NAME_RE = re.compile(r'^APAP-diag-[A-Za-z0-9._-]{1,80}\.zip$')
+EXPORT_NAME_RE = re.compile(r'^APAP-diag-[A-Za-z0-9._-]{1,96}\.zip$')
+
+
+def _app_version_tag() -> str:
+    try:
+        from skibo.github_update import CURRENT_VERSION
+        raw = str(CURRENT_VERSION or '').strip()
+    except Exception:
+        raw = ''
+    safe = re.sub(r'[^A-Za-z0-9._-]+', '', raw)[:24]
+    return safe or 'dev'
 
 
 def _safe_run_dir(root: Path, run_id: str | None) -> tuple[str | None, Path | None]:
@@ -86,17 +96,41 @@ def export_diagnostic_bundle(
     root: Path,
     *,
     run_id: str | None = None,
+    run_ids: list[str] | None = None,
     environment: dict | None = None,
     open_folder: bool = False,
 ) -> dict:
     root = Path(root).resolve()
-    resolved_run_id, run_dir = _safe_run_dir(root, run_id)
+    resolved_runs: list[tuple[str, Path]] = []
+    seen_ids: set[str] = set()
+    if run_ids:
+        for raw_rid in run_ids:
+            rid_str = str(raw_rid or '').strip()
+            if not rid_str or rid_str in seen_ids:
+                continue
+            r_id, r_dir = _safe_run_dir(root, rid_str)
+            if r_id is not None and r_dir is not None:
+                seen_ids.add(r_id)
+                resolved_runs.append((r_id, r_dir))
+    else:
+        r_id, r_dir = _safe_run_dir(root, run_id)
+        if r_id is not None and r_dir is not None:
+            resolved_runs.append((r_id, r_dir))
+
+    resolved_run_id = resolved_runs[0][0] if resolved_runs else None
+    resolved_run_ids = [rid for rid, _ in resolved_runs]
 
     exports_dir = root / 'exports'
     exports_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
-    tag = (resolved_run_id[:12] if resolved_run_id else 'logs')
-    filename = f'APAP-diag-{tag}-{stamp}.zip'
+    if len(resolved_runs) > 1:
+        tag = f'{len(resolved_runs)}runs'
+    elif resolved_run_id:
+        tag = resolved_run_id[:12]
+    else:
+        tag = 'logs'
+    ver_tag = _app_version_tag()
+    filename = f'APAP-diag-{ver_tag}-{tag}-{stamp}.zip'
     zip_path = exports_dir / filename
 
     included: list[dict] = []
@@ -171,13 +205,17 @@ def export_diagnostic_bundle(
                 except OSError:
                     skipped.append(f'logs/{lp.name}')
 
-        # 4. 指定（或最近一次）运行记录的 JSON、故障现场截图、证据图与过程图
-        if run_dir is not None and resolved_run_id is not None:
-            run_files = [p for p in run_dir.rglob('*') if p.is_file()]
-            run_files.sort(key=lambda p: _priority_key(p.relative_to(run_dir).as_posix()))
-            for fp in run_files:
-                rel = fp.relative_to(run_dir).as_posix()
-                arc = f'run/{resolved_run_id}/{rel}'
+        # 4. 指定（单条或多条）运行记录的 JSON、故障现场截图、证据图与过程图（按排障价值跨记录优先打包）
+        if resolved_runs:
+            all_run_entries: list[tuple[tuple[int, str], str, Path, str]] = []
+            for r_id, r_dir in resolved_runs:
+                for fp in r_dir.rglob('*'):
+                    if not fp.is_file():
+                        continue
+                    rel = fp.relative_to(r_dir).as_posix()
+                    all_run_entries.append((_priority_key(rel), r_id, fp, f'run/{r_id}/{rel}'))
+            all_run_entries.sort(key=lambda item: (item[0][0], item[1], item[0][1]))
+            for _, _, fp, arc in all_run_entries:
                 try:
                     size = fp.stat().st_size
                     if not _can_add(size):
@@ -192,8 +230,11 @@ def export_diagnostic_bundle(
         # 5. 写入导出清单
         manifest = {
             'schema': 1,
+            'version': ver_tag,
             'exported_at': datetime.now().isoformat(timespec='seconds'),
             'run_id': resolved_run_id,
+            'run_ids': resolved_run_ids,
+            'run_count': len(resolved_run_ids),
             'file_count': len(included),
             'skipped_count': len(skipped),
             'truncated': truncated,
@@ -207,11 +248,142 @@ def export_diagnostic_bundle(
     return {
         'ok': True,
         'run_id': resolved_run_id,
+        'run_ids': resolved_run_ids,
+        'run_count': len(resolved_run_ids),
         'filename': filename,
         'size_bytes': zip_path.stat().st_size,
         'file_count': len(included) + 1,
         'skipped_count': len(skipped),
         'truncated': truncated,
         'opened_folder': opened,
+        'download_url': f'/api/runs/export/{filename}',
+    }
+
+
+def export_discovery_evidence_bundle(
+    root: Path,
+    *,
+    map_id: str,
+    items: list[dict],
+    run_ids: list[str] | None = None,
+    environment: dict | None = None,
+) -> dict:
+    """打包用户勾选的发现记录及其小地图/浮标截图与原始观测数据，用于上传线路库核实误报与 CNN 训练。"""
+    root = Path(root).resolve()
+    export_dir = root / 'exports'
+    export_dir.mkdir(parents=True, exist_ok=True)
+    safe_map = re.sub(r'[^A-Za-z0-9._-]+', '_', str(map_id or 'map'))[:24] or 'map'
+    stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
+    ver_tag = _app_version_tag()
+    filename = f'APAP-diag-{ver_tag}-evidence-{safe_map}-{stamp}.zip'
+    zip_path = export_dir / filename
+
+    clean_runs: list[str] = []
+    seen_runs: set[str] = set()
+    for raw_rid in (run_ids or []):
+        rid = str(raw_rid or '').strip()
+        if rid and rid not in seen_runs and '/' not in rid and '\\' not in rid and '..' not in rid:
+            seen_runs.add(rid)
+            clean_runs.append(rid)
+    for it in (items or []):
+        if isinstance(it, dict):
+            for key in ('evidence_run_id', 'run_id'):
+                rid = str(it.get(key) or '').strip()
+                if rid and rid not in seen_runs and '/' not in rid and '\\' not in rid and '..' not in rid:
+                    seen_runs.add(rid)
+                    clean_runs.append(rid)
+
+    included: list[dict] = []
+    skipped: list[str] = []
+    written_bytes = 0
+    max_bytes = 80 * 1024 * 1024
+    truncated = False
+
+    def _add_bytes(zf: zipfile.ZipFile, arc: str, data: bytes) -> None:
+        nonlocal written_bytes
+        zf.writestr(arc, data)
+        included.append({'path': arc, 'size': len(data)})
+        written_bytes += len(data)
+
+    with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        if environment is not None:
+            _add_bytes(zf, 'environment.json', json.dumps(environment, ensure_ascii=False, indent=2).encode('utf-8'))
+
+        selected_payload = {
+            'schema': 1,
+            'kind': 'discovery_evidence_bundle',
+            'exported_at': datetime.now().isoformat(timespec='seconds'),
+            'map_id': map_id,
+            'count': len(items),
+            'run_ids': clean_runs,
+            'items': items,
+        }
+        _add_bytes(zf, 'selected_discoveries.json', json.dumps(selected_payload, ensure_ascii=False, indent=2).encode('utf-8'))
+
+        checkpoints = root / 'checkpoints' / 'short_full_patrol'
+        for rid in clean_runs:
+            run_dir = checkpoints / rid
+            if not run_dir.is_dir():
+                continue
+            for sub_name in ('special_icons', 'egg_evidence'):
+                sub_dir = run_dir / sub_name
+                if not sub_dir.is_dir():
+                    continue
+                for fp in sorted(sub_dir.rglob('*')):
+                    if not fp.is_file():
+                        continue
+                    rel = fp.relative_to(run_dir).as_posix()
+                    arc = f'evidence/{rid}/{rel}'
+                    try:
+                        sz = fp.stat().st_size
+                    except OSError:
+                        skipped.append(arc)
+                        continue
+                    if written_bytes + sz > max_bytes:
+                        truncated = True
+                        skipped.append(arc)
+                        continue
+                    try:
+                        zf.write(fp, arc)
+                        included.append({'path': arc, 'size': sz})
+                        written_bytes += sz
+                    except OSError:
+                        skipped.append(arc)
+            for meta_name in ('eggs.json', 'summary.json'):
+                mp = run_dir / meta_name
+                if mp.is_file():
+                    arc = f'evidence/{rid}/{meta_name}'
+                    sz = mp.stat().st_size
+                    if sz <= 4 * 1024 * 1024 and written_bytes + sz <= max_bytes:
+                        try:
+                            zf.write(mp, arc)
+                            included.append({'path': arc, 'size': sz})
+                            written_bytes += sz
+                        except OSError:
+                            skipped.append(arc)
+
+        manifest = {
+            'schema': 1,
+            'kind': 'discovery_evidence_bundle',
+            'exported_at': datetime.now().isoformat(timespec='seconds'),
+            'map_id': map_id,
+            'item_count': len(items),
+            'run_ids': clean_runs,
+            'file_count': len(included),
+            'skipped_count': len(skipped),
+            'truncated': truncated,
+            'files': included,
+            'skipped': skipped[:100],
+        }
+        zf.writestr('manifest.json', json.dumps(manifest, ensure_ascii=False, indent=2).encode('utf-8'))
+
+    return {
+        'ok': True,
+        'filename': filename,
+        'size_bytes': zip_path.stat().st_size,
+        'file_count': len(included) + 1,
+        'item_count': len(items),
+        'run_count': len(clean_runs),
+        'truncated': truncated,
         'download_url': f'/api/runs/export/{filename}',
     }

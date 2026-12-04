@@ -8,7 +8,7 @@ from .geometry import angle_diff, bearing, wrap360
 def aa_stationary_evidence(now, since, arrows, fixes, units, *, diagnostics=None):
     """AA停键重试准入；各门单独诊断，静止箭头绝不用于offset校正。"""
     recent = [r for r in arrows if since <= r[0] <= now and now-r[0] <= .6]
-    unique = {f['captured_at']: f for f in fixes if f['source'] in ('sift', 'dense_ncc')
+    unique = {f['captured_at']: f for f in fixes if f['source'] in ('sift', 'dense_ncc', 'spectral_dense')
               and since <= f['captured_at'] <= now and now-f['captured_at'] <= 1.5}
     votes = [unique[t] for t in sorted(unique)][-3:]
     arrow_finite = bool(recent) and all(math.isfinite(v) for row in recent for v in row)

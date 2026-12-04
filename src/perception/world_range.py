@@ -69,45 +69,78 @@ def read_world_ranges(frame, ocr, *, max_candidates=4, budget_seconds=.8, clock=
             if not unique:
                 return (), 'candidate_budget'
         candidates = []
+        import cv2
+        # 主裁区：84x42 (+11px) 紧裁去背景并 2x 放大，解决远距三位数丢首位（如 113m->13m）；
+        # 仅在主裁区无有效读数且仍有预算/候选数不多时，退到 108x56 (+8px) 2x 兜底。
+        ocr_calls = 0
+        max_ocr_calls = max(max_candidates, 4)
         for kind, center in icons:
             if clock.perf_counter()-started > budget_seconds:
                 return (), 'processing_budget'
             cx, cy = center
-            x, y = max(0, int(cx-58*scale)), max(0, int(cy+8*scale))
-            w, h = min(width-x, round(116*scale)), min(height-y, round(64*scale))
-            if w <= 0 or h <= 0:
-                continue
+            roi_specs = [(42.0, 11.0, 84.0, 42.0)]
+            if len(icons) <= 2:
+                roi_specs.append((54.0, 8.0, 108.0, 56.0))
             labels = []
-            for box in ocr(frame=frame, box=(x, y, w, h), threshold=.70, log=False):
-                text = str(getattr(box, 'name', '')).strip()
-                match = _DISTANCE.fullmatch(text)
-                confidence = float(getattr(box, 'confidence', 0.))
-                values = tuple(float(getattr(box, key, 0.)) for key in ('x','y','width','height'))
-                if (match is None or not math.isfinite(confidence) or not .70 <= confidence <= 1
-                        or not all(math.isfinite(v) for v in values)):
+            for half_w, y_off, box_w, box_h in roi_specs:
+                if ocr_calls >= max_ocr_calls or clock.perf_counter()-started > budget_seconds:
+                    break
+                x, y = max(0, int(round(cx - half_w * scale))), max(0, int(round(cy + y_off * scale)))
+                w, h = min(width - x, round(box_w * scale)), min(height - y, round(box_h * scale))
+                if w <= 0 or h <= 0:
                     continue
-                dm = int(match[1])
-                if not 1 <= dm <= 200:
+                roi_img = frame[y:y + h, x:x + w]
+                if roi_img.size == 0:
                     continue
-                bx, by, bw, bh = values
-                if (not 6*scale <= bh <= 42*scale or not 0 < bw <= 112*scale
-                        or not y <= by < by+bh <= y+h or not x <= bx < bx+bw <= x+w
-                        or abs(bx+bw/2-cx) > 46*scale):
-                    continue
-                crop_bgr = None
-                try:
-                    import cv2
-                    cy_mid = cy + 22.0 * scale
-                    rx0 = max(0, int(round(cx - 80.0 * scale)))
-                    ry0 = max(0, int(round(cy_mid - 60.0 * scale)))
-                    rx1 = min(width, int(round(cx + 80.0 * scale)))
-                    ry1 = min(height, int(round(cy_mid + 60.0 * scale)))
-                    raw_c = frame[ry0:ry1, rx0:rx1, :3]
-                    if raw_c.size > 0:
-                        crop_bgr = cv2.resize(raw_c, (160, 120), interpolation=cv2.INTER_AREA) if raw_c.shape[:2] != (120, 160) else raw_c.copy()
-                except Exception:
+                up = 2.0
+                uw, uh = max(1, int(round(w * up))), max(1, int(round(h * up)))
+                up_img = cv2.resize(roi_img, (uw, uh), interpolation=cv2.INTER_CUBIC)
+                ocr_calls += 1
+                pass_labels = []
+                for box in ocr(frame=up_img, box=None, threshold=.70, log=False):
+                    text = str(getattr(box, 'name', '')).strip()
+                    match = _DISTANCE.fullmatch(text)
+                    confidence = float(getattr(box, 'confidence', 0.))
+                    values = tuple(float(getattr(box, key, 0.)) for key in ('x','y','width','height'))
+                    if (match is None or not math.isfinite(confidence) or not .70 <= confidence <= 1
+                            or not all(math.isfinite(v) for v in values)):
+                        continue
+                    dm = int(match[1])
+                    if not 1 <= dm <= 250:
+                        continue
+                    rbx, rby, rbw, rbh = values
+                    # 兼容真实局部 2x 坐标与单测 Mock 直接返回的原图绝对坐标
+                    in_abs_roi = (x <= rbx < rbx + rbw <= x + w and y <= rby < rby + rbh <= y + h)
+                    in_local_up = (0 <= rbx < rbx + rbw <= uw + 1.5 and 0 <= rby < rby + rbh <= uh + 1.5)
+                    if in_local_up and not in_abs_roi:
+                        bx, by, bw, bh = x + rbx / up, y + rby / up, rbw / up, rbh / up
+                    else:
+                        bx, by, bw, bh = rbx, rby, rbw, rbh
+                    if (not 6*scale <= bh <= 42*scale or not 0 < bw <= 112*scale
+                            or not y - 2*scale <= by < by+bh <= y + h + 2*scale
+                            or not x - 2*scale <= bx < bx+bw <= x + w + 2*scale
+                            or abs(bx+bw/2-cx) > 46*scale):
+                        continue
                     crop_bgr = None
-                labels.append(WorldRangeReading(kind, center, values, text, dm, confidence, crop_bgr=crop_bgr))
+                    try:
+                        cy_mid = cy + 22.0 * scale
+                        rx0 = max(0, int(round(cx - 80.0 * scale)))
+                        ry0 = max(0, int(round(cy_mid - 60.0 * scale)))
+                        rx1 = min(width, int(round(cx + 80.0 * scale)))
+                        ry1 = min(height, int(round(cy_mid + 60.0 * scale)))
+                        raw_c = frame[ry0:ry1, rx0:rx1, :3]
+                        if raw_c.size > 0:
+                            crop_bgr = cv2.resize(raw_c, (160, 120), interpolation=cv2.INTER_AREA) if raw_c.shape[:2] != (120, 160) else raw_c.copy()
+                    except Exception:
+                        crop_bgr = None
+                    pass_labels.append(WorldRangeReading(kind, center, (bx, by, bw, bh), text, dm, confidence, crop_bgr=crop_bgr))
+                if len(pass_labels) == 1:
+                    labels = pass_labels
+                    break
+                if len(pass_labels) > 1:
+                    # 明确歧义，不继续放宽裁区
+                    labels = pass_labels
+                    break
             if len(labels) == 1:
                 candidates.append(labels[0])
         # 一个文字框不得被多个图标借用。
@@ -209,7 +242,7 @@ class WorldRangeProbe:
         self.next_at = -math.inf
         self.take()
 
-    def close(self, timeout=.2):
+    def close(self, timeout=3.0):
         self.closed = True
         self._generation += 1
         return self.worker.stop(timeout)

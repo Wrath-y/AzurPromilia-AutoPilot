@@ -19,6 +19,7 @@ import win32ui
 
 from src.core.game_window import find_game_hwnd
 from src.core.logger import Logger
+from src.core.native_capture import create_best_wgc_capture
 from src.core.wgc_capture import WgcCapture, WindowUnavailable, GeometryChanged, client_geometry
 
 logger = Logger.get_logger(__name__)
@@ -92,7 +93,7 @@ class ScreenCapture:
         self.backend_name = "未启动"
         self._last_error = ""
         self._last_latency_ms = 0.0
-        self._wgc_factory = wgc_factory or WgcCapture
+        self._wgc_factory = wgc_factory or create_best_wgc_capture
         self._geometry_reader = geometry_reader or client_geometry
         self._wgc = None
         self._geometry = None

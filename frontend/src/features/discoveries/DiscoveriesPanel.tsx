@@ -5,7 +5,7 @@ import { useMapReadiness } from '@/lib/queries'
 import { useEffect, useRef, useState } from 'react'
 import { useEngine } from '@/stores/engine'
 import { isTaskActive } from '@/lib/patrol-state'
-import { Copy, Download, ShieldQuestion } from 'lucide-react'
+import { Copy, Download, ShieldQuestion, Upload } from 'lucide-react'
 import { Panel } from '@/components/shell/Panel'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -153,6 +153,67 @@ export function DiscoveriesPanel() {
     }
   }
 
+  const handleUploadToHub = async (items: EvidenceTarget[]) => {
+    if (exportingProgress) return
+    const picked = items.filter(({ item, kind }) => selectedExportKeys.includes(`${kind}:${item.group_id ?? item.ref}`))
+    if (!picked.length) {
+      setMessage('请先勾选至少一条发现记录。')
+      return
+    }
+    const runIds = [...new Set(
+      picked
+        .map(({ item }) => String(item.evidence_run_id ?? item.run_id ?? '').trim())
+        .filter(Boolean),
+    )]
+    setMessage('')
+    setExportingProgress('打包上传中')
+    try {
+      const payloadItems = picked.map(({ item, kind }) => ({
+        kind,
+        key: `${kind}:${item.group_id ?? item.ref}`,
+        review_status: reviews[`${kind}:${item.group_id ?? item.ref}`]?.status ?? 'active',
+        ...item,
+      }))
+      const res = await api.exportDiscoveryEvidence({
+        map_id: mid,
+        items: payloadItems,
+        run_ids: runIds,
+      })
+      const blob = await api.downloadExportBlob(res.filename)
+      const bytes = await blob.arrayBuffer()
+      const mapLabel = geometry.data?.name || mid
+      const title = `发现证据 · ${mapLabel} · ${picked.length}条记录`
+      const summaryLines = picked.slice(0, 8).map(({ item, kind }) => {
+        const cls = item.classification === 'unknown_flashing' ? '未知闪烁' : kind === 'eggs' ? '奇波蛋' : '特殊奇波'
+        const pos = located(item)
+          ? `(${Math.round(item.position![0])}, ${Math.round(item.position![1])})`
+          : '未定位'
+        const rev = reviews[`${kind}:${item.group_id ?? item.ref}`]?.status === 'false_positive' ? '[已标误报]' : ''
+        return `- ${cls}${rev} ${pos} · 观测${item.observations}次`
+      })
+      const description = [
+        `从发现页勾选上传 ${picked.length} 条记录（涉及 ${runIds.length} 轮任务，内含小地图截图与识别记录）：`,
+        ...summaryLines,
+        ...(picked.length > 8 ? [`… 另有 ${picked.length - 8} 条记录已随包附上`] : []),
+      ].join('\n')
+      useUi.getState().setRouteHubIntent({
+        action: 'upload_diag',
+        filename: res.filename,
+        bytes,
+        title,
+        description,
+        category: 'false_positive',
+      })
+      setExportMode(false)
+      setSelectedExportKeys([])
+      await useUi.getState().setPage('routehub')
+    } catch (err) {
+      setMessage(`打包上传失败：${err instanceof Error ? err.message : '请稍后重试'}`)
+    } finally {
+      setExportingProgress(null)
+    }
+  }
+
   const busy = useEngine((state) => !state.connected || isTaskActive(state.snapshot))
   const [confirming, setConfirming] = useState(false)
   const context = useRef({ mid, sightings: sightings.data, eggs: eggs.data })
@@ -254,6 +315,20 @@ export function DiscoveriesPanel() {
   useEffect(() => {
     if (kindFilter === 'suspected' && !suspectedEntries.length) setKindFilter('all')
   }, [kindFilter, suspectedEntries.length])
+
+  // 从地图点击特殊奇波/奇波蛋跳到发现页时，自动滚动侧边栏定位到对应记录卡片
+  useEffect(() => {
+    if (!selected || !mapContext.ready) return
+    const raf = requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(`[data-discovery-key="${CSS.escape(selected)}"]`)
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      } else if (kindFilter !== 'all') {
+        setKindFilter('all')
+      }
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [selected, kindFilter, mapContext.ready, displayed.length, suspectedEntries.length])
   const active = [...displayed, ...excluded].find(
     ({ item, kind, excluded: isExcluded }) => discoveryKey(kind, item, isExcluded) === selected,
   )
@@ -346,7 +421,7 @@ export function DiscoveriesPanel() {
       return {
         id: `${kind}:${item.group_id ?? item.ref}`,
         tier,
-        kindLabel: isUnknown ? '未知闪烁' : kind === 'eggs' ? '奇波蛋' : '特殊奇波',
+        kindLabel: isUnknown ? '未知闪烁' : `${kind === 'eggs' ? '奇波蛋' : '特殊奇波'}${item.region_merged ? '（区域）' : ''}`,
         pos,
         estimated: !isLoc,
         observations: item.observations,
@@ -426,7 +501,7 @@ export function DiscoveriesPanel() {
             variant={exportMode ? 'secondary' : 'outline'}
             className="h-8 gap-1.5 px-2.5 text-xs"
             disabled={!exportableKeys.length || Boolean(exportingProgress)}
-            title="勾选一条或多条发现记录，批量导出对应任务的识别证据包"
+            title="勾选一条或多条发现记录，可导出到本地或直接上传到线路库供核实误报与 CNN 训练"
             onClick={() => {
               setExportMode((v) => {
                 const next = !v
@@ -440,7 +515,7 @@ export function DiscoveriesPanel() {
             }}
           >
             <Download className="size-3.5" />
-            {exportMode ? '退出导出' : '导出证据'}
+            {exportMode ? '退出选择' : '导出/上传'}
           </Button>
         </div>
       }
@@ -458,7 +533,7 @@ export function DiscoveriesPanel() {
           <span className="text-[11px] text-muted-foreground tabular-nums">
             已选 {selectedExportKeys.length} 条 · {selectedRunCount} 轮任务
           </span>
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <Button
               size="sm"
               variant="ghost"
@@ -473,13 +548,24 @@ export function DiscoveriesPanel() {
             </Button>
             <Button
               size="sm"
-              variant="default"
+              variant="outline"
               className="h-7 gap-1 px-2.5 text-[11px]"
               disabled={!selectedRunCount || Boolean(exportingProgress)}
               onClick={() => void handleBatchExport(displayed)}
             >
               <Download className="size-3" />
-              {exportingProgress ? `导出中 ${exportingProgress}…` : `导出 (${selectedRunCount})`}
+              {exportingProgress && exportingProgress !== '打包上传中' ? `导出中 ${exportingProgress}…` : `导出本地 (${selectedRunCount})`}
+            </Button>
+            <Button
+              size="sm"
+              variant="default"
+              className="h-7 gap-1 px-2.5 text-[11px]"
+              disabled={!selectedExportKeys.length || Boolean(exportingProgress)}
+              title="将勾选的发现记录与小地图截图一键上传到线路库反馈误报"
+              onClick={() => void handleUploadToHub(displayed)}
+            >
+              <Upload className="size-3" />
+              {exportingProgress === '打包上传中' ? '打包中…' : `上传线路库 (${selectedExportKeys.length})`}
             </Button>
           </div>
         </div>
@@ -630,6 +716,7 @@ export function DiscoveriesPanel() {
                   )}
                   <span className="min-w-0 flex-1 font-mono text-xs font-medium text-foreground tabular-nums">
                     {pos ? `${isLoc ? '' : '~'}(${pos[0].toFixed(1)}, ${pos[1].toFixed(1)})` : '未定位'}
+                    {Boolean(item.region_merged) && <span className="ml-1 font-sans text-[11px] font-semibold text-orange-500">（区域）</span>}
                   </span>
                   {pos && (
                     <button

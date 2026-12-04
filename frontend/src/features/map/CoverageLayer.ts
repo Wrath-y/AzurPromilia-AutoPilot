@@ -14,6 +14,7 @@ export class CoverageLayer extends L.Layer {
   private zoomAnimating = false
   private specs: CoverageSpec[] = []
   private trajectorySpecs: CoverageSpec[] = []
+  private persistentSpecs: CoverageSpec[] = []
   private geometry: CoverageBoundary = { boundary: [], holes: [] }
   private visible: Record<string, boolean> = {}
   onAdd(map: L.Map): this {
@@ -55,6 +56,10 @@ export class CoverageLayer extends L.Layer {
   setTrajectory(specs: CoverageSpec[]) {
     // 线和扫掠直接共用已投影路径；不再次精简出第二种显示形状。
     this.trajectorySpecs = specs
+    this.schedule()
+  }
+  setPersistent(specs: CoverageSpec[]) {
+    this.persistentSpecs = specs
     this.schedule()
   }
   setVisibility(visible: Record<string, boolean>) {
@@ -128,7 +133,7 @@ export class CoverageLayer extends L.Layer {
       this.canvas,
       this.mask,
       this.tint,
-      [...this.specs, ...this.trajectorySpecs],
+      [...this.specs, ...this.trajectorySpecs, ...this.persistentSpecs],
       this.geometry,
       (point) => {
         const projected = map.latLngToContainerPoint([point.y, point.x])

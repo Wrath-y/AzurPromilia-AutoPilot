@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,7 +24,10 @@ REPO_URL = f'https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}'
 RELEASES_API_URL = f'https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases?per_page=15'
 RELEASES_PAGE_URL = f'{REPO_URL}/releases'
 OBT_MAP_RELEASE_URL = f'{REPO_URL}/releases/tag/obt'
-CURRENT_VERSION = 'v0.2.5-80'
+CURRENT_VERSION = 'v0.2.6-82'
+_VERIFIED_ASSETS_LOCK = threading.RLock()
+_VERIFIED_RELEASE_ASSETS: dict[str, dict] = {}
+_SHA256_RE = re.compile(r'^[0-9a-fA-F]{64}$')
 
 _ALLOWED_DOWNLOAD_HOSTS = frozenset({
     'github.com',
@@ -100,6 +104,7 @@ def check_github_updates(current_version: str = CURRENT_VERSION, timeout: float 
     latest = app_releases[0] if app_releases else None
 
     assets = []
+    verified_map: dict[str, dict] = {}
     if latest:
         for asset in latest.get('assets') or []:
             if not isinstance(asset, dict):
@@ -108,11 +113,25 @@ def check_github_updates(current_version: str = CURRENT_VERSION, timeout: float 
             url = str(asset.get('browser_download_url') or '')
             if not name or not url:
                 continue
-            assets.append({
+            raw_digest = str(asset.get('digest') or '').strip()
+            sha256 = ''
+            if raw_digest.lower().startswith('sha256:'):
+                cand = raw_digest.split(':', 1)[1].strip().lower()
+                if _SHA256_RE.fullmatch(cand):
+                    sha256 = cand
+            row = {
+                'id': asset.get('id'),
                 'name': name,
                 'size': int(asset.get('size') or 0),
                 'download_url': url,
-            })
+                'sha256': sha256,
+            }
+            assets.append(row)
+            verified_map[url] = row
+    if verified_map:
+        with _VERIFIED_ASSETS_LOCK:
+            _VERIFIED_RELEASE_ASSETS.clear()
+            _VERIFIED_RELEASE_ASSETS.update(verified_map)
 
     latest_tag = str(latest.get('tag_name') or '').strip() if latest else ''
     return {
@@ -159,7 +178,13 @@ class UpdateDownloader:
 
     def start(self, url: str, file_name: str = '') -> dict:
         _validate_download_url(url)
-        clean_name = Path(file_name or urlsplit(url).path.rsplit('/', 1)[-1]).name
+        with _VERIFIED_ASSETS_LOCK:
+            verified = _VERIFIED_RELEASE_ASSETS.get(url)
+            has_catalog = bool(_VERIFIED_RELEASE_ASSETS)
+        if has_catalog and verified is None:
+            raise ValueError('下载地址不在最新官方 Release 资产清单中，请先重新检查更新')
+        expected_sha256 = str((verified or {}).get('sha256') or '').strip().lower()
+        clean_name = Path(file_name or (verified or {}).get('name') or urlsplit(url).path.rsplit('/', 1)[-1]).name
         if not clean_name or clean_name in ('.', '..') or any(c in clean_name for c in '<>:"/\\|?*'):
             raise ValueError('下载文件名无效')
         with self._lock:
@@ -172,22 +197,25 @@ class UpdateDownloader:
                 'saved_path': '',
                 'downloaded_bytes': 0,
                 'total_bytes': 0,
+                'sha256': '',
+                'sha256_verified': False,
                 'error': '',
             }
             self._thread = threading.Thread(
                 target=self._run,
-                args=(url, clean_name),
+                args=(url, clean_name, expected_sha256),
                 name='apap-github-update-download',
                 daemon=True,
             )
             self._thread.start()
             return {'ok': True, **self._state}
 
-    def _run(self, url: str, file_name: str) -> None:
+    def _run(self, url: str, file_name: str, expected_sha256: str = '') -> None:
         dest_dir = self.data_root / 'downloads'
         dest_dir.mkdir(parents=True, exist_ok=True)
         final_path = dest_dir / file_name
         part_path = dest_dir / (file_name + '.part')
+        hasher = hashlib.sha256()
         try:
             req = Request(url, headers={'User-Agent': f'AzurPromilia-AutoPilot/{CURRENT_VERSION}'})
             with urlopen(req, timeout=30) as resp:
@@ -204,13 +232,19 @@ class UpdateDownloader:
                         if not chunk:
                             break
                         fh.write(chunk)
+                        hasher.update(chunk)
                         downloaded += len(chunk)
                         with self._lock:
                             self._state['downloaded_bytes'] = downloaded
+            actual_sha256 = hasher.hexdigest().lower()
+            if expected_sha256 and actual_sha256 != expected_sha256:
+                raise RuntimeError(f'更新包 SHA-256 校验失败（期望 {expected_sha256[:12]}，实际 {actual_sha256[:12]}），已中止保存')
             part_path.replace(final_path)
             with self._lock:
                 self._state['status'] = 'done'
                 self._state['saved_path'] = str(final_path)
+                self._state['sha256'] = actual_sha256
+                self._state['sha256_verified'] = bool(expected_sha256)
                 if self._state['total_bytes'] <= 0:
                     self._state['total_bytes'] = self._state['downloaded_bytes']
         except InterruptedError:

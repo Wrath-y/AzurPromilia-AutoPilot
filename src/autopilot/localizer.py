@@ -161,6 +161,13 @@ class SiftCorridorLocalizer:
         self._gray_corridor = cv2.cvtColor(self.corridor.image, cv2.COLOR_BGR2GRAY)
         self._phase_win = self._build_phase_window(side, (QUERY_HALF + 0.5, float(QUERY_HALF)))
         self.subpixel_phase_refine: bool = True
+        self._motion_heading_deg: float | None = None
+
+    def set_motion_hint(self, *, heading_deg: float | None = None):
+        if isinstance(heading_deg, (int, float)) and not isinstance(heading_deg, bool) and math.isfinite(heading_deg):
+            self._motion_heading_deg = float(heading_deg)
+        else:
+            self._motion_heading_deg = None
 
     @staticmethod
     def _build_phase_window(side: int, center: tuple[float, float]) -> np.ndarray:
@@ -755,12 +762,19 @@ class SiftCorridorLocalizer:
         return passed_quads >= (3 if valid_quads >= 4 else valid_quads)
 
     def _local_patch_fallback(self, roi, roi_gray, query_mask, captured_at, started, prior, search_radius):
-        """SIFT 低纹理回退：自动 UI 图标抑制 + DoG 带通/梯度双通道金字塔 + 象限一致性护栏。"""
+        """SIFT 低纹理回退：优先频域相位相关 + Huber-IRLS 残差稳健加权 + 航向预测椭圆重锁，未命中再回落双通道金字塔。"""
         import time
         if not (self.dense_fallback_enabled or os.environ.get("SKIBO_DENSE_FALLBACK") == "1"):
             return None
         if prior is None or query_mask is None:
             return None
+        from .spectral_localizer import spectral_locate
+        spectral = spectral_locate(
+            self, roi, roi_gray, query_mask, captured_at, started, prior, search_radius,
+            heading_deg=getattr(self, "_motion_heading_deg", None),
+        )
+        if spectral is not None and spectral.accepted:
+            return spectral
         try:
             scale = self.corridor.scale
             pu, pv = self.corridor.to_pixel(*prior)
@@ -861,7 +875,7 @@ class SiftCorridorLocalizer:
                        inliers=max(6, int(round(best_val * 20))),
                        second=max(0, int(round(max(0.0, second_val) * 20))),
                        matches=1, keypoints=0, accepted=True,
-                       backend="dense_dog_pyramid", reason="patch_fallback",
+                       backend="dense_ncc", reason="patch_fallback",
                        elapsed=time.perf_counter() - started)
         except Exception:
             return None

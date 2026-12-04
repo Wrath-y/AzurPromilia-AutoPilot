@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 import json
+import queue
+import threading
 import heapq
 import math
 import time
@@ -54,6 +56,51 @@ class DiscoverySnapshot:
     units_per_meter: float
     record_limit: int = LIVE_RECORD_LIMIT
     kind_byte_limit: int = LIVE_KIND_BYTES
+
+
+_BUOY_WRITE_QUEUE: queue.Queue = queue.Queue(maxsize=24)
+_BUOY_WRITER_LOCK = threading.Lock()
+_BUOY_WRITER_STARTED = False
+
+
+def _buoy_writer_loop():
+    from src.image.detection_assets import write_image
+    while True:
+        path, crop = _BUOY_WRITE_QUEUE.get()
+        try:
+            write_image(path, crop)
+        except Exception:
+            pass
+        finally:
+            _BUOY_WRITE_QUEUE.task_done()
+
+
+def _enqueue_buoy_crop_write(path: Path, crop_bgr) -> bool:
+    """将浮标证据图编码与写盘移出识别热路径和锁外；队列满时仅丢弃额外截图，绝不阻塞小地图识别。"""
+    global _BUOY_WRITER_STARTED
+    if not _BUOY_WRITER_STARTED:
+        with _BUOY_WRITER_LOCK:
+            if not _BUOY_WRITER_STARTED:
+                t = threading.Thread(target=_buoy_writer_loop, name='buoy-crop-writer', daemon=True)
+                t.start()
+                _BUOY_WRITER_STARTED = True
+    try:
+        _BUOY_WRITE_QUEUE.put_nowait((path, crop_bgr.copy()))
+        return True
+    except queue.Full:
+        return False
+
+
+def _buoy_crop_filename(frame_id, idx_r: int) -> str:
+    raw = str(frame_id)
+    if ':' in raw:
+        head, tail = raw.rsplit(':', 1)
+        s_head = ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in head)[:12]
+        s_tail = ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in tail)[:16]
+        safe_fid = f'{s_head}_{s_tail}'
+    else:
+        safe_fid = ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in raw)[-28:]
+    return f'world_buoy_{safe_fid}_{idx_r}.jpg'
 
 
 class DiscoveryJournal:
@@ -220,13 +267,16 @@ class DiscoveryJournal:
         if not state.lock.acquire(blocking=False):
             return
         try:
+            drained = 0
             for _ in range(len(state.incoming)):
                 try:
                     fix = state.incoming.popleft()
                 except IndexError:
                     break
                 self._accept_binding_fix(fix)
-            self._publish_live_snapshot()
+                drained += 1
+            if drained > 0:
+                self._publish_live_snapshot()
         finally:
             state.lock.release()
 
@@ -339,10 +389,8 @@ class DiscoveryJournal:
                 crop_key = (str(result.frame_id), idx_r)
                 if crop_bgr is not None and buoy_dir is not None and crop_key not in saved_buoy_fids:
                     try:
-                        from src.image.detection_assets import write_image
-                        safe_fid = ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in str(result.frame_id))[:32]
-                        fname = f"world_buoy_{safe_fid}_{idx_r}.jpg"
-                        if write_image(buoy_dir / fname, crop_bgr):
+                        fname = _buoy_crop_filename(result.frame_id, idx_r)
+                        if _enqueue_buoy_crop_write(buoy_dir / fname, crop_bgr):
                             saved_buoy_fids.add(crop_key)
                             if len(saved_buoy_fids) > 256:
                                 saved_buoy_fids.clear()

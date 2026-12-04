@@ -8,7 +8,7 @@ export interface CoveragePulse {
 
 export interface CoverageSpec {
   id: string
-  layer: 'coverage' | 'estCoverage' | 'otherRoutes'
+  layer: 'coverage' | 'estCoverage' | 'otherRoutes' | 'persistentCoverage'
   paths: WorldPoint[][]
   radius: number
   /** 可选：拐角与端点收窄半径（如 78m 直线平滑过渡到 55m 拐角），与直线同画布求并集。 */
@@ -114,7 +114,7 @@ export function paintCoverage(
     context.lineJoin = 'round'
 
     if (cornerR > 0) {
-      // 平滑收窄模式：所有航点/拐角/端点按 cornerR（55m）画圆，直线段两端平滑过渡到 radius（78m）
+      // 默认全段 78m（radius），仅转弯角度 > 90° 的急弯顶点平滑收窄到 cornerR（55m）
       const taperPx = Math.max(radius * 0.75, (radius - cornerR) * 2.2)
       const T_STEPS = 8
       for (const path of spec.paths) {
@@ -124,43 +124,80 @@ export function paintCoverage(
           if (Number.isFinite(p.x) && Number.isFinite(p.y)) pts.push(p)
         }
         if (!pts.length) continue
-        // 1) 每个航点画 cornerR 圆盘（确保拐角/端点不超过 55m）
+        // 计算每个顶点的有效半径：常规与 <= 90° 缓弯为 radius（78m），仅 > 90° 急弯为 cornerR（55m）
+        const vRadius = pts.map(() => radius)
+        for (let i = 1; i < pts.length - 1; i++) {
+          const v1x = pts[i].x - pts[i - 1].x
+          const v1y = pts[i].y - pts[i - 1].y
+          const v2x = pts[i + 1].x - pts[i].x
+          const v2y = pts[i + 1].y - pts[i].y
+          const len1 = Math.hypot(v1x, v1y)
+          const len2 = Math.hypot(v2x, v2y)
+          if (len1 > 0.5 && len2 > 0.5) {
+            const cosVal = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (len1 * len2)))
+            // cosVal < 0 等价于转弯偏转角 > 90°
+            if (cosVal < 0) vRadius[i] = cornerR
+          }
+        }
+        // 1) 每个航点画对应半径圆盘
         context.beginPath()
-        for (const p of pts) {
-          context.moveTo(p.x + cornerR, p.y)
-          context.arc(p.x, p.y, cornerR, 0, 2 * Math.PI)
+        for (let i = 0; i < pts.length; i++) {
+          const r = vRadius[i]
+          context.moveTo(pts[i].x + r, pts[i].y)
+          context.arc(pts[i].x, pts[i].y, r, 0, 2 * Math.PI)
         }
         context.fill('nonzero')
-        // 2) 每条航段平滑渐变宽度：cornerR → radius → cornerR
+        // 2) 每条航段：若两端均为 78m 则直接等宽绘制；若任一端为 >90° 急弯（55m）则仅在该端平滑收窄
         for (let i = 0; i < pts.length - 1; i++) {
           const a = pts[i], b = pts[i + 1]
+          const rA = vRadius[i], rB = vRadius[i + 1]
           const dx = b.x - a.x, dy = b.y - a.y
           const segLen = Math.hypot(dx, dy)
           if (segLen < 0.5) continue
-          const tLen = Math.min(taperPx, segLen * 0.5)
-          const peakR = cornerR + (radius - cornerR) * (tLen / taperPx)
-          // 中段等宽直线（若航段长于 2 * taperPx）
-          if (segLen > 2 * tLen + 0.5) {
-            const f0 = tLen / segLen, f1 = 1 - f0
+          const narrowA = rA < radius - 0.1
+          const narrowB = rB < radius - 0.1
+          if (!narrowA && !narrowB) {
+            context.beginPath()
+            context.lineWidth = radius * 2
+            context.moveTo(a.x, a.y)
+            context.lineTo(b.x, b.y)
+            context.stroke()
+            continue
+          }
+          const tA = narrowA ? Math.min(taperPx, narrowB ? segLen * 0.5 : segLen) : 0
+          const tB = narrowB ? Math.min(taperPx, narrowA ? segLen * 0.5 : segLen) : 0
+          if (segLen > tA + tB + 0.5) {
+            const f0 = tA / segLen, f1 = 1 - tB / segLen
             context.beginPath()
             context.lineWidth = radius * 2
             context.moveTo(a.x + dx * f0, a.y + dy * f0)
             context.lineTo(a.x + dx * f1, a.y + dy * f1)
             context.stroke()
           }
-          // 两端余弦平滑过渡带（零折角）
           context.beginPath()
-          for (let s = 1; s <= T_STEPS; s++) {
-            const u = s / T_STEPS
-            const ease = 0.5 * (1 - Math.cos(Math.PI * u))
-            const rCur = cornerR + (peakR - cornerR) * ease
-            const dFromEnd = tLen * u
-            const pA = { x: a.x + (dx * dFromEnd) / segLen, y: a.y + (dy * dFromEnd) / segLen }
-            const pB = { x: b.x - (dx * dFromEnd) / segLen, y: b.y - (dy * dFromEnd) / segLen }
-            context.moveTo(pA.x + rCur, pA.y)
-            context.arc(pA.x, pA.y, rCur, 0, 2 * Math.PI)
-            context.moveTo(pB.x + rCur, pB.y)
-            context.arc(pB.x, pB.y, rCur, 0, 2 * Math.PI)
+          if (narrowA && tA > 0) {
+            const peakA = cornerR + (radius - cornerR) * (tA / taperPx)
+            for (let s = 1; s <= T_STEPS; s++) {
+              const u = s / T_STEPS
+              const ease = 0.5 * (1 - Math.cos(Math.PI * u))
+              const rCur = cornerR + (peakA - cornerR) * ease
+              const dFromEnd = tA * u
+              const pA = { x: a.x + (dx * dFromEnd) / segLen, y: a.y + (dy * dFromEnd) / segLen }
+              context.moveTo(pA.x + rCur, pA.y)
+              context.arc(pA.x, pA.y, rCur, 0, 2 * Math.PI)
+            }
+          }
+          if (narrowB && tB > 0) {
+            const peakB = cornerR + (radius - cornerR) * (tB / taperPx)
+            for (let s = 1; s <= T_STEPS; s++) {
+              const u = s / T_STEPS
+              const ease = 0.5 * (1 - Math.cos(Math.PI * u))
+              const rCur = cornerR + (peakB - cornerR) * ease
+              const dFromEnd = tB * u
+              const pB = { x: b.x - (dx * dFromEnd) / segLen, y: b.y - (dy * dFromEnd) / segLen }
+              context.moveTo(pB.x + rCur, pB.y)
+              context.arc(pB.x, pB.y, rCur, 0, 2 * Math.PI)
+            }
           }
           context.fill('nonzero')
         }

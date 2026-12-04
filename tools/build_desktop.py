@@ -39,6 +39,8 @@ REQUIRED_INPUTS = (
     'assets/map/bigmap_arrow_south.png', 'assets/map/bigmap_arrow_south_mask.png',
     'assets/map/heading_tinyconv_v1.xml', 'assets/map/heading_tinyconv_v1.bin',
     'assets/map/elevation/sprout_valley.json', 'assets/map/elevation/felis.json',
+    'assets/map/official_tables/map_scale_and_tp.json',
+    'assets/map/kibo_nameplate_ring.png',
     'assets/images/esc_menu_close_x.png',
 )
 PROGRAM_MAP_ASSETS = frozenset((
@@ -49,6 +51,8 @@ PROGRAM_MAP_ASSETS = frozenset((
     'assets/map/bigmap_arrow_south.png', 'assets/map/bigmap_arrow_south_mask.png',
     'assets/map/heading_tinyconv_v1.xml', 'assets/map/heading_tinyconv_v1.bin',
     'assets/map/elevation/sprout_valley.json', 'assets/map/elevation/felis.json',
+    'assets/map/official_tables/map_scale_and_tp.json',
+    'assets/map/kibo_nameplate_ring.png',
     'assets/images/esc_menu_close_x.png',
 ))
 RESOURCE_SUFFIXES = {'.ico', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.woff', '.woff2', '.ttf', '.otf', '.mp3'}

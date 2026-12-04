@@ -191,7 +191,9 @@ class Api:
                     self._manual.stop()
                 else:
                     self._manual.set_scan_enabled(bool(preferences.get('persistent_scan')))
-                if 'persistent_coordinates' in patch or 'persistent_scan' in patch or 'last_map_id' in patch:
+                    self._manual.set_auto_refresh(bool(preferences.get('persistent_auto_refresh')))
+                if ('persistent_coordinates' in patch or 'persistent_scan' in patch
+                        or 'persistent_auto_refresh' in patch or 'last_map_id' in patch):
                     self._manual.rearm()
                 self._manual_next_try = 0.
             return {'ok': True, 'readonly': self.readonly, 'preferences': preferences}
@@ -213,6 +215,13 @@ class Api:
                 return self.special_kibo_alarm.set_enabled(enabled)
             except AlarmError as exc:
                 return {'ok': False, 'error': str(exc)}
+
+    def test_special_kibo_alarm(self):
+        from skibo.special_kibo_alarm import AlarmError
+        try:
+            return self.special_kibo_alarm.test_play()
+        except AlarmError as exc:
+            return {'ok': False, 'error': str(exc)}
 
     def _alarm_discovery_source(self, state):
         if state.get('paused') or state.get('preparing') or state.get('recording_active'):
@@ -298,6 +307,7 @@ class Api:
             prefs = preferences.get('preferences', {}) if preferences.get('ok') else {}
             hud_on = bool(prefs.get('persistent_coordinates'))
             scan_on = bool(prefs.get('persistent_scan'))
+            auto_refresh_on = bool(prefs.get('persistent_auto_refresh'))
             if (not (hud_on or scan_on)
                     or getattr(self.runtime, 'simulate', True)
                     or self._resource_busy() or self._start_resources_busy()
@@ -313,6 +323,13 @@ class Api:
                 units = float(config.get('米↔单位换算', 3.2768))
                 if not math.isfinite(units) or units <= 0:
                     raise ValueError('米与地图单位的换算无效')
+                try:
+                    refresh_interval = float(config.get('快速扫描间隔(秒)', 4.5))
+                    if not math.isfinite(refresh_interval) or refresh_interval < 1.8:
+                        refresh_interval = 4.5
+                except (TypeError, ValueError):
+                    refresh_interval = 4.5
+                party_keys = str(config.get('快速扫描角色键', '1,2,3') or '1,2,3')
                 preference = self._exploration_preference(config, mid)
                 mask = preference['mask'] if preference else (config.get('地图') in viewer._map_names[mid]
                                                             and config.get(MINIMAP_MASK_CONFIG_KEY) is True)
@@ -320,6 +337,7 @@ class Api:
             if self._manual.worker is not None:
                 if self._manual.key == key and not self._manual.done.is_set():
                     self._manual.set_scan_enabled(scan_on)
+                    self._manual.set_auto_refresh(auto_refresh_on, interval_s=refresh_interval, party_keys=party_keys)
                     return
                 if not self._manual.stop():
                     return
@@ -337,11 +355,15 @@ class Api:
                     data_root=self.root,
                     assets_root=assets,
                     load_active_eggs=lambda m: (self._vd().all_eggs(m).get('groups') or []),
+                    auto_refresh=auto_refresh_on,
+                    refresh_interval_s=refresh_interval,
+                    party_keys=party_keys,
                 )
             with self._lock:
                 if generation != self._manual_preference_generation or key[-1] != str(self.map_revision):
                     return
                 self._manual_next_try = now + 3.
+                self._manual.set_auto_refresh(auto_refresh_on, interval_s=refresh_interval, party_keys=party_keys)
                 self._manual.start(mid, ManualWindowSource,
                     lambda checkpoint: production_observer(world, units, mask, assets, self.root, checkpoint, manual=True),
                     key=key, scanner_factory=_make_scanner, scan_enabled=scan_on)
@@ -732,9 +754,26 @@ class Api:
                 item['applicability'] = self._config_applicability(item['key'], cur)
 
         return {'ready': True, 'readonly': self.readonly, 'map_id': map_id, 'route_options_error': route_error,
+                'map_route_selections': self._merged_route_selections(cur, map_id),
                 'task_name': getattr(task, 'name', '') or 'SpecialKiboScanTask',
                 'description': getattr(task, 'description', '') or '',
                 'categories': cats, 'experiments': self._experiment_catalog()}
+
+    def _merged_route_selections(self, config: dict, current_mid: str | None) -> dict[str, list[str]]:
+        merged: dict[str, list[str]] = {}
+        stored = config.get('_多图巡航航线')
+        if isinstance(stored, dict):
+            for k, v in stored.items():
+                if isinstance(k, str) and isinstance(v, list):
+                    merged[k] = [str(r) for r in v if isinstance(r, str) and r]
+        for k, v in self._route_selections.items():
+            if isinstance(k, str) and isinstance(v, list):
+                merged[k] = [str(r) for r in v if isinstance(r, str) and r]
+        if current_mid:
+            cur_routes = config.get('巡航航线')
+            if isinstance(cur_routes, list):
+                merged[current_mid] = [str(r) for r in cur_routes if isinstance(r, str) and r]
+        return {k: v for k, v in merged.items() if v}
 
     @staticmethod
     def _config_applicability(key: str, config: dict) -> dict:
@@ -973,11 +1012,14 @@ class Api:
                         previous_mid, _ = self._resolve_task_map(current.get('地图'))
                     except ValueError:
                         pass
+                    merged_sel = self._merged_route_selections(current, previous_mid)
                     if patrol_routes is not None:
                         self._validate_patrol_routes(mid, patrol_routes)
                         patch['巡航航线'] = patrol_routes
+                        merged_sel[mid] = list(patrol_routes)
                     elif '巡航航线' in task.default_config and mid != previous_mid:
-                        patch['巡航航线'] = list(self._route_selections.get(mid, []))
+                        patch['巡航航线'] = list(merged_sel.get(mid, []))
+                    patch['_多图巡航航线'] = {k: v for k, v in merged_sel.items() if v}
                     preference = self._exploration_preference(current, mid)
                     if mid != previous_mid:
                         # 旧版可能只保存了当前执行图的布尔值；随切图一次性归属，不在启动时写入。
@@ -1013,6 +1055,23 @@ class Api:
                 elif key == '巡航航线':
                     mid, _ = self._resolve_task_map(current.get('地图'))
                     self._validate_patrol_routes(mid, value)
+                    merged_sel = self._merged_route_selections(current, mid)
+                    merged_sel[mid] = list(value)
+                    patch['_多图巡航航线'] = {k: v for k, v in merged_sel.items() if v}
+                elif key == '_多图巡航航线':
+                    if not isinstance(value, dict):
+                        raise ValueError('多图巡航航线必须是对象')
+                    clean_multi: dict[str, list[str]] = {}
+                    for m_k, r_v in value.items():
+                        if not isinstance(m_k, str) or not isinstance(r_v, list):
+                            raise ValueError('多图巡航航线格式无效')
+                        clean_list = [str(r) for r in r_v if isinstance(r, str) and r]
+                        if clean_list:
+                            clean_multi[m_k] = clean_list
+                    patch['_多图巡航航线'] = clean_multi
+                    cur_mid, _ = self._resolve_task_map(current.get('地图'))
+                    if cur_mid in clean_multi:
+                        patch['巡航航线'] = list(clean_multi[cur_mid])
                 elif key == PIVOT_TAP_SCALE_CONFIG_KEY:
                     if (type(value) not in (int, float) or not 0.60 <= value <= 1.60
                             or not math.isfinite(value)):
@@ -1036,8 +1095,13 @@ class Api:
                     task.config.update(patch)
                 if key == '地图' and previous_mid and '巡航航线' in current:
                     self._route_selections[previous_mid] = list(current['巡航航线'])
+                elif key == '巡航航线':
+                    mid, _ = self._resolve_task_map(current.get('地图'))
+                    self._route_selections[mid] = list(patch['巡航航线'])
+                elif key == '_多图巡航航线':
+                    self._route_selections = {k: list(v) for k, v in patch['_多图巡航航线'].items()}
                 result = {'ok': True, 'readonly': self.readonly, 'key': key, 'value': patch[key]}
-                if key in ('地图', MINIMAP_MASK_CONFIG_KEY, LEGACY_SCHEME_CONFIG_KEY):
+                if key in ('地图', '巡航航线', '_多图巡航航线', MINIMAP_MASK_CONFIG_KEY, LEGACY_SCHEME_CONFIG_KEY):
                     result['schema'] = self.config_schema()
                 return result
             except Exception as exc:

@@ -90,6 +90,7 @@ export const settingsGroups: readonly {
         title: '起飞与动作',
         keys: [
           '起飞方式',
+          '3D地形防触底抬升',
           'F替代键',
           '停键点按S刹车',
           '飞行速度(单位)',

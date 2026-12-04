@@ -1346,7 +1346,8 @@ def check_pose(plan, fix, elapsed, *, units, now, origin=False, check_phase=True
         require(fix.phase == phase, f'实测空地状态不符，期望 {phase}，实际 {fix.phase}')
     if origin:
         h = plan.origin_heading
-        require(fix.heading is not None and math.isfinite(fix.heading) and abs((fix.heading-h+180)%360-180)<=12.,
+        h_tol = 10. if getattr(plan, 'origin_heading_source', 'recorded') == 'official_table' else 12.
+        require(fix.heading is not None and math.isfinite(fix.heading) and abs((fix.heading-h+180)%360-180)<=h_tol,
                 '原点实测朝向与录制不符')
 
 
@@ -1657,7 +1658,8 @@ def run(task, plan, origin, error, base, report, *, follower=None):
                                and (tp.get('heading_source') == 'minimap' or tp.get('arrival_source') == 'bigmap_player_marker')
                                and tp.get('heading_deg') == heading and heading is not None)
         if measured_tp_heading:
-            require(math.isfinite(heading) and abs((heading-plan.origin_heading+180)%360-180)<=12.,
+            h_tol = 10. if getattr(plan, 'origin_heading_source', 'recorded') == 'official_table' else 12.
+            require(math.isfinite(heading) and abs((heading-plan.origin_heading+180)%360-180)<=h_tol,
                     '本次 TP 实测朝向与录制原点不符')
             report['tp_measured_heading'] = heading
         ref, target = plan.departure_ref, tp.get('target', {})

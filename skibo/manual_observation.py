@@ -31,14 +31,28 @@ class ManualObservationService:
         self.generation = 0
         self.suspended = False
         self._scan_enabled = False
+        self._auto_refresh = False
+        self._refresh_interval_s = 4.5
+        self._party_keys = ('1', '2', '3')
         self._scan_snapshot = None
         self._scan_stats = {'visited': 0, 'sightings': 0, 'eggs': 0, 'vanished_eggs': 0}
+        self._scan_trail: list[list[float]] = []
 
     def set_scan_enabled(self, enabled: bool):
         with self.lock:
             self._scan_enabled = bool(enabled)
             if not self._scan_enabled:
                 self._scan_snapshot = None
+                self._scan_trail = []
+
+    def set_auto_refresh(self, enabled: bool, *, interval_s: float | None = None,
+                         party_keys: tuple[str, ...] | str | None = None):
+        with self.lock:
+            self._auto_refresh = bool(enabled)
+            if interval_s is not None and math.isfinite(float(interval_s)):
+                self._refresh_interval_s = max(1.8, float(interval_s))
+            if party_keys is not None:
+                self._party_keys = party_keys
 
     def scan_discovery_snapshot(self):
         with self.lock:
@@ -58,7 +72,9 @@ class ManualObservationService:
                         observation_id=self.observation_id if active else None,
                         stage=self.stage, current=deepcopy(current),
                         scan_enabled=self._scan_enabled,
-                        scan_stats=dict(self._scan_stats))
+                        auto_refresh=self._auto_refresh,
+                        scan_stats=dict(self._scan_stats),
+                        scan_trail=list(self._scan_trail) if (active and self._scan_enabled) else [])
 
     def window(self):
         with self.lock:
@@ -216,9 +232,17 @@ class ManualObservationService:
                             if scanner is None:
                                 scanner = scanner_factory()
                             if scanner is not None:
+                                with self.lock:
+                                    ar_on = self._auto_refresh
+                                    ar_iv = self._refresh_interval_s
+                                    ar_keys = self._party_keys
+                                if callable(getattr(scanner, 'set_auto_refresh', None)):
+                                    scanner.set_auto_refresh(ar_on, interval_s=ar_iv, party_keys=ar_keys)
                                 scanner.observe(frame, stamp, result.position)
                                 with self.lock:
                                     self._scan_stats = scanner.stats()
+                                    if callable(getattr(scanner, 'trail', None)):
+                                        self._scan_trail = scanner.trail()
                                     if self._scan_enabled and not self.done.is_set():
                                         self._scan_snapshot = getattr(scanner, 'discovery_snapshot', None)
                     del frame

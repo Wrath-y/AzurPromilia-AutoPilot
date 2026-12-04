@@ -78,7 +78,8 @@ class AABrain(Brain):
 
     def _pass(self, t, kind, source, captured_at):
         super()._pass(t, kind, source, captured_at)
-        if self.phase == CRUISE and self._shape_cursor == self.cursor and self._shape is not None:
+        if (self.phase == CRUISE and self._shape_cursor == self.cursor and self._shape is not None
+                and source != 'estimated' and kind != 'flyby_pass'):
             self.passed[-1]['arrival_evidence'] = 'native_sift_ordered_cross_section'
             self.events[-1].update(arrival_evidence=self.passed[-1]['arrival_evidence'], captured_at=captured_at)
 
@@ -455,7 +456,7 @@ class AABrain(Brain):
             return None
         since = t - min(st.hold_seconds, 2.2)
         pts = [f for f in fixes
-               if f.get('source') in ('sift', 'dense_ncc') and not f.get('reset')
+               if f.get('source') in ('sift', 'dense_ncc', 'spectral_dense') and not f.get('reset')
                and since <= f['captured_at'] <= t and t - f['captured_at'] <= .7
                and 0 < f.get('sigma', math.inf) <= 3.5 * self.g.units]
         if len(pts) < 2:
@@ -491,19 +492,37 @@ class AABrain(Brain):
                 return
             evidence = dict(source='sift_displacement', course=heading)
         else:
+            current_arrow_ok = (
+                self._current_frame_arrow_ok is True
+                if self._current_frame_arrow_ok is not None
+                else st.arrow_captured_at == t
+            )
+            if not current_arrow_ok:
+                return
             stamp = st.arrow_captured_at
             if not self._turn_arrows or stamp > self._turn_arrows[-1][0]:
                 self._turn_arrows.append((stamp, raw))
             recent = [(at, h) for at, h in self._turn_arrows if stamp-at <= .5]
-            if (st.hold_seconds < .4 or len(recent) < 3 or recent[-1][0]-recent[0][0] < .2
-                    or max(angle_diff(h, raw) for _, h in recent)
-                       - min(angle_diff(h, raw) for _, h in recent) > 8.):
+            spread = (max(angle_diff(h, raw) for _, h in recent)
+                      - min(angle_diff(h, raw) for _, h in recent)) if recent else 180.
+            if st.hold_seconds < .4 or len(recent) < 3 or recent[-1][0]-recent[0][0] < .2 or spread > 8.:
                 return
             heading = raw
             evidence = dict(source='continuous_raw_arrow', arrow_captured_at=stamp)
         gap = abs(angle_diff(st.camera_yaw, heading))
         if gap > self.cfg.pivot_exit_gap_deg:
-            return  # 连续W给既有箭头+SIFT校正器取证；不凭角色稳定就冒充镜头真值。
+            settled_arrow = (
+                raw is not None
+                and st.hold_seconds >= 1.0
+                and len(recent) >= 4
+                and recent[-1][0] - recent[0][0] >= .35
+                and spread <= 4.0
+                and gap <= 60.0
+            )
+            if not settled_arrow:
+                return  # 连续W给既有箭头+SIFT校正器取证；不凭角色稳定就冒充镜头真值。
+            evidence['source'] = 'continuous_raw_arrow_settled'
+            evidence['camera_yaw_gap'] = gap
         desired = self._pursuit(st, self._steer_index(), st.speed)
         course_gap = abs(angle_diff(desired, heading))
         evidence.update(gap=gap, desired=desired, observed=heading, course_gap=course_gap)

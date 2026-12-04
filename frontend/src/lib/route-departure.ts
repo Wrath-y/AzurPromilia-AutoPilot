@@ -1,6 +1,6 @@
 import type { AltitudeMode, PlannedWaypoint, Route, WaypointAction } from './types'
 
-export const actionNames: Record<WaypointAction['kind'], string> = { takeoff: '起飞', land: '落地', ascend: '上升', descend: '下降' }
+export const actionNames: Record<WaypointAction['kind'], string> = { takeoff: '起飞', land: '落地', ascend: '上升', descend: '下降', dismount: '退出骑乘', mount: '骑乘' }
 
 /** 首次修改动作时整条原子升级，消除新旧动作同时执行的可能。 */
 export function upgradeRouteActions(route: Route): Route {
@@ -44,6 +44,10 @@ export const routeKindLabel = { input_track: '录制', derived_feedback: '录制
 
 export function isGatherRoute(route?: Pick<Route, 'waypoints'> | null): boolean {
   return Boolean(route?.waypoints?.some((w) => typeof w.gather_seconds === 'number' && w.gather_seconds > 0))
+}
+
+export function isFarmRoute(route?: Pick<Route, 'waypoints'> | null): boolean {
+  return Boolean(route?.waypoints?.some((w) => typeof w.farm_seconds === 'number' && w.farm_seconds > 0))
 }
 
 export function isRecordedRoute(route: Pick<Route, 'id' | 'follow_mode' | 'input_track' | 'macro_track'>) {

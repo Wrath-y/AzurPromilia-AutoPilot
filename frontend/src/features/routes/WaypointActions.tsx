@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Plus, Sprout, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Plus, Sprout, Swords, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -10,19 +10,34 @@ import { newId, useRouteDraft } from '@/stores/routeDraft'
 import { useState } from 'react'
 
 type AddKind = WaypointAction['kind'] | 'gather' | 'combat'
-type GatherPatch = Partial<Pick<Waypoint, 'gather_seconds' | 'gather_item'>>
+type ActionPatch = Partial<Pick<Waypoint, 'gather_seconds' | 'gather_item' | 'farm_seconds' | 'farm_mode' | 'farm_actions' | 'farm_target'>>
+
+const DEFAULT_COMBAT_ACTIONS = ['e', 'r', 'lmb', 'lmb', 'lmb']
+const COMBAT_ACTION_LABELS: Record<string, string> = {
+  lmb: '左键',
+  e: 'E',
+  r: 'R',
+  f: 'F拾取',
+  '1': '切1',
+  '2': '切2',
+  '3': '切3',
+}
+const COMBAT_ACTION_PALETTE = ['lmb', 'e', 'r', 'f', '1', '2', '3'] as const
 
 /** 统一动作列表：起飞、落地、上升、下降、采集与战斗均作为航点动作管理。 */
 export function WaypointActions({ route, point, change }: {
   route: Route
   point: Waypoint
-  change: (patch: GatherPatch, groupKey?: string) => void
+  change: (patch: ActionPatch, groupKey?: string) => void
 }) {
   const draft = useRouteDraft()
   const pointId = point.id
   const departure = route.waypoints[0]?.id === pointId
   const displayed = upgradeRouteActions(route).waypoints.find(p => p.id === pointId)?.actions ?? []
   const gathering = !point.departure_ref && (point.gather_seconds ?? 0) > 0
+  const farming = !point.departure_ref && (point.farm_seconds ?? 0) > 0
+  const canFarm = !point.departure_ref && Boolean(point.ground_arrival)
+  const combatActions = point.farm_actions?.length ? point.farm_actions : DEFAULT_COMBAT_ACTIONS
   const [kind, setKind] = useState<AddKind>('ascend')
   const edit = (fn: (actions: WaypointAction[]) => void) => draft.editActions(pointId, fn)
 
@@ -31,9 +46,15 @@ export function WaypointActions({ route, point, change }: {
     { value: 'descend', label: actionNames.descend },
     { value: 'takeoff', label: actionNames.takeoff },
     { value: 'land', label: actionNames.land },
+    { value: 'dismount', label: actionNames.dismount },
+    { value: 'mount', label: actionNames.mount },
     ...(!point.departure_ref ? [
       { value: 'gather' as const, label: gathering ? '采集（已添加）' : '采集（按 F）', disabled: gathering },
-      { value: 'combat' as const, label: '战斗（敬请期待）', disabled: true },
+      {
+        value: 'combat' as const,
+        label: farming ? '战斗刷怪（已添加）' : (canFarm ? '战斗刷怪（可循环）' : '战斗刷怪（需开启陆行到达）'),
+        disabled: farming || !canFarm,
+      },
     ] : []),
   ]
 
@@ -42,7 +63,10 @@ export function WaypointActions({ route, point, change }: {
       if (!gathering) change({ gather_seconds: 2 })
       return
     }
-    if (kind === 'combat') return
+    if (kind === 'combat') {
+      if (!farming && canFarm) change({ farm_seconds: 16, farm_mode: 'orbit', farm_actions: [...DEFAULT_COMBAT_ACTIONS] })
+      return
+    }
     edit(actions => actions.push({
       id: newId('action'),
       kind,
@@ -56,7 +80,7 @@ export function WaypointActions({ route, point, change }: {
         <h3 className="text-[11px] font-medium text-foreground">{departure ? '出发动作' : '到达后动作'}</h3>
         <span className="text-[10px] text-muted-foreground">依次执行后前往下一点</span>
       </div>
-      {(displayed.length > 0 || gathering) ? (
+      {(displayed.length > 0 || gathering || farming) ? (
         <ol className="space-y-1" aria-label="航点动作顺序">
           {displayed.map((action, index) => {
             const vertical = action.kind === 'ascend' || action.kind === 'descend'
@@ -127,13 +151,102 @@ export function WaypointActions({ route, point, change }: {
               </div>
             </li>
           )}
+          {farming && (
+            <li data-waypoint-action="combat" className="space-y-1.5 rounded-lg border border-orange-500/35 bg-orange-500/5 px-2 py-1.5">
+              <div className="flex items-center gap-1">
+                <Swords className="size-3 shrink-0 text-orange-600 dark:text-orange-400" />
+                <b className="shrink-0 text-[11px] text-orange-700 dark:text-orange-400">战斗刷怪</b>
+                {!canFarm && <span className="text-[10px] text-amber-600 dark:text-amber-400">（需开启陆行到达才生效）</span>}
+                <Input
+                  type="number"
+                  min={1}
+                  max={180}
+                  step={1}
+                  aria-label="刷怪时长(秒)"
+                  className="h-5.5 w-14 px-1 text-[11px]"
+                  value={point.farm_seconds ?? 16}
+                  onChange={event => {
+                    const n = Number(event.target.value)
+                    if (Number.isFinite(n) && n >= 0 && n <= 180) change({ farm_seconds: n }, `farm:${point.id}`)
+                  }}
+                />
+                <span className="text-[10px] text-muted-foreground">秒</span>
+                <Input
+                  aria-label="刷怪目标名称"
+                  className="h-5.5 min-w-0 flex-1 px-1.5 text-[11px]"
+                  maxLength={80}
+                  placeholder="目标(如浮蝶/幻蝶)"
+                  value={point.farm_target ?? ''}
+                  onChange={event => change({ farm_target: event.target.value }, `farm-target:${point.id}`)}
+                />
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  className="size-5.5 text-destructive"
+                  aria-label="删除战斗刷怪动作"
+                  onClick={() => change({ farm_seconds: 0, farm_mode: undefined, farm_actions: undefined, farm_target: '' })}
+                >
+                  <Trash2 className="size-3" />
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <Segmented
+                  aria-label="刷怪走位模式"
+                  className="w-fit p-0.5 [&_button]:h-4.5 [&_button]:px-1.5 [&_button]:text-[10px]"
+                  value={point.farm_mode ?? 'orbit'}
+                  options={[{ value: 'orbit', label: '转圈刷怪' }, { value: 'spot', label: '定点刷怪' }]}
+                  onValueChange={mode => change({ farm_mode: mode === 'spot' ? 'spot' : 'orbit' })}
+                />
+                <span className="text-[10px] text-muted-foreground">循环动作（点击可删）</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                {combatActions.map((act, idx) => (
+                  <button
+                    key={`${act}-${idx}`}
+                    type="button"
+                    title="点击移除此步动作"
+                    className="inline-flex items-center gap-0.5 rounded-md border border-orange-500/30 bg-background/85 px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:border-destructive/50 hover:text-destructive"
+                    onClick={() => {
+                      const next = combatActions.filter((_, i) => i !== idx)
+                      change({ farm_actions: next.length ? next : [...DEFAULT_COMBAT_ACTIONS] })
+                    }}
+                  >
+                    <span>{COMBAT_ACTION_LABELS[act] ?? act}</span>
+                    <X className="size-2.5 opacity-60" />
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                {COMBAT_ACTION_PALETTE.map(tok => (
+                  <Button
+                    key={tok}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={combatActions.length >= 24}
+                    className="h-5 px-1.5 text-[10px]"
+                    onClick={() => change({ farm_actions: [...combatActions, tok] })}
+                  >
+                    +{COMBAT_ACTION_LABELS[tok]}
+                  </Button>
+                ))}
+                <button
+                  type="button"
+                  className="ml-auto text-[10px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                  onClick={() => change({ farm_actions: [...DEFAULT_COMBAT_ACTIONS] })}
+                >
+                  重置默认
+                </button>
+              </div>
+            </li>
+          )}
         </ol>
       ) : (
         <p className="text-[11px] text-muted-foreground">无动作</p>
       )}
       <div className="flex items-center gap-1.5">
         <Select aria-label="新增动作类型" className="h-6.5 min-w-0 flex-1 text-[11px]" value={kind} onValueChange={value => setKind(value as AddKind)} options={addOptions} />
-        <Button size="sm" variant="outline" className="h-6.5 px-2 text-[11px]" disabled={displayed.length >= 64 || (kind === 'gather' && gathering) || kind === 'combat'} onClick={onAdd}>
+        <Button size="sm" variant="outline" className="h-6.5 px-2 text-[11px]" disabled={displayed.length >= 64 || (kind === 'gather' && gathering) || (kind === 'combat' && (farming || !canFarm))} onClick={onAdd}>
           <Plus className="size-3" />添加
         </Button>
       </div>

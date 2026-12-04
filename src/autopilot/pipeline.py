@@ -263,8 +263,9 @@ class Pipeline:
         self.report_lock = threading.RLock()
 
     def quiesce(self, timeout=8.0) -> bool:
-        a = self.slow.quiesce(timeout)
-        b = self.fix.quiesce(timeout)
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        a = self.slow.quiesce(max(0.0, deadline - time.monotonic()))
+        b = self.fix.quiesce(max(0.0, deadline - time.monotonic()))
         return a and b
 
     def resume(self):
@@ -272,8 +273,9 @@ class Pipeline:
         self.fix.resume()
 
     def stop(self, timeout=3.0) -> bool:
-        a = self.slow.stop(timeout)
-        b = self.fix.stop(timeout)
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        a = self.slow.stop(max(0.0, deadline - time.monotonic()))
+        b = self.fix.stop(max(0.0, deadline - time.monotonic()))
         return a and b
 
 

@@ -35,8 +35,10 @@ class Phase1UTurnAndBrainRunnerTests(unittest.TestCase):
         def _sleep(dt):
             r.clock.t += dt
         def _loop(time_out=0.0, **_):
-            r.clock.t += max(0.0, float(time_out)) + 0.01
-            yield None
+            end = r.clock.t + max(0.0, float(time_out)) + 0.01
+            while r.clock.t < end:
+                r.clock.t = min(end, r.clock.t + 0.1)
+                yield None
         r.clock.sleep = _sleep
         r.task.loop = _loop
         r.est.on_brake = Mock()
@@ -144,14 +146,16 @@ class Phase1UTurnAndBrainRunnerTests(unittest.TestCase):
         cmd = r._decide(st.t, st)
         self.assertEqual(r.brain.phase, STOPPING)
         self.assertTrue(cmd.brake)
-        with self.assertRaises(SmoothAltitudeInterrupted) as ctx:
-            r._safety(st.t, st, cmd)
-        self.assertEqual(ctx.exception.reason, 'deferred_smooth_window_ended')
-        self.assertFalse(ctx.exception.dispatched)
-        self.assertTrue(ctx.exception.release_confirmed)
+        safe_cmd = r._safety(st.t, st, cmd)
+        self.assertFalse(safe_cmd.hold)
         self.assertIsNone(r._deferred_takeoff_climb)
         self.assertEqual(r.act.stats['brakes'], 1)
         self.assertIn(('up', 'w'), [(e[0], e[1]) for e in edges])
+        rec = r.report['altitude_actions'][-1]
+        self.assertEqual(rec['status'], 'completed')
+        self.assertEqual(rec['actual_mode'], 'stopped_fallback')
+        self.assertEqual(rec['fallback_reason'], 'deferred_smooth_window_ended')
+        self.assertIn(2, r.task._patrol_altitude_done)
 
     def test_crossing_braking_boundary_during_yaw_move_blocks_deferred_space_down(self):
         helper, f, r, edges = self._rig()
@@ -175,11 +179,15 @@ class Phase1UTurnAndBrainRunnerTests(unittest.TestCase):
             r.clock.t += 0.20
             return orig_yaw(px)
         r.act.yaw = _slow_yaw
-        with self.assertRaises(SmoothAltitudeInterrupted) as ctx:
-            r._actuate(st.t, st, safe_cmd)
-        self.assertEqual(ctx.exception.reason, 'deferred_smooth_window_ended')
-        self.assertFalse(ctx.exception.dispatched)
-        self.assertNotIn(('down', 'space'), [(e[0], e[1]) for e in edges])
+        r._actuate(st.t, st, safe_cmd)
+        self.assertIsNone(r._deferred_takeoff_climb)
+        # W must be released BEFORE stationary space down (never concurrent W+space past braking boundary)
+        w_ups = [i for i, e in enumerate(edges) if e[0] == 'up' and e[1] == 'w']
+        sp_downs = [i for i, e in enumerate(edges) if e[0] == 'down' and e[1] == 'space']
+        self.assertTrue(w_ups and sp_downs and w_ups[0] < sp_downs[0])
+        rec = r.report['altitude_actions'][-1]
+        self.assertEqual(rec['actual_mode'], 'stopped_fallback')
+        self.assertEqual(rec['fallback_reason'], 'deferred_smooth_window_ended')
 
     def test_crossing_braking_boundary_during_60ms_input_lock_wait_blocks_space_down(self):
         helper, f, r, edges = self._rig()
@@ -198,12 +206,14 @@ class Phase1UTurnAndBrainRunnerTests(unittest.TestCase):
         # 40ms remaining before braking boundary (e.g. 5.02m vs 4.98m), so 60ms lock wait crosses it inside lock
         r._queue_deferred_climb(st)
         r._vertical_queue[-1]['pre_dispatch_brake_deadline'] = 1.04
-        with self.assertRaises(SmoothAltitudeInterrupted) as ctx:
-            r._start_vertical(st.t, st, Command(hold=True, continue_only=True))
+        r._start_vertical(st.t, st, Command(hold=True, continue_only=True))
         self.assertTrue(lock_entered[0])
-        self.assertEqual(ctx.exception.reason, 'deferred_smooth_window_ended')
-        self.assertFalse(ctx.exception.dispatched)
-        self.assertNotIn(('down', 'space'), [(e[0], e[1]) for e in edges])
+        w_ups = [i for i, e in enumerate(edges) if e[0] == 'up' and e[1] == 'w']
+        sp_downs = [i for i, e in enumerate(edges) if e[0] == 'down' and e[1] == 'space']
+        self.assertTrue(w_ups and sp_downs and w_ups[0] < sp_downs[0])
+        rec = r.report['altitude_actions'][-1]
+        self.assertEqual(rec['actual_mode'], 'stopped_fallback')
+        self.assertEqual(rec['fallback_reason'], 'deferred_smooth_window_ended')
 
 
 class Phase1MouseAndWorldGuardTests(unittest.TestCase):

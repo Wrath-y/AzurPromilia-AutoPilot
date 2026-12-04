@@ -207,6 +207,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
   const mapRef = useRef<L.Map | null>(null)
   const coverageRef = useRef<CoverageLayer | null>(null)
   const trajectoryLayers = useRef<{ layer: L.Polyline | L.CircleMarker; kind: string; points: WorldPoint[]; color: string }[]>([])
+  const pulseDotLayers = useRef<L.CircleMarker[]>([])
   const guideRef = useRef<CoordinateGuideLayer | null>(null)
   const groups = useRef<Record<string, L.LayerGroup>>({})
   const followZoomSet = useRef(false)
@@ -333,6 +334,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       followPan.current = null
       coverageRef.current = null
       trajectoryLayers.current = []
+      pulseDotLayers.current = []
       guideRef.current = null
       groups.current = {}
     }
@@ -361,6 +363,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
   const mapEditing = useRouteDraft((s) => s.mapEditing)
   const routeSaving = useRouteDraft((s) => s.saving) || derivedEdit.isPending || taskLocked
   const layers = useUi((s) => s.layers)
+  const persistentCoverage = useUi((s) => s.persistentCoverage)
   const initLayers = useUi((s) => s.initLayers)
   const defs = useLayerDefs()
   useEffect(() => {
@@ -369,13 +372,13 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
-    coverageRef.current?.setVisibility(layers)
+    coverageRef.current?.setVisibility({ ...layers, persistentCoverage: persistentCoverage !== 'off' })
     for (const [key, group] of Object.entries(groups.current)) {
       const layerKey = key === 'eggCatalog' ? 'eggs' : key
       if ((layers[layerKey] ?? layerKey !== 'diagnostics') === false && !(key === 'planned' && editing)) group.remove()
       else if (!map.hasLayer(group)) group.addTo(map)
     }
-  }, [layers, editing])
+  }, [layers, persistentCoverage, editing])
   const runId = useUi((s) => s.runId)
   const hoverRoute = useUi((s) => s.hoverRoute)
   const viewer = useViewer(geometry.id, historic ? runId : null)
@@ -449,25 +452,55 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     const hiddenSet = new Set(hiddenCollectibles ?? [])
     const iconSet = new Set(collectibleIcons ?? [])
     const upm = geometry.units_per_meter || 3.2768
-    const eggVisitRadius = (viewer.data?.coverage?.radius_units ?? 0) > 0
-      ? viewer.data!.coverage.radius_units
-      : 45 * upm
-    const traj = viewer.data?.trajectory ?? []
-    const isEggVisited = (ex: number, ey: number): boolean => {
-      if (!traj.length) return false
-      const r2 = eggVisitRadius * eggVisitRadius
-      for (let i = 0; i < traj.length; i++) {
-        const p = traj[i]
+    const eggVisitRadius = Math.max(
+      viewer.data?.report_coverage?.radius_units ?? 0,
+      viewer.data?.coverage?.radius_units ?? 0,
+      78 * upm,
+    )
+    const r2 = eggVisitRadius * eggVisitRadius
+    const dist2ToSeg = (ex: number, ey: number, x1: number, y1: number, x2: number, y2: number): number => {
+      const sx = x2 - x1, sy = y2 - y1
+      const l2 = sx * sx + sy * sy
+      if (l2 <= 1e-6) return (ex - x1) * (ex - x1) + (ey - y1) * (ey - y1)
+      const t = Math.max(0, Math.min(1, ((ex - x1) * sx + (ey - y1) * sy) / l2))
+      const px = x1 + t * sx, py = y1 + t * sy
+      return (ex - px) * (ex - px) + (ey - py) * (ey - py)
+    }
+    const visitedPaths: [number, number][][] = []
+    for (const rec of Object.values(viewer.data?.visited ?? {})) {
+      const path = (rec as { path?: unknown }).path
+      if (!Array.isArray(path) || !path.length) continue
+      const pts: [number, number][] = []
+      for (const pt of path) {
+        if (Array.isArray(pt) && pt.length >= 2 && typeof pt[0] === 'number' && typeof pt[1] === 'number') {
+          pts.push([pt[0], pt[1]])
+        }
+      }
+      if (pts.length) visitedPaths.push(pts)
+    }
+    const checkTraj = (ex: number, ey: number, list: typeof trajectory): boolean => {
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i]
         const dx = ex - p.x, dy = ey - p.y
         if (dx * dx + dy * dy <= r2) return true
-        if (i + 1 < traj.length && !traj[i + 1].break_before && traj[i + 1].segment_id === p.segment_id) {
-          const q = traj[i + 1]
-          const sx = q.x - p.x, sy = q.y - p.y
-          const l2 = sx * sx + sy * sy
-          if (l2 > 1e-6) {
-            const t = Math.max(0, Math.min(1, ((ex - p.x) * sx + (ey - p.y) * sy) / l2))
-            const px = p.x + t * sx, py = p.y + t * sy
-            if ((ex - px) * (ex - px) + (ey - py) * (ey - py) <= r2) return true
+        if (i + 1 < list.length && !list[i + 1].break_before && list[i + 1].segment_id === p.segment_id) {
+          const q = list[i + 1]
+          if (dist2ToSeg(ex, ey, p.x, p.y, q.x, q.y) <= r2) return true
+        }
+      }
+      return false
+    }
+    const traj = viewer.data?.trajectory ?? []
+    const isEggVisited = (ex: number, ey: number): boolean => {
+      if (trajectory.length && checkTraj(ex, ey, trajectory)) return true
+      if (traj.length && traj !== trajectory && checkTraj(ex, ey, traj)) return true
+      for (const path of visitedPaths) {
+        if (path.length === 1) {
+          const dx = ex - path[0][0], dy = ey - path[0][1]
+          if (dx * dx + dy * dy <= r2) return true
+        } else {
+          for (let i = 0; i + 1 < path.length; i++) {
+            if (dist2ToSeg(ex, ey, path[i][0], path[i][1], path[i + 1][0], path[i + 1][1]) <= r2) return true
           }
         }
       }
@@ -535,7 +568,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       }
     }
     return () => { cancelled = true }
-  }, [officialPoints.data, layers, colors, officialLayerKeys, hiddenCollectibles, collectibleIcons, geometry.units_per_meter, viewer.data?.trajectory, viewer.data?.coverage?.radius_units])
+  }, [officialPoints.data, layers, colors, officialLayerKeys, hiddenCollectibles, collectibleIcons, geometry.units_per_meter, trajectory, viewer.data?.trajectory, viewer.data?.visited, viewer.data?.coverage?.radius_units, viewer.data?.report_coverage?.radius_units])
   const macroPlanVisible = layers.macroPlan === true
   const macroPlan = useMacroPlan(geometry.id, macroPlanVisible)
   useEffect(() => {
@@ -780,13 +813,11 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     const live = active && !historic && !editing && !recording
     const upmPlan = geometry.units_per_meter || 3.2768
     const idleBaseRadius = viewer.data?.coverage.radius_units ?? 0
-    const idleRadius = quickScanOn
-      ? (idleBaseRadius > 0 ? idleBaseRadius * (78 / 45) : 78 * upmPlan)
-      : (idleBaseRadius > 0 ? idleBaseRadius * (55 / 45) : 55 * upmPlan)
+    const idleRadius = idleBaseRadius > 0 ? idleBaseRadius * (78 / 45) : 78 * upmPlan
     const radius = historic ? (viewer.data?.report_coverage?.radius_units ?? 0)
       : live ? (activePlan?.coverage_radius_units ?? 0) : idleRadius
-    // 快扫 78m 模式下，计划航线与编辑航线的拐角/端点平滑收窄到 55m（直线仍 78m）
-    const cornerRadius = quickScanOn && !historic && radius > 0 ? radius * (55 / 78) : undefined
+    // 计划覆盖默认按 78m 半径，仅转弯角度 > 90° 的急弯处平滑收窄至 55m
+    const cornerRadius = !historic && radius > 0 ? radius * (55 / 78) : undefined
     const allSaved = savedStore?.routes ?? []
     const hasQsRoutes = allSaved.some((r) => r.id.startsWith('qs-'))
     const idleRoutes = hasQsRoutes
@@ -822,11 +853,19 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       }
       if (!editing && !historic && planned && !isRecordedRoute(r)) {
         const wps = (r.waypoints ?? []) as PlannedWaypoint[]
-        addSmoothEndMarkers(g.planned, {
-          waypoints: wps,
-          actions_version: 'actions_version' in r && r.actions_version === 1 ? 1 : undefined,
-          name: r.name,
-        }, onPatrolPage ? color('planned') : undefined)
+        const savedForSmooth = live ? allSaved.find((sr) => sr.id === r.id) : undefined
+        const smoothSource = savedForSmooth && !isRecordedRoute(savedForSmooth)
+          ? {
+              waypoints: (savedForSmooth.waypoints ?? []) as PlannedWaypoint[],
+              actions_version: savedForSmooth.actions_version === 1 ? (1 as const) : undefined,
+              name: savedForSmooth.name || r.name,
+            }
+          : {
+              waypoints: wps,
+              actions_version: 'actions_version' in r && r.actions_version === 1 ? (1 as const) : undefined,
+              name: r.name,
+            }
+        addSmoothEndMarkers(g.planned, smoothSource, onPatrolPage ? color('planned') : undefined)
         for (const [wpIdx, p] of wps.entries()) {
           if (typeof p.x !== 'number' || typeof p.y !== 'number') continue
           const wpTitle = p.name ? ` (${p.name})` : ''
@@ -1024,11 +1063,14 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
         const siteCount = siteId ? visibleGroups.filter((other) => other.fixed_site_id === siteId).length : 1
         const isUnknownFlash = (item as { classification?: string }).classification === 'unknown_flashing'
         const isSuspected = !isUnknownFlash && (!isLoc || Boolean(item.suspected) || Boolean((item as { boss_suspect?: unknown }).boss_suspect))
+        const isRegionMerged = !isUnknownFlash && Boolean(item.region_merged)
+        const regionSiteCount = Number(item.region_site_count ?? 0)
+        const isEggDiscovery = key === 'eggs'
         const candidateSpecies = key === 'sightings' && !isUnknownFlash
           ? speciesForDiscovery(geometry, item.fixed_site_id, pos, item.fixed_site_label)
           : []
         const el = document.createElement('span')
-        el.className = `map-discovery map-discovery-marker ${key === 'eggs' ? 'map-egg' : ''} ${isSuspected || isUnknownFlash ? 'map-suspected' : ''}`.trim()
+        el.className = `map-discovery map-discovery-marker ${isEggDiscovery ? 'map-egg' : ''} ${isRegionMerged ? 'map-discovery-region' : ''} ${isSuspected || isUnknownFlash ? 'map-suspected' : ''}`.trim()
         el.style.position = 'relative'
         // 发现图标（特殊奇波与奇波蛋）统一使用浅橙底 + 橙描边，与官方点位图标清晰区分
         el.style.borderColor =
@@ -1054,13 +1096,15 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
             if (cancelledIcons || !url) return
             const image = document.createElement('img')
             image.src = url; image.alt = key === 'eggs' ? '奇波蛋' : '特殊奇波'
-            image.width = 22; image.height = 22
-            image.style.cssText = 'width:22px;height:22px;object-fit:contain;transition:opacity 280ms ease;opacity:1;'
+            const imgPx = isEggDiscovery ? (isRegionMerged ? 26 : 18) : (isRegionMerged ? 33 : 22)
+            image.width = imgPx; image.height = imgPx
+            image.style.cssText = `width:${imgPx}px;height:${imgPx}px;object-fit:contain;transition:opacity 280ms ease;opacity:1;`
             baseImgEl = image
+            const avatarPx = isRegionMerged ? 36 : 24
             const avatar = document.createElement('img')
             avatar.alt = '奇波头像'
-            avatar.width = 24; avatar.height = 24
-            avatar.style.cssText = 'position:absolute;inset:0;margin:auto;width:24px;height:24px;border-radius:9999px;object-fit:contain;transition:opacity 280ms ease;opacity:0;pointer-events:none;'
+            avatar.width = avatarPx; avatar.height = avatarPx
+            avatar.style.cssText = `position:absolute;inset:0;margin:auto;width:${avatarPx}px;height:${avatarPx}px;border-radius:9999px;object-fit:contain;transition:opacity 280ms ease;opacity:0;pointer-events:none;`
             hoverAvatarEl = avatar
             el.replaceChildren(image, avatar)
             if (isSuspected) {
@@ -1123,11 +1167,14 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
         tipDot.className = 'map-discovery-tip-dot'
         tipDot.style.background = accentColor
         const tipTitleText = document.createElement('span')
-        tipTitleText.textContent = isUnknownFlash ? kindText : isSuspected ? `疑似${kindText}` : kindText
+        const displayKind = isRegionMerged ? `${kindText}（区域）` : kindText
+        tipTitleText.textContent = isUnknownFlash ? kindText : isSuspected ? `疑似${displayKind}` : displayKind
         tipTitle.append(tipDot, tipTitleText)
         tipHead.append(tipTitle)
 
-        const badgeText = isSuspected ? suspectTag : siteCount > 1 ? `同站 ${siteCount} 条` : ''
+        const badgeText = isRegionMerged
+          ? (isSuspected ? '区域合并·待复核' : regionSiteCount > 1 ? `区域合并 · ${regionSiteCount} 处` : '区域合并')
+          : isSuspected ? suspectTag : siteCount > 1 ? `同站 ${siteCount} 条` : ''
         if (badgeText) {
           const badge = document.createElement('span')
           badge.className = 'map-discovery-tip-badge'
@@ -1200,18 +1247,23 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
           imgSlot.append(loadingText)
           tipBox.append(imgSlot)
         }
+        const markerPx = isEggDiscovery ? (isRegionMerged ? 38 : 26) : (isRegionMerged ? 48 : 32)
+        const halfPx = markerPx / 2
+        const kindIconClass = isEggDiscovery ? 'map-discovery-icon-egg' : 'map-discovery-icon-special'
         const marker = L.marker(toLatLng(...pos), {
           pane: 'discoveriesPane',
           icon: L.divIcon({
             html: el,
-            className: isSuspected || isUnknownFlash ? 'map-discovery-icon map-discovery-icon-suspected' : 'map-discovery-icon',
-            iconSize: [32, 32],
-            iconAnchor: [16, 16],
+            className: isSuspected || isUnknownFlash
+              ? `map-discovery-icon ${kindIconClass} map-discovery-icon-suspected`
+              : `map-discovery-icon ${kindIconClass}`,
+            iconSize: [markerPx, markerPx],
+            iconAnchor: [halfPx, halfPx],
           }),
         })
           .bindTooltip(tipBox, {
             direction: 'top',
-            offset: [0, -16],
+            offset: [0, -halfPx],
             opacity: 0.98,
             className: 'map-discovery-tooltip',
           })
@@ -1368,15 +1420,16 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     const upm = geometry.units_per_meter || 3.2768
     const liveSweptRadius = active && !historic && activePlan?.coverage_radius_units ? activePlan.coverage_radius_units : 0
     const baseSweepRadius = sweep?.radius_units ?? (historic ? viewer.data?.report_coverage?.radius_units : 0) ?? 0
-    // 快扫模式下：基础实际覆盖按 78m（未开快扫按 55m），并叠加运行中或历史报告记录的每次 1/2/3 切人宽半径球面切圆并集
-    const reportPulses = (((viewer.data?.report_coverage as { scan_pulses?: Array<{ x: number; y: number; radius_units: number }> } | null | undefined)?.scan_pulses) ?? [])
-      .map((p) => ({ x: p.x, y: p.y, radius: p.radius_units }))
-    const livePulses = active && !historic && quickScanOn
-      ? (activePlan?.scan_pulses ?? []).map((p) => ({ x: p.x, y: p.y, radius: p.radius_units }))
+    // 实际覆盖：基础底带 + 每次 1/2/3 切人处 95m 半径圆形实际覆盖面积（画布异步并集，不阻塞飞控）
+    const pulseRadiusUnits = 95 * upm
+    const reportPulses = (viewer.data?.report_coverage?.scan_pulses ?? [])
+      .map((p) => ({ x: p.x, y: p.y, radius: pulseRadiusUnits }))
+    const livePulses = active && !historic
+      ? (paths.length > 0 ? (activePlan?.scan_pulses ?? []).map((p) => ({ x: p.x, y: p.y, radius: pulseRadiusUnits })) : [])
       : reportPulses
     const radius = !historic
       ? (quickScanOn ? 78 * upm : 55 * upm)
-      : (liveSweptRadius > 0 ? liveSweptRadius : (reportPulses.length > 0 ? Math.max(baseSweepRadius, 78 * upm) : baseSweepRadius))
+      : (liveSweptRadius > 0 ? liveSweptRadius : (reportPulses.length > 0 ? Math.max(baseSweepRadius, 55 * upm) : baseSweepRadius))
     const specs: CoverageSpec[] = []
     for (const kind of ['estimated', 'input_track_fix'] as const) {
       const segments = paths.filter(segment => segment[0]?.kind === kind)
@@ -1384,7 +1437,22 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
         paths: segments, radius, pulses: kind === 'estimated' ? livePulses : undefined,
         color: colors.estCoverage ?? '#ff5964' })
     }
+    if (!specs.some((s) => s.pulses && s.pulses.length > 0) && livePulses.length > 0) {
+      specs.push({ id: 'trajectory:pulses', layer: 'estCoverage', paths: [], radius: pulseRadiusUnits,
+        pulses: livePulses, color: colors.estCoverage ?? '#ff5964' })
+    }
     coverageRef.current?.setTrajectory(specs)
+    // 实际航线切人处打小红点（延迟/异步随图层刷新，不阻塞飞控）
+    for (const dot of pulseDotLayers.current) g.estimated.removeLayer(dot)
+    pulseDotLayers.current = editing || recording ? [] : livePulses.map((p) =>
+      L.circleMarker(toLatLng(p.x, p.y), {
+        radius: 2.5,
+        stroke: false,
+        fillColor: '#ef4444',
+        fillOpacity: 0.95,
+        pane: 'trajectoryPane',
+      }).bindTooltip(tooltip('切人扫描点 · 95m 实际覆盖')).addTo(g.estimated),
+    )
     const previous = trajectoryLayers.current
     const next: typeof previous = []
     for (const [index, segment] of paths.entries()) {
@@ -1414,7 +1482,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     }
     for (const old of previous.slice(next.length)) g.estimated.removeLayer(old.layer)
     trajectoryLayers.current = next
-  }, [trajectoryPaths, sweep?.radius_units, viewer.data?.report_coverage?.radius_units, colors, historic, editing, recording, quickScanOn, active, activePlan?.coverage_radius_units, activePlan?.scan_pulses, geometry.units_per_meter])
+  }, [trajectoryPaths, sweep?.radius_units, viewer.data?.report_coverage?.radius_units, viewer.data?.report_coverage?.scan_pulses, colors, historic, editing, recording, quickScanOn, active, activePlan?.coverage_radius_units, activePlan?.scan_pulses, geometry.units_per_meter])
 
   useEffect(() => {
     const group = groups.current.trajectoryRaw
@@ -1631,6 +1699,20 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
   }, [snapshot.running, historic, runGeneration])
 
   const manualObservation = useManualObservation(geometry.id)
+  useEffect(() => {
+    const upm = geometry.units_per_meter || 3.2768
+    const trail = manualObservation.scanTrail
+    if (persistentCoverage === 'off' || historic || editing || recording || !trail.length) {
+      coverageRef.current?.setPersistent([])
+      return
+    }
+    const radius = (persistentCoverage === '90m' ? 90 : 60) * upm
+    const pts = trail.map(([tx, ty]) => ({ x: tx, y: ty }))
+    const spec: CoverageSpec = pts.length >= 2
+      ? { id: 'persistent:coverage', layer: 'persistentCoverage', paths: [pts], radius, color: '#22c55e' }
+      : { id: 'persistent:coverage', layer: 'persistentCoverage', paths: [], radius, pulses: [{ x: pts[0].x, y: pts[0].y, radius }], color: '#22c55e' }
+    coverageRef.current?.setPersistent([spec])
+  }, [manualObservation.scanTrail, persistentCoverage, geometry.units_per_meter, historic, editing, recording])
   const manual = !historic && !recording && !active && !snapshot.recording_active ? manualObservation.current : null
   const inputTrack = 'input_track_pose' in snapshot
   const rawPose = activePlan && !historic && !editing && !recording &&

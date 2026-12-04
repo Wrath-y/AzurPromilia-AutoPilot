@@ -1128,6 +1128,7 @@ def group_sightings(sightings, *, persistent=False, spawn_sites=None):
                 high_consensus = (
                     (hit_cnt >= 4 and spread >= 25.0 and mean_err <= 8.0
                      and (runner_up <= 0.0 or score >= 2.2 * runner_up))
+                    or (hit_cnt >= 8 and mean_err <= 4.0 and geo_err is not None and geo_err <= 2.0)
                     or (landing_hits >= 2 and (runner_up <= 0.0 or score >= 1.8 * runner_up))
                 )
                 # 若纯几何交汇极紧致但距目录点 >20m，说明真实目标在表外，直接采信纯几何交点不硬吸附错点
@@ -1249,7 +1250,135 @@ def group_sightings(sightings, *, persistent=False, spawn_sites=None):
                 group['suspected'] = True
                 group['suspected_reason'] = 'ray_vote_low_consensus'
         out.append(group)
+    out = _merge_nearby_regional_groups(out, persistent=persistent)
     return sorted(out, key=lambda s: s['first_seen'] or 0, reverse=True)
+
+
+def _merge_nearby_regional_groups(groups, *, persistent=False, radius_m=35.0):
+    """将同一刷新周期内空间接近（<=35m）的同类发现证据合并为区域大图标，消除相邻点位权重分裂导致的双疑似鬼影。"""
+    if len(groups) <= 1:
+        return groups
+
+    def _display_pos(g):
+        return xy(g.get('position')) or xy(g.get('estimated_position'))
+
+    def _is_confirmed(g):
+        return (
+            xy(g.get('position')) is not None
+            and g.get('position_allowed') is not False
+            and not g.get('suspected')
+            and not g.get('boss_suspect')
+        )
+
+    def _priority(g):
+        return (
+            0 if g.get('position_source') == 'user_confirmed_sidecar' else 1,
+            0 if _is_confirmed(g) else 1,
+            -int(g.get('observations') or 0),
+            -(float(g.get('last_seen') or 0.0)),
+        )
+
+    ordered = sorted(groups, key=_priority)
+    kept = []
+    for g in ordered:
+        if g.get('classification') == 'unknown_flashing':
+            kept.append(g)
+            continue
+        pos = _display_pos(g)
+        if pos is None:
+            kept.append(g)
+            continue
+        upm = float(g.get('units_per_meter') or 3.2768)
+        limit = radius_m * upm
+        target = None
+        for base in kept:
+            if base.get('classification') == 'unknown_flashing':
+                continue
+            if base.get('map_id') != g.get('map_id'):
+                continue
+            if not persistent and (base.get('cycle_start') != g.get('cycle_start')
+                                   or base.get('spans_refresh') != g.get('spans_refresh')):
+                continue
+            if base.get('position_source') == 'user_confirmed_sidecar' and g.get('position_source') == 'user_confirmed_sidecar':
+                continue
+            # 已确认精确定位点不吞并单帧未投票的纯感应批次（如超半径单帧估算），避免污染已确认观测计数
+            if (_is_confirmed(base) and g.get('group_kind') == 'sensing_batch'
+                    and not g.get('multi_ray_vote') and int(g.get('observations') or 0) <= 1):
+                continue
+            bpos = _display_pos(base)
+            if bpos is None:
+                continue
+            if math.hypot(bpos[0] - pos[0], bpos[1] - pos[1]) <= limit:
+                target = base
+                break
+        if target is None:
+            kept.append(g)
+            continue
+
+        bpos = _display_pos(target)
+        bw = max(1.0, float(target.get('observations') or 1)) * (2.0 if _is_confirmed(target) else 1.0)
+        gw = max(1.0, float(g.get('observations') or 1)) * (2.0 if _is_confirmed(g) else 1.0)
+        if target.get('position_source') == 'user_confirmed_sidecar':
+            merged_pos = [round(bpos[0], 1), round(bpos[1], 1)]
+        else:
+            merged_pos = [
+                round((bpos[0] * bw + pos[0] * gw) / (bw + gw), 1),
+                round((bpos[1] * bw + pos[1] * gw) / (bw + gw), 1),
+            ]
+        target['observations'] = int(target.get('observations') or 0) + int(g.get('observations') or 0)
+        target['members'] = list(target.get('members') or ()) + list(g.get('members') or ())
+        target['member_count'] = len(target['members']) or (int(target.get('member_count') or 1) + int(g.get('member_count') or 1))
+        target['anchor_member_count'] = int(target.get('anchor_member_count') or 0) + int(g.get('anchor_member_count') or 0)
+        fs = [v for v in (target.get('first_seen'), g.get('first_seen')) if finite_number(v)]
+        ls = [v for v in (target.get('last_seen'), g.get('last_seen')) if finite_number(v)]
+        if fs:
+            target['first_seen'] = min(fs)
+        if ls:
+            target['last_seen'] = max(ls)
+        if (target.get('evidence_image') or {}).get('status') != 'available' and (g.get('evidence_image') or {}).get('status') == 'available':
+            target['evidence_image'] = g.get('evidence_image')
+            target['evidence_run_id'] = g.get('evidence_run_id')
+            target['evidence_image_kind'] = g.get('evidence_image_kind')
+        if not target.get('world_3d_range') and g.get('world_3d_range'):
+            target['world_3d_range'] = g.get('world_3d_range')
+        target['world_3d_history'] = sorted(
+            list(target.get('world_3d_history') or ()) + list(g.get('world_3d_history') or ()),
+            key=lambda e: float(e.get('t') or 0), reverse=True,
+        )[:64]
+        target['bearing_track'] = sorted(
+            list(target.get('bearing_track') or ()) + list(g.get('bearing_track') or ()),
+            key=lambda e: float(e.get('t') or 0), reverse=True,
+        )[:64]
+        target['region_merged'] = True
+        target['region_site_count'] = max(2, int(target.get('region_site_count') or 1) + int(g.get('region_site_count') or 1))
+        has_confirmed = _is_confirmed(target) or _is_confirmed(g)
+        has_vote = bool(target.get('multi_ray_vote') or g.get('multi_ray_vote'))
+        strong_combined = (
+            has_confirmed
+            or (has_vote and target['observations'] >= 4)
+            or len(target['bearing_track']) >= 4
+            or bool(target.get('world_3d_range'))
+            or bool(target.get('world_3d_history'))
+        )
+        if strong_combined:
+            target['position'] = merged_pos
+            target['estimated_position'] = merged_pos
+            target['position_allowed'] = True
+            target['bearing_only'] = False
+            target['discovery_state'] = 'located'
+            target['group_kind'] = 'anchor'
+            target['suspected'] = False
+            target['suspected_reason'] = None
+            if not (target.get('boss_suspect') and g.get('boss_suspect')):
+                target['boss_suspect'] = None
+            if target.get('position_source') != 'user_confirmed_sidecar':
+                target['position_source'] = 'region_merged_evidence'
+                target['coordinate_status'] = 'region_merged_evidence'
+                target['estimated_position_source'] = 'region_merged_evidence'
+        else:
+            target['estimated_position'] = merged_pos
+            target['estimated_position_source'] = 'region_merged_suspected'
+    return kept
 
 
 # 历史记录里的地图名别名（改名前旧数据按旧名落盘）
@@ -2016,6 +2145,55 @@ class ViewerData:
                            'units_per_meter': raw.get('units_per_meter'), 'source_counts': raw.get('source_counts', {})})
         return {'maps': result}
 
+    @staticmethod
+    def _report_run_ok(report) -> bool:
+        if not isinstance(report, dict):
+            return False
+        status = str(report.get('status') or '')
+        if not status:
+            return False
+        if report.get('routes_failed') or report.get('skipped_routes') or report.get('cleanup_error'):
+            return False
+        ap_routes = report.get('autopilot_routes')
+        if isinstance(ap_routes, list) and any(
+            isinstance(r, dict) and str(r.get('status') or '') not in ('complete', 'completed', '')
+            for r in ap_routes
+        ):
+            return False
+        planned = report.get('planned_routes') or report.get('planned_route')
+        completed = report.get('routes_completed')
+        if (isinstance(planned, list) and len(planned) > 1
+                and all(isinstance(r, dict) and 'route_id' in r for r in planned)
+                and isinstance(completed, list) and len(completed) < len(planned)):
+            return False
+        low = status.lower()
+        if any(tok in low for tok in ('error', 'fail', 'denied', 'skipped', 'deferred', 'abort', 'cancel')):
+            return False
+        if any(tok in status for tok in ('失败', '拒绝', '中止', '中断', '取消', '异常', '超时', '未完成')):
+            return False
+        return low.endswith('complete') or low == "today's spawn sites already visited"
+
+    @staticmethod
+    def _collect_report_scan_pulses(report) -> list[dict]:
+        if not isinstance(report, dict):
+            return []
+        raw = []
+        ap_routes = report.get('autopilot_routes')
+        if isinstance(ap_routes, list):
+            for r in ap_routes:
+                if isinstance(r, dict):
+                    ps = (r.get('scan_pulse') or {}).get('pulses') if isinstance(r.get('scan_pulse'), dict) else None
+                    if isinstance(ps, list):
+                        raw.extend(ps)
+        if not raw:
+            ps = ((report.get('autopilot') or {}).get('scan_pulse') or {}).get('pulses')
+            if isinstance(ps, list):
+                raw.extend(ps)
+        return [
+            p for p in raw
+            if isinstance(p, dict) and finite_number(p.get('x')) and finite_number(p.get('y')) and finite_number(p.get('radius_units'))
+        ]
+
     def _report_metadata(self, report):
         """只缓存列表/地图归属/终态小投影；不保留轨迹、事件或发现大对象。"""
         if not isinstance(report, dict):
@@ -2023,13 +2201,14 @@ class ViewerData:
         contexts = [mapping(mapping(mapping(o).get('measurement')).get('context')).get('map_id')
                     for o in route_items(report.get('observations'))]
         contexts = list(dict.fromkeys(v for v in contexts if isinstance(v, str)))
+        run_ok = self._report_run_ok(report)
         maps = {}
         for mid, m in self.maps.items():
             names = self._map_names.get(mid, (mid, m.name))
             if report.get('map_id') not in names and not any(v in names for v in contexts):
                 continue
             ids = report_route_ids(report, mid)
-            maps[mid] = dict(status=report.get('status', ''), route_ids=ids,
+            maps[mid] = dict(status=report.get('status', ''), route_ids=ids, ok=run_ok,
                 result=project_result(report, run_id='', map_id=mid, map_name=m.name,
                                       modified=0, route_ids=ids))
         return dict(map_id=report.get('map_id'), contexts=contexts, maps=maps)
@@ -2057,44 +2236,82 @@ class ViewerData:
 
     def _stat_sig(self, *rel_paths):
         base = self.root / 'checkpoints/short_full_patrol'
-        sig = []
-        if base.exists():
-            try:
-                entries = sorted(
-                    (e.name, e.path)
-                    for e in os.scandir(base)
-                    if e.is_dir(follow_symlinks=False)
-                )
-            except OSError:
-                entries = []
-            for _, run_path in entries:
+        corr = self.root / 'special_kibo_outputs/viewer_coordinate_corrections'
+        now = time.monotonic()
+        try:
+            base_mtime = os.stat(base).st_mtime_ns if base.exists() else None
+        except OSError:
+            base_mtime = None
+        try:
+            corr_mtime = os.stat(corr).st_mtime_ns if corr.exists() else None
+        except OSError:
+            corr_mtime = None
+        cache = getattr(self, '_stat_sig_cache', None)
+        if cache is None:
+            cache = self._stat_sig_cache = {}
+        cached = cache.get(rel_paths)
+        # 当历史目录较多（>=12 个）且父目录未增删时，仅重查最近 3 个活跃目录，避免每 3.5s 线性 stat 全历史导致第二天越用越卡
+        if (cached is not None and cached['n_dirs'] >= 12
+                and cached['base_mtime'] == base_mtime and cached['corr_mtime'] == corr_mtime
+                and (now - cached['at']) < 15.0):
+            hot_sig = []
+            for run_path in cached['hot_dirs']:
                 for rel in rel_paths:
                     target = os.path.join(run_path, rel)
                     try:
                         st = os.stat(target, follow_symlinks=False)
-                        sig.append((target, st.st_mtime_ns, st.st_size))
+                        hot_sig.append((target, st.st_mtime_ns, st.st_size))
                     except OSError:
                         pass
-        corr = self.root / 'special_kibo_outputs/viewer_coordinate_corrections'
+            return (cached['cold_sig'], tuple(hot_sig), cached['corr_sig'])
+
+        entries = []
+        if base.exists():
+            try:
+                for e in os.scandir(base):
+                    if e.is_dir(follow_symlinks=False):
+                        try:
+                            mt = e.stat(follow_symlinks=False).st_mtime_ns
+                        except OSError:
+                            mt = 0
+                        entries.append((e.name, e.path, mt))
+            except OSError:
+                entries = []
+        entries.sort(key=lambda x: x[0])
+        hot_set = {p for _, p, _ in sorted(entries, key=lambda x: x[2], reverse=True)[:3]} if len(entries) >= 12 else set()
+        cold_sig, hot_sig = [], []
+        for _, run_path, _ in entries:
+            bucket = hot_sig if run_path in hot_set else cold_sig
+            for rel in rel_paths:
+                target = os.path.join(run_path, rel)
+                try:
+                    st = os.stat(target, follow_symlinks=False)
+                    bucket.append((target, st.st_mtime_ns, st.st_size))
+                except OSError:
+                    pass
+        corr_sig = []
         if corr.exists():
             try:
                 for e in sorted(os.scandir(corr), key=lambda x: x.name):
                     if e.name.endswith('.json') and e.is_file(follow_symlinks=False):
                         st = e.stat(follow_symlinks=False)
-                        sig.append((e.path, st.st_mtime_ns, st.st_size))
+                        corr_sig.append((e.path, st.st_mtime_ns, st.st_size))
             except OSError:
                 pass
-        return tuple(sig)
+        cold_t, hot_t, corr_t = tuple(cold_sig), tuple(hot_sig), tuple(corr_sig)
+        cache[rel_paths] = dict(
+            at=now, base_mtime=base_mtime, corr_mtime=corr_mtime,
+            n_dirs=len(entries), hot_dirs=tuple(sorted(hot_set)),
+            cold_sig=cold_t, corr_sig=corr_t,
+        )
+        return (cold_t, hot_t, corr_t)
 
     @staticmethod
     def _live_sig(snapshot, kind):
         if snapshot is None:
             return None
         rows = getattr(snapshot, kind, ()) or ()
-        try:
-            payload = json.dumps(rows, sort_keys=True, ensure_ascii=False, default=str)
-        except Exception:
-            payload = repr(rows)
+        payload = rows if isinstance(rows, tuple) else tuple(rows)
         return (
             getattr(snapshot, 'run_id', None),
             getattr(snapshot, 'map_id', None),
@@ -2241,7 +2458,8 @@ class ViewerData:
             return f"航线 {', '.join(ids[:3])}" if ids else ''
 
         result = {'map_id': mid, 'runs': [{'id': p.parent.name, 'modified': modified[p],
-                  'status': d.get('status', ''), 'route_summary': _extract_run_summary(d)} for p, d in runs], 'run_id': None,
+                  'status': d.get('status', ''), 'ok': d.get('ok'),
+                  'route_summary': _extract_run_summary(d)} for p, d in runs], 'run_id': None,
                   'planned_route': [], 'trajectory': [], 'sightings': [], 'status': '暂无巡逻记录',
                   'trajectory_note': '实测点之间的连线仅为观测连接，不代表完整运动轨迹。按键脉冲不推算位置。',
                   'route_store': store_data, 'run_route_id': None,
@@ -2260,6 +2478,10 @@ class ViewerData:
                           pulse_count=report.get('pulse_count', len(report.get('pulses', []))))
             result.update(read_planned_routes(report, store_routes, mid))
             result.update(annotate_route_execution(result.get('planned_routes', []), report, mid))
+            result['run_ok'] = (
+                self._report_run_ok(report)
+                and int(result.get('total_unreached_waypoints') or 0) == 0
+            )
             annotate_recorded_playback(result['planned_routes'], report)
             if follow := recorded_follow_history(report, mid):
                 result['recorded_follow'] = follow
@@ -2332,12 +2554,17 @@ class ViewerData:
         # Historical reports retain their recorded geometry; never relabel an old
         # 50m execution as a 45m scan. Without metadata, omit its coverage band.
         report_radius = (selected[1].get('daily_progress') or {}).get('radius_units') if selected else None
-        report_pulses = (((selected[1].get('autopilot') or {}).get('scan_pulse') or {}).get('pulses') or []) if selected else []
-        report_pulses = [p for p in report_pulses if isinstance(p, dict) and finite_number(p.get('x')) and finite_number(p.get('y')) and finite_number(p.get('radius_units'))]
-        result['report_coverage'] = ({'radius_units': report_radius,
-                                      'radius_m': report_radius / result['units_per_meter'],
-                                      'scan_pulses': report_pulses}
-                                     if finite_number(report_radius) and report_radius > 0 else None)
+        report_pulses = self._collect_report_scan_pulses(selected[1]) if selected else []
+        if finite_number(report_radius) and report_radius > 0:
+            result['report_coverage'] = {'radius_units': report_radius,
+                                         'radius_m': report_radius / result['units_per_meter'],
+                                         'scan_pulses': report_pulses}
+        elif report_pulses:
+            result['report_coverage'] = {'radius_units': 55.0 * result['units_per_meter'],
+                                         'radius_m': 55.0,
+                                         'scan_pulses': report_pulses}
+        else:
+            result['report_coverage'] = None
         from skibo.live_trajectory import PROJECTION, trajectory_sweep
         result['projection_version'] = PROJECTION
         result['trajectory_sweep'] = trajectory_sweep(selected[1], result['trajectory']) if selected else None

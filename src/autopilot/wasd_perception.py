@@ -155,7 +155,7 @@ class WasdBPerception:
         if not 0 <= now - fix.captured_at <= self.max_age:
             self.reject('stale_result')
             return None
-        if fix.backend not in ('sift', 'dense_ncc'):
+        if fix.backend not in ('sift', 'dense_ncc', 'spectral_dense'):
             self.reject('wrong_backend')
             return None
         if fix.accepted and (fix.position is None or len(fix.position) != 2

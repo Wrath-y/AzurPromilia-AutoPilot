@@ -125,10 +125,15 @@ class MinimapOdometry:
         self._last_input_at = -math.inf
 
     def _spectrum(self, frame):
-        roi = crop_minimap(frame, HALF)
-        if roi is None:
-            return None
-        bgr = roi.image
+        side = 2 * HALF + 1
+        if (isinstance(frame, np.ndarray) and frame.ndim == 3 and frame.shape[0] == side
+                and frame.shape[1] == side and frame.shape[2] == 3 and frame.dtype == np.uint8):
+            bgr = frame
+        else:
+            roi = crop_minimap(frame, HALF)
+            if roi is None:
+                return None
+            bgr = roi.image
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
         # 带通：去掉亮度/光照的低频，保留地形纹理
         gray = cv2.GaussianBlur(gray, (0, 0), 0.8) - cv2.GaussianBlur(gray, (0, 0), 6.0)

@@ -66,18 +66,33 @@ def _play_mp3(path):
     import ctypes
     from ctypes import wintypes
 
+    filename = str(path)
+    if any(c in filename for c in '"\r\n'):
+        raise AlarmError('提示音路径无效。')
+    # 转换为 Windows 8.3 短路径，避免中文路径或超长路径导致 MCI open 失败
+    try:
+        get_short = ctypes.windll.kernel32.GetShortPathNameW
+        get_short.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
+        get_short.restype = wintypes.DWORD
+        buf = ctypes.create_unicode_buffer(512)
+        n = get_short(filename, buf, len(buf))
+        if 0 < n < len(buf):
+            filename = buf.value
+    except Exception:
+        pass
+
     send = ctypes.WinDLL('winmm').mciSendStringW
     send.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.UINT, wintypes.HWND)
     send.restype = wintypes.DWORD
-    alias = 'apap_special_kibo_alarm'
-    filename = str(path)
-    if any(c in filename for c in '\"\r\n'):
-        raise AlarmError('提示音路径无效。')
-    if send(f'open "{filename}" type mpegvideo alias {alias}', None, 0, None):
-        raise AlarmError('提示音无法打开。')
+    alias = f'apap_special_kibo_alarm_{threading.get_ident()}'
+    send(f'close {alias}', None, 0, None)
+    rc_open = send(f'open "{filename}" type mpegvideo alias {alias}', None, 0, None)
+    if rc_open:
+        raise AlarmError(f'提示音无法打开（MCI {rc_open}）。')
     try:
-        if send(f'play {alias} wait', None, 0, None):
-            raise AlarmError('提示音无法播放。')
+        rc_play = send(f'play {alias} wait', None, 0, None)
+        if rc_play:
+            raise AlarmError(f'提示音无法播放（MCI {rc_play}）。')
     finally:
         send(f'close {alias}', None, 0, None)
 
@@ -133,6 +148,9 @@ class ConfirmedSightingGate:
             fresh = False
             for item in members:
                 first = item.get('first_seen')
+                if not (type(first) in (float, int) and math.isfinite(first) and first > 1_000_000_000.0):
+                    alt = item.get('last_seen')
+                    first = alt if (type(alt) in (float, int) and math.isfinite(alt) and alt > 1_000_000_000.0) else snapshot.published_at
                 declared = (item.get('raw_record') or {}).get('classification')
                 if (item['ref'] in changed and type(first) in (float, int) and math.isfinite(first)
                         and armed_at <= first <= snapshot.published_at and not item.get('excluded_from_special')
@@ -290,8 +308,33 @@ class SpecialKiboAlarm:
                         path = Path(directory) / 'alarm.mp3'
                         path.write_bytes(clip)
                         self._player(path)
-            except (OSError, AlarmError):
-                logging.getLogger(__name__).warning('特殊奇波提示音播放失败。')
+            except (OSError, AlarmError) as exc:
+                logging.getLogger(__name__).warning('特殊奇波提示音播放失败：%s', exc)
+
+    def test_play(self):
+        with self._lock:
+            if self._closed:
+                raise AlarmError('提示音服务已关闭。')
+            settings = self._load()
+            clip = settings.audio
+        if sys.platform != 'win32':
+            raise AlarmError('当前平台不支持提示音播放。')
+        def _worker():
+            try:
+                if clip is None:
+                    path = self._program_root / 'frontend/dist' / _DEFAULT_FILE
+                    if not path.is_file():
+                        path = self._program_root / 'frontend/public' / _DEFAULT_FILE
+                    self._player(path)
+                else:
+                    with tempfile.TemporaryDirectory(prefix='apap-kibo-alarm-') as directory:
+                        path = Path(directory) / 'alarm.mp3'
+                        path.write_bytes(clip)
+                        self._player(path)
+            except (OSError, AlarmError) as exc:
+                logging.getLogger(__name__).warning('特殊奇波提示音试听失败：%s', exc)
+        threading.Thread(target=_worker, name='apap-special-kibo-alarm-test', daemon=True).start()
+        return {'ok': True}
 
     def close(self):
         with self._lock:

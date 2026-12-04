@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Crosshair, Pause, Play, RotateCcw, Square, Zap } from 'lucide-react'
+import { ChevronDown, Crosshair, MapPin, Pause, Play, RotateCcw, Square, Zap } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Panel } from '@/components/shell/Panel'
 import { Button } from '@/components/ui/button'
@@ -20,9 +20,11 @@ import {
   useRecordedFollow,
   useRecordedFollowPending,
   useRoutes,
+  useUiPreferencesSet,
 } from '@/lib/queries'
 import { useEngine } from '@/stores/engine'
 import { useUi } from '@/stores/ui'
+import { confirmAllRouteLeave } from '@/stores/routeDraft'
 import {
   isTaskActive,
   patrolRecoveryState,
@@ -142,7 +144,8 @@ export function PatrolPanel() {
             {active ? <LiveStatus /> : <GateSummary />}
             <ModeSection locked={locked} conversion={conversion} onConversionChange={setConversion} />
             <RouteList locked={locked || conversion?.converting === true} />
-            <label className="mt-5 flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/25 px-3 py-2.5 text-xs transition-colors hover:bg-muted/45">
+            <PatrolMapDropdown locked={locked || readonly} />
+            <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/25 px-3 py-2.5 text-xs transition-colors hover:bg-muted/45">
               <span>
                 <span className="block font-medium text-foreground">游戏内巡航 HUD</span>
                 <span className="text-[11px] text-muted-foreground">运行时在游戏画面叠加状态提示</span>
@@ -154,6 +157,131 @@ export function PatrolPanel() {
         )}
       </div>
     </Panel>
+  )
+}
+
+function PatrolMapDropdown({ locked }: { locked: boolean }) {
+  const { mapId } = useUi()
+  const maps = useMaps()
+  const schema = useConfigSchema()
+  const write = useConfigSet()
+  const preferences = useUiPreferencesSet()
+  const health = useHealth()
+  const configPending = useConfigPending()
+  const mapPending = useMapPending()
+  const [open, setOpen] = useState(false)
+  const boxRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  const activeMapId = schema.data?.map_id ?? mapId
+  const selections = schema.data?.map_route_selections ?? {}
+  const mapOrder = ['sprout_valley', 'felis']
+  const sortedMaps = [...(maps.data ?? [])].sort((a, b) => {
+    const ai = mapOrder.indexOf(a.id)
+    const bi = mapOrder.indexOf(b.id)
+    if (ai !== -1 || bi !== -1) return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi)
+    return a.name.localeCompare(b.name, 'zh-CN')
+  })
+  const currentMap = sortedMaps.find((m) => m.id === activeMapId)
+  const curCount = selections[activeMapId]?.length ?? 0
+  const totalSelected = Object.values(selections).reduce((acc, rids) => acc + (Array.isArray(rids) ? rids.length : 0), 0)
+  const disabled = locked || configPending || mapPending || preferences.isPending || sortedMaps.length === 0
+
+  const selectMap = async (mid: string) => {
+    setOpen(false)
+    if (mid === activeMapId || disabled) return
+    const target = sortedMaps.find((m) => m.id === mid)
+    if (!target || !(await confirmAllRouteLeave(false))) return
+    useUi.setState({ mapTouched: true })
+    try {
+      await write.mutateAsync({ key: '地图', value: target.name })
+      if (health.data) await preferences.mutateAsync({ last_map_id: mid })
+    } catch {
+      /* 错误由下方提示呈现 */
+    }
+  }
+
+  return (
+    <div ref={boxRef} className="relative mt-4">
+      <button
+        type="button"
+        disabled={disabled}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-border/60 bg-muted/25 px-3 py-2 text-xs transition-colors hover:bg-muted/45 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <MapPin className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate font-medium text-foreground">
+            {currentMap?.name ?? activeMapId}
+          </span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5">
+          <span
+            className={`rounded-full px-2 py-0.5 text-[10px] font-medium tabular-nums ${
+              curCount > 0 ? 'bg-primary/15 text-primary' : 'bg-muted text-muted-foreground'
+            }`}
+          >
+            已选 {curCount} 条{totalSelected > curCount ? ` · 共 ${totalSelected} 条` : ''}
+          </span>
+          <ChevronDown className={`size-3.5 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />
+        </span>
+      </button>
+      {open && (
+        <div
+          role="listbox"
+          aria-label="切换巡航地图"
+          className="absolute right-0 bottom-full left-0 z-30 mb-1.5 max-h-56 overflow-y-auto rounded-xl border border-border/80 bg-card/98 p-1 shadow-lg backdrop-blur-md"
+        >
+          {sortedMaps.map((m) => {
+            const cnt = selections[m.id]?.length ?? 0
+            const isCur = m.id === activeMapId
+            return (
+              <button
+                key={m.id}
+                type="button"
+                role="option"
+                aria-selected={isCur}
+                onClick={() => void selectMap(m.id)}
+                className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs transition-colors ${
+                  isCur ? 'bg-primary/10 font-medium text-foreground' : 'text-foreground/90 hover:bg-muted'
+                }`}
+              >
+                <span className="truncate">{m.name}</span>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium tabular-nums ${
+                    cnt > 0 ? 'bg-primary/15 text-primary' : 'bg-muted/80 text-muted-foreground'
+                  }`}
+                >
+                  已选 {cnt} 条
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+      {(write.error || preferences.error) && (
+        <p role="alert" className="mt-1 text-xs text-destructive">
+          切图失败：{write.error?.message ?? preferences.error?.message}
+        </p>
+      )}
+    </div>
   )
 }
 

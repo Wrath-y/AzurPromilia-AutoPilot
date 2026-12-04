@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, Eraser, Mountain, Wand2 } from 'lucide-react'
+import { ChevronDown, ChevronUp, Eraser, Mountain, Wand2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { mapController } from '@/features/map/controller'
 import { buildRouteElevationProfile, suggestRouteAltitudes } from '@/features/map/elevation-utils'
@@ -12,11 +12,13 @@ export function RouteElevationProfile({
   elevation,
   editable,
   disabled,
+  selectedWpIndex = null,
 }: {
   route: Route | null
   elevation?: ElevationField | null
   editable: boolean
   disabled?: boolean
+  selectedWpIndex?: number | null
 }) {
   const [open, setOpen] = useState(false)
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
@@ -24,6 +26,11 @@ export function RouteElevationProfile({
   const theme = useUi((s) => s.theme)
 
   const profile = useMemo(() => buildRouteElevationProfile(route, elevation), [route, elevation])
+  const selectedSampleIdx = useMemo(() => {
+    if (selectedWpIndex === null || !profile) return null
+    const idx = profile.samples.findIndex((s) => s.wpIndex === selectedWpIndex)
+    return idx >= 0 ? idx : null
+  }, [selectedWpIndex, profile])
 
   useEffect(() => {
     if (!open || !profile || !canvasRef.current) return
@@ -161,21 +168,38 @@ export function RouteElevationProfile({
       }
       ctx.textAlign = 'left'
 
-      // Hover readout
-      if (hoverIdx !== null && samples[hoverIdx]) {
-        const s = samples[hoverIdx]
+      // Hover or selected-waypoint crosshair readout
+      const activeIdx = hoverIdx !== null ? hoverIdx : selectedSampleIdx
+      const isSelectedPin = hoverIdx === null && selectedSampleIdx !== null
+      if (activeIdx !== null && samples[activeIdx]) {
+        const s = samples[activeIdx]
         const px = toX(s.distM)
-        ctx.strokeStyle = isDark ? 'rgba(226,232,240,0.55)' : 'rgba(51,65,85,0.45)'
-        ctx.lineWidth = 1
+        ctx.strokeStyle = isSelectedPin
+          ? (isDark ? 'rgba(56,189,248,0.88)' : 'rgba(2,132,199,0.82)')
+          : (isDark ? 'rgba(226,232,240,0.55)' : 'rgba(51,65,85,0.45)')
+        ctx.lineWidth = isSelectedPin ? 1.5 : 1
         ctx.beginPath()
         ctx.moveTo(px, padT)
         ctx.lineTo(px, padT + plotH)
         ctx.stroke()
+        if (isSelectedPin) {
+          ctx.fillStyle = flightCol
+          ctx.beginPath()
+          ctx.arc(px, toY(s.flightAlt), 3, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.fillStyle = groundStroke
+          ctx.beginPath()
+          ctx.arc(px, toY(s.groundAlt), 2.5, 0, Math.PI * 2)
+          ctx.fill()
+        }
         const clr = s.flightAlt - s.groundAlt
+        const wpPrefix = isSelectedPin && selectedWpIndex !== null
+          ? (selectedWpIndex === 0 ? '[TP] ' : `[#${selectedWpIndex + 1}] `)
+          : ''
         ctx.fillStyle = textCol
         ctx.font = '10px monospace'
         ctx.fillText(
-          `${s.distM.toFixed(0)}m · 地面${s.groundAlt.toFixed(0)}m · 飞行${s.flightAlt.toFixed(0)}m · 净空${clr >= 0 ? '+' : ''}${clr.toFixed(0)}m`,
+          `${wpPrefix}${s.distM.toFixed(0)}m · 地面${s.groundAlt.toFixed(0)}m · 飞行${s.flightAlt.toFixed(0)}m · 净空${clr >= 0 ? '+' : ''}${clr.toFixed(0)}m`,
           padL + 2,
           12,
         )
@@ -185,7 +209,7 @@ export function RouteElevationProfile({
         ctx.fillText(`黄线=地形 · 蓝虚线=预计飞高(${profile.climbSpeedMps.toFixed(2)}m/s) · 点击定位`, padL + 2, 11)
       }
     }
-  }, [open, profile, hoverIdx, theme])
+  }, [open, profile, hoverIdx, selectedSampleIdx, selectedWpIndex, theme])
 
   if (!route || !elevation || !profile) return null
 
@@ -253,7 +277,25 @@ export function RouteElevationProfile({
   }
 
   return (
-    <div className="shrink-0 border-b bg-muted/10 px-3 py-1">
+    <div className="relative shrink-0 border-b bg-muted/10 px-3 py-1">
+      {open && (
+        <div className="absolute inset-x-2 bottom-full z-30 mb-1 overflow-hidden rounded-lg border border-border bg-card/95 p-1.5 shadow-xl backdrop-blur-sm">
+          <div className="overflow-hidden rounded-md border border-border/70">
+            <canvas
+              ref={canvasRef}
+              className="block h-[136px] w-full cursor-crosshair"
+              onMouseMove={(e) => setHoverIdx(findIndex(e))}
+              onMouseLeave={() => setHoverIdx(null)}
+              onClick={(e) => {
+                const idx = findIndex(e)
+                if (idx !== null && profile.samples[idx]) {
+                  mapController.flyTo(profile.samples[idx].x, profile.samples[idx].y)
+                }
+              }}
+            />
+          </div>
+        </div>
+      )}
       <div className="flex items-center justify-between gap-1.5">
         <button
           type="button"
@@ -261,7 +303,7 @@ export function RouteElevationProfile({
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
         >
-          {open ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
+          {open ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronUp className="size-3.5 shrink-0" />}
           <Mountain className="size-3.5 shrink-0 text-amber-500" />
           <span>地平剖面</span>
           <span className={`ml-0.5 truncate font-mono text-[10px] ${dangerPct > 0 ? 'text-destructive' : 'text-emerald-600'}`}>
@@ -295,22 +337,6 @@ export function RouteElevationProfile({
           </div>
         )}
       </div>
-      {open && (
-        <div className="mt-1.5 overflow-hidden rounded-lg border border-border/70">
-          <canvas
-            ref={canvasRef}
-            className="block h-[126px] w-full cursor-crosshair"
-            onMouseMove={(e) => setHoverIdx(findIndex(e))}
-            onMouseLeave={() => setHoverIdx(null)}
-            onClick={(e) => {
-              const idx = findIndex(e)
-              if (idx !== null && profile.samples[idx]) {
-                mapController.flyTo(profile.samples[idx].x, profile.samples[idx].y)
-              }
-            }}
-          />
-        </div>
-      )}
     </div>
   )
 }

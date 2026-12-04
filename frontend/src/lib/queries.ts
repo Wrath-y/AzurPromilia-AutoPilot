@@ -155,7 +155,7 @@ export function useManualObservation(mid: string) {
   }, [query.data, query.dataUpdatedAt, query.error, mid, scope, enabled])
   const current = enabled && !query.error && shown.scope === scope && shown.current &&
     shown.current.expires_at_ms > Date.now() ? shown.current : null
-  return { current, scanStats: query.data?.observation.scan_stats ?? null, stage: !connected ? '连接已断开，常驻观察暂停' : query.error ? '观察状态读取失败' :
+  return { current, scanStats: query.data?.observation.scan_stats ?? null, scanTrail: query.data?.observation.scan_trail ?? [], stage: !connected ? '连接已断开，常驻观察暂停' : query.error ? '观察状态读取失败' :
     busy ? '任务期间使用任务自身的位置观察' : query.data?.observation.current &&
       query.data.observation.current.expires_at_ms <= Date.now() ? '坐标已过期，等待新画面' :
       query.data?.observation.stage ?? '正在准备小地图坐标观察' }

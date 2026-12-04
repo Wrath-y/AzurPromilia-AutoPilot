@@ -1,13 +1,29 @@
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
+import { api } from '@/lib/api'
 import { useSpecialKiboAlarm, useSpecialKiboAlarmSet } from '@/lib/queries'
 
 export function SpecialKiboAlarmSettings({ locked }: { locked: boolean }) {
   const query = useSpecialKiboAlarm()
   const save = useSpecialKiboAlarmSet()
+  const [testing, setTesting] = useState(false)
+  const [testError, setTestError] = useState<string | null>(null)
   const settings = query.data
   const disabled = locked || !settings || settings.readonly || save.isPending
   const error = save.error ?? query.error
+
+  const handleTest = async () => {
+    setTesting(true)
+    setTestError(null)
+    try {
+      await api.testSpecialKiboAlarmSound()
+    } catch (err) {
+      setTestError(err instanceof Error ? err.message : '试听失败')
+    } finally {
+      setTesting(false)
+    }
+  }
 
   return (
     <section aria-labelledby="special-kibo-alarm" className="mt-5 space-y-3 border-t border-border/60 py-4">
@@ -29,12 +45,14 @@ export function SpecialKiboAlarmSettings({ locked }: { locked: boolean }) {
               event.currentTarget.value = ''
               if (file) save.mutate(file)
             }} />
+          <Button type="button" size="sm" variant="outline" disabled={!settings || testing}
+            onClick={() => void handleTest()}>{testing ? '播放中…' : '试听'}</Button>
           <Button type="button" size="sm" variant="outline" disabled={disabled || !settings?.filename}
             onClick={() => save.mutate('default')}>恢复默认</Button>
         </div>
         {settings && <p className="break-all text-xs text-muted-foreground">{settings.filename || `默认 · ${settings.default_name}`}</p>}
       </div>
-      {error && <p role="alert" className="text-xs text-destructive">{error.message}</p>}
+      {(error || testError) && <p role="alert" className="text-xs text-destructive">{error?.message ?? testError}</p>}
     </section>
   )
 }

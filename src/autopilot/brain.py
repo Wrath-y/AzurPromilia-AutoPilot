@@ -500,6 +500,13 @@ class Brain:
             self._after_pass(t)
             return
         if t - self._phase_at >= self.cfg.stopped_wait_s:
+            # 停在几乎无纹理区域时，若卡尔曼位姿精度可靠且已落入动作点制动容差内，直接放行避免反复重进死循环。
+            action_radius = max(wp.radius * 1.6, wp.radius + 6.0 * self.g.units)
+            if (wp.has_action and not wp.final and not st.holding
+                    and st.position_sigma <= 5.0 * self.g.units and dist <= action_radius):
+                self._pass(t, "minimap_navigation_arrival", "estimated", t)
+                self._after_pass(t)
+                return
             self._reapproach(t, st, "reapproach")
 
     # ── 辅助 ──
@@ -620,9 +627,16 @@ class Brain:
 
     def _minimap_arrival_stamp(self, t, wp, fixes, *, since=None):
         start = self._cursor_at if since is None else max(self._cursor_at, since)
-        inside = {f["captured_at"] for f in fixes if f["source"] == "sift" and f["captured_at"] >= start
+        # 带动作的中间节点刹停后允许制动滑行容差（至少 1.6× 半径或半径+6m），避免停在圈边反复触发原地重进与 180° 折返。
+        radius = (
+            max(wp.radius * 1.6, wp.radius + 6.0 * self.g.units)
+            if (since is not None and wp.has_action and not wp.final)
+            else wp.radius
+        )
+        inside = {f["captured_at"] for f in fixes if f["source"] in ("sift", "dense_ncc", "spectral_dense")
+                  and f["captured_at"] >= start
                   and 0.0 <= t - f["captured_at"] <= self.cfg.arrival_fix_max_age
-                  and math.dist(f["position"], wp.xy) <= wp.radius}
+                  and math.dist(f["position"], wp.xy) <= radius}
         if len(inside) >= 2 and max(inside) - min(inside) >= self.cfg.arrival_min_span:
             return max(inside)
         return None
@@ -631,7 +645,7 @@ class Brain:
         if self._stopped_at is None:
             return None
         unique = {f["captured_at"]: f for f in fixes
-                  if f["source"] == "sift" and f["captured_at"] >= self._stopped_at + 0.05
+                  if f["source"] in ("sift", "dense_ncc", "spectral_dense") and f["captured_at"] >= self._stopped_at + 0.05
                   and 0.0 <= now - f["captured_at"] <= self.cfg.arrival_fix_max_age}
         recent = [unique[t] for t in sorted(unique)][-self.cfg.endpoint_fixes:]
         if len(recent) < self.cfg.endpoint_fixes:

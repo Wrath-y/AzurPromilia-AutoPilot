@@ -22,13 +22,23 @@ export const MAP_PAGES: Page[] = ['patrol', 'discoveries', 'gathering', 'routes'
 
 export type Theme = AppearanceSettings['theme']
 
-export type RouteHubIntent = {
-  action: 'upload'
-  mapId: string
-  route: Route
-  document: RouteDocument
-  filename: string
-} | null
+export type RouteHubIntent =
+  | {
+      action: 'upload'
+      mapId: string
+      route: Route
+      document: RouteDocument
+      filename: string
+    }
+  | {
+      action: 'upload_diag'
+      filename: string
+      bytes: ArrayBuffer
+      title: string
+      description: string
+      category: string
+    }
+  | null
 
 interface UiState {
   page: Page
@@ -42,6 +52,9 @@ interface UiState {
   setRouteHubIntent: (intent: RouteHubIntent) => void
   persistentCoordinates: boolean
   persistentScan: boolean
+  persistentAutoRefresh: boolean
+  persistentCoverage: 'off' | '60m' | '90m'
+  setPersistentCoverage: (mode: 'off' | '60m' | '90m') => void
   lastRoutes: UiPreferences['last_routes']
   preferencesReady: boolean
   applyPreferences: (preferences: UiPreferences) => void
@@ -113,6 +126,9 @@ export const useUi = create<UiState>()(
       setRouteHubIntent: routeHubIntent => set({ routeHubIntent }),
       persistentCoordinates: false,
       persistentScan: false,
+      persistentAutoRefresh: false,
+      persistentCoverage: 'off',
+      setPersistentCoverage: persistentCoverage => set({ persistentCoverage }),
       lastRoutes: {},
       preferencesReady: false,
       applyPreferences: preferences => {
@@ -122,6 +138,7 @@ export const useUi = create<UiState>()(
         if (canRestoreMap && preferences.last_map_id && preferences.last_map_id !== state.mapId) useRouteDraft.getState().clearAll()
         set({ preferencesReady: true, persistentCoordinates: preferences.persistent_coordinates === true,
           persistentScan: preferences.persistent_scan === true,
+          persistentAutoRefresh: preferences.persistent_auto_refresh === true,
           lastRoutes: preferences.last_routes ?? {},
           ...(canRestoreMap && preferences.last_map_id ? { mapId: preferences.last_map_id } : {}) })
       },

@@ -67,3 +67,48 @@ class DesktopChrome:
         elif action == 'drag':self._start_native_drag()
         else:raise ValueError('未知窗口操作')
         return {'ok': True, 'maximized': self.maximized}
+
+
+class NativeDesktopChrome:
+    """独立 C# 原生无边框桌面宿主的窗口控制桥接（零 pywebview / CLR 依赖）。"""
+
+    def __init__(self, proc, hwnd: int = 0):
+        self._proc = proc
+        self._hwnd = int(hwnd or 0)
+        self.maximized = False
+
+    def _is_zoomed(self) -> bool:
+        if sys.platform == 'win32' and self._hwnd:
+            try:
+                return bool(ctypes.windll.user32.IsZoomed(self._hwnd))
+            except Exception:
+                pass
+        return bool(self.maximized)
+
+    def state(self):
+        self.maximized = self._is_zoomed()
+        return {'ok': True, 'maximized': self.maximized}
+
+    def _send(self, token: str):
+        stdin = getattr(self._proc, 'stdin', None)
+        if stdin is None:
+            return
+        try:
+            stdin.write(token + '\n')
+            stdin.flush()
+        except Exception:
+            pass
+
+    def command(self, action):
+        if action == 'minimize':
+            self._send('MINIMIZE')
+        elif action == 'maximize':
+            self.maximized = not self._is_zoomed()
+            self._send('MAXIMIZE')
+        elif action == 'close':
+            self._send('CLOSE')
+        elif action == 'drag':
+            self._send('DRAG')
+        else:
+            raise ValueError('未知窗口操作')
+        return {'ok': True, 'maximized': self.maximized}

@@ -254,9 +254,10 @@ class ResourceSetup:
             packages=[]
             for item in self._packages:
                 installed=all(self._known_installed(safe_path(self.root,f['path']),f) for f in item['files'])
+                present=all(safe_path(self.root,f['path']).is_file() and safe_path(self.root,f['path']).stat().st_size>0 for f in item['files'])
                 available=all(f.get('kind')=='tile_recipe' or bool(f.get('url')) or safe_path(self.resources,f['bundled_path']).is_file() for f in item['files'])
                 packages.append({**{key:item.get(key,'') for key in ('id','label','version','kind','source_url','license_note')},
-                    'required':bool(item.get('required')), 'installed':installed,'available':available,'size':item['size'],
+                    'required':bool(item.get('required')), 'installed':installed,'present':present,'available':available,'size':item['size'],
                     'reason':'' if available else '安装目录中缺少对应资源，且没有可用下载项。'})
             return dict(readonly=self.readonly,busy=bool(self.is_busy()),catalog_status=self._catalog_state,hint=self._hint,
                 status=self._state,error=self._error,packages=packages,progress=deepcopy(self._progress),checks=self._checks(),

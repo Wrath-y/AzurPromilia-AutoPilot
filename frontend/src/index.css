@@ -218,13 +218,39 @@
   background: #fed7aa;
   color: #9a3412;
 }
+.map-discovery-marker.map-egg {
+  width: 26px;
+  height: 26px;
+}
+.map-discovery-marker.map-egg > img {
+  width: 18px !important;
+  height: 18px !important;
+  max-width: 18px !important;
+  max-height: 18px !important;
+}
 .map-suspected {
   border-style: dashed !important;
 }
+.map-discovery-region {
+  border-width: 2.5px !important;
+  box-shadow: 0 0 0 3px rgba(251, 146, 60, 0.36), 0 3px 10px rgba(0, 0, 0, 0.32);
+}
 
-/* 特殊奇波 / 奇波蛋三层叠加：非焦点图标(635/640) < 悬停弹窗(tooltipPane: 650) < 焦点图标(680) */
+/* 特殊奇波 / 奇波蛋图层叠加：奇波蛋疑似(630) < 奇波蛋确认(634) < 特殊奇波疑似(638) < 特殊奇波确认(642) < 悬停弹窗(tooltipPane: 650) < 焦点图标(680) */
 .map-discovery-icon {
   z-index: 640 !important;
+}
+.map-discovery-icon-egg {
+  z-index: 634 !important;
+}
+.map-discovery-icon-egg.map-discovery-icon-suspected {
+  z-index: 630 !important;
+}
+.map-discovery-icon-special {
+  z-index: 642 !important;
+}
+.map-discovery-icon-special.map-discovery-icon-suspected {
+  z-index: 638 !important;
 }
 .map-discovery-icon-suspected {
   z-index: 635 !important;

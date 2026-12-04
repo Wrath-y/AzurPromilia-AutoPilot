@@ -557,17 +557,17 @@ def detect_world_marker(frame, *, world_visible=True):
         fh, fw = roi_full.shape[:2]
         roi = cv2.resize(roi_full, (fw // 2, fh // 2), interpolation=cv2.INTER_AREA)
         rh, rw = roi.shape[:2]
-        # 阶段一：半分辨率紫/洋红连通域快速初筛（H>=115 避开 H=92~114 蓝天/远山，避免浮标与天空融成大块被过滤）
+        # 阶段一：半分辨率紫/洋红连通域快速初筛（适度放宽低饱和/远距雾化容忍，仍由阶段二掩码模板严格把关）
         hsv_half = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-        purple_h = ((hsv_half[:, :, 0] >= 115) & (hsv_half[:, :, 0] <= 158) &
-                    (hsv_half[:, :, 1] >= 50) & (hsv_half[:, :, 2] >= 90))
+        purple_h = ((hsv_half[:, :, 0] >= 112) & (hsv_half[:, :, 0] <= 162) &
+                    (hsv_half[:, :, 1] >= 42) & (hsv_half[:, :, 2] >= 85))
         n_c, _, stats_c, cents_c = cv2.connectedComponentsWithStats(purple_h.astype(np.uint8), connectivity=8)
         cands = []
         for idx in range(1, n_c):
             area_c = int(stats_c[idx, cv2.CC_STAT_AREA])
             bw_c = int(stats_c[idx, cv2.CC_STAT_WIDTH])
             bh_c = int(stats_c[idx, cv2.CC_STAT_HEIGHT])
-            if not (4 <= area_c <= 420 and bw_c <= 36 and bh_c <= 40):
+            if not (4 <= area_c <= 460 and bw_c <= 40 and bh_c <= 44):
                 continue
             gx_h, gy_h = float(cents_c[idx][0]), float(cents_c[idx][1])
             cx_f, cy_f = gx_h * 2.0 + rx0, gy_h * 2.0 + ry0
@@ -579,11 +579,11 @@ def detect_world_marker(frame, *, world_visible=True):
         for _d, gx_h, gy_h in cands:
             if all(math.hypot(gx_h - ox, gy_h - oy) > 16.0 for ox, oy in uniq_cands):
                 uniq_cands.append((gx_h, gy_h))
-            if len(uniq_cands) >= 24:
+            if len(uniq_cands) >= 20:
                 break
-        # 阶段二：在原分辨率（1:1 1080p）局部小块上做带掩码多尺度高清模板匹配（新模板已去半透明边缘，实测正样本 0.91~0.98）
+        # 阶段二：原分辨率局部多尺度带掩码模板匹配（1.00 优先 + 高分/极低分早停，大幅降耗）
         patch_r = max(32, int(round(40 * sy)))
-        tpls = [t for t in (_get_special_world_template(sy * s) for s in (0.92, 1.00, 1.08)) if t is not None]
+        tpls = [t for t in (_get_special_world_template(sy * s) for s in (1.00, 0.92, 1.08, 0.84)) if t is not None]
         for gx_h, gy_h in uniq_cands:
             gx_f, gy_f = gx_h * 2.0, gy_h * 2.0
             px0 = max(0, int(round(gx_f)) - patch_r)
@@ -591,8 +591,8 @@ def detect_world_marker(frame, *, world_visible=True):
             px1 = min(fw, int(round(gx_f)) + patch_r)
             py1 = min(fh, int(round(gy_f)) + patch_r)
             patch = roi_full[py0:py1, px0:px1]
-            best_score, best_xy = -1.0, None
-            for tpl_bgr, tpl_mask in tpls:
+            best_score, best_xy, best_th, best_tw = -1.0, None, 31, 25
+            for s_idx, (tpl_bgr, tpl_mask) in enumerate(tpls):
                 th, tw = tpl_bgr.shape[:2]
                 if patch.shape[0] < th + 1 or patch.shape[1] < tw + 1:
                     continue
@@ -603,8 +603,25 @@ def detect_world_marker(frame, *, world_visible=True):
                     best_score = float(mx)
                     best_xy = (float(px0 + loc[0] + tw / 2.0 + rx0),
                                float(py0 + loc[1] + th / 2.0 + ry0))
-            if best_xy is not None and best_score >= 0.68 and not _in_ui_excl(best_xy[0], best_xy[1]):
-                raw_hits.append((best_xy, round(best_score, 4)))
+                    best_th, best_tw = th, tw
+                if s_idx == 0 and (best_score >= 0.80 or best_score < 0.38):
+                    break
+            if best_xy is not None and not _in_ui_excl(best_xy[0], best_xy[1]):
+                if best_score >= 0.65:
+                    raw_hits.append((best_xy, round(best_score, 4)))
+                elif best_score >= 0.60:
+                    # 轻度背光/半遮挡时，若下方存在清晰白色距离文字带则予以放行
+                    cx_b, cy_b = best_xy
+                    by0 = min(height, int(cy_b + best_th * 0.45) + int(4 * sy))
+                    by1 = min(height, int(cy_b + best_th * 0.45) + int(46 * sy))
+                    bx0 = max(0, int(cx_b - best_tw * 0.7) - int(14 * sx))
+                    bx1 = min(width, int(cx_b + best_tw * 0.7) + int(14 * sx))
+                    band_bgr = frame[by0:by1, bx0:bx1, :3]
+                    if band_bgr.size > 0:
+                        bhsv = cv2.cvtColor(band_bgr, cv2.COLOR_BGR2HSV)
+                        wcnt = int(((bhsv[:, :, 2] >= 220) & (bhsv[:, :, 1] <= 70)).sum())
+                        if wcnt >= 20 * sy * sx:
+                            raw_hits.append((best_xy, round(best_score, 4)))
     if raw_hits:
         raw_hits.sort(key=lambda item: item[1], reverse=True)
         out = []
@@ -875,7 +892,7 @@ def detect_egg_world(frame, *, world_visible=True):
             if len(uniq_ec) >= 24:
                 break
         patch_r = max(32, int(round(40 * sy)))
-        etpls = [t for t in (_get_egg_world_template(sy * s) for s in (0.92, 1.00, 1.08)) if t is not None]
+        etpls = [t for t in (_get_egg_world_template(sy * s) for s in (1.00, 0.92, 1.08, 0.84)) if t is not None]
         tpl_hits = []
         for gx_h, gy_h in uniq_ec:
             gx_f, gy_f = gx_h * 2.0, gy_h * 2.0
@@ -885,7 +902,7 @@ def detect_egg_world(frame, *, world_visible=True):
             py1 = min(fh, int(round(gy_f)) + patch_r)
             patch = roi_full[py0:py1, px0:px1]
             best_score, best_xy, best_th, best_tw = -1.0, None, 31, 25
-            for tb, tm in etpls:
+            for s_idx, (tb, tm) in enumerate(etpls):
                 th, tw = tb.shape[:2]
                 if patch.shape[0] < th + 1 or patch.shape[1] < tw + 1:
                     continue
@@ -897,6 +914,8 @@ def detect_egg_world(frame, *, world_visible=True):
                     best_xy = (float(px0 + loc[0] + tw / 2.0 + rx0),
                                float(py0 + loc[1] + th / 2.0 + ry0))
                     best_th, best_tw = th, tw
+                if s_idx == 0 and (best_score >= 0.80 or best_score < 0.38):
+                    break
             if best_xy is not None and best_score >= 0.64:
                 cx, cy = best_xy
                 if best_score >= 0.74:

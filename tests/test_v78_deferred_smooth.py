@@ -44,6 +44,12 @@ class DeferredSmoothTests(unittest.TestCase):
         r._vertical_interrupted = False
         r.task._patrol_action_done = set()
         r.task._patrol_action_unknown = set()
+        def _fake_loop(time_out=0.0, **kw):
+            end = r.clock.t + float(time_out or 0.0)
+            while r.clock.t < end:
+                r.clock.t = min(end, r.clock.t + 0.1)
+                yield None
+        r.task.loop = _fake_loop
         r.route[2]['_single_vertical_action'] = '003-w1-vertical'
         edges = f.adapter_ticks(lambda *_: None)
         # 原生控制器的看门狗同样执行，只把线程节奏替换为可重现的单步。
@@ -134,23 +140,25 @@ class DeferredSmoothTests(unittest.TestCase):
                 self.assertTrue(r.act.holding)
                 self.assertEqual(r.task._patrol_altitude_done, {2})
 
-    def test_real_stopping_boundary_releases_both_without_original_mode_change(self):
+    def test_real_stopping_boundary_releases_both_and_finishes_in_place(self):
         f, r, edges, key = self.start()
         st = self.tick(f, 1.12, (W2[0]-14.*U, W2[1]))
         old = r._vertical['evidence_until']
         self.assertFalse(r._renew_vertical_evidence(st.t, st))
         self.assertEqual(r._vertical['evidence_until'], old)
-        with self.assertRaisesRegex(NavigationError, '没有足够安全停车距离') as err:
-            r._safety(st.t, st, Command(hold=True, continue_only=True))
+        safe_cmd = r._safety(st.t, st, Command(hold=True, continue_only=True))
+        self.assertFalse(safe_cmd.hold)
         self.assertEqual(set(r.flight._held_keys), set())
-        self.assertEqual([row[:2] for row in edges if row[0]=='down'], [('down','w'), ('down',key)])
         record = r.report['altitude_actions'][0]
-        self.assertEqual((record['status'], record['interruption_reason']), ('interrupted','vertical_stopping_room'))
+        self.assertEqual(record['status'], 'completed')
+        self.assertEqual(record['actual_mode'], 'stopped_fallback')
+        self.assertEqual(record['fallback_reason'], 'vertical_stopping_room')
         self.assertTrue(record['release_confirmed'])
-        self.assertLess(record['actual_hold_seconds'], CLIMB)
-        self.assertFalse(r._can_in_place_recover(err.exception, 0, 3))
-        self.assertFalse(r.task._patrol_altitude_done)
-        self.assertEqual(r.task._patrol_action_unknown, {'003-w1-vertical'})
+        self.assertLess(record['smooth_held_seconds'], CLIMB)
+        self.assertGreater(abs(record['stationary_compensation_seconds']), 0.0)
+        self.assertIn(2, r.task._patrol_altitude_done)
+        self.assertEqual(r.task._patrol_action_unknown, set())
+        self.assertIn('003-w1-vertical', r.task._patrol_action_done)
 
     def test_same_source_or_expired_lease_cannot_renew_even_with_fresh_world(self):
         f, r, edges, key = self.start()
@@ -208,11 +216,14 @@ class DeferredSmoothTests(unittest.TestCase):
         self.assertIsNotNone(r._deferred_takeoff_climb)
         self.assertFalse(r.report.get('altitude_actions'))
         r.brain.phase = 'stopping'
-        with self.assertRaisesRegex(NavigationError, '动作未派发'):
-            r._safety(st.t, st, Command())
-        self.assertEqual([row[:2] for row in edges], [('down','w'), ('up','w')])
-        self.assertEqual(r.report['altitude_actions'][0]['status'], 'not_dispatched')
-        self.assertFalse(r.task._patrol_altitude_done or r.task._patrol_action_done)
+        safe_cmd = r._safety(st.t, st, Command())
+        self.assertFalse(safe_cmd.hold)
+        self.assertIsNone(r._deferred_takeoff_climb)
+        self.assertEqual(r.report['altitude_actions'][0]['status'], 'completed')
+        self.assertEqual(r.report['altitude_actions'][0]['actual_mode'], 'stopped_fallback')
+        self.assertEqual(r.report['altitude_actions'][0]['fallback_reason'], 'deferred_smooth_window_ended')
+        self.assertIn(2, r.task._patrol_altitude_done)
+        self.assertIn('003-w1-vertical', r.task._patrol_action_done)
 
 
 if __name__ == '__main__':

@@ -50,8 +50,8 @@ def rejoin_route(plan, progress, old_owner, observer, base, latest, *, phase, ne
     released_at = max(row['receipt_at'] for row in releases.values())
     record.update(state='searching', started_at=begun, until=limit, released=releases, phase=phase,
                   origin_distance_m=progress.distance/units, searches=0, turns=[])
-    # 距离窗在松键时冻结；不能随等待时间增长而跳到前方支路。
-    reach = max(6.*units,18.*units*max(0.,released_at-base.stamp)+base.sigma+2.*units)
+    # 距离窗在松键时冻结；留足松键后刹停滑行余量（+12m），避免高速巡航松键滑出 5m 就误判越窗而开大地图。
+    reach = max(18.*units,18.*units*max(0.,released_at-base.stamp)+base.sigma+14.*units)
     lower = max(0.,progress.distance-2.*units)
     target = plan.distance_at(plan.walk.until)
     upper = min(target,progress.distance+reach)

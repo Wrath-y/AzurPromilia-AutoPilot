@@ -58,9 +58,10 @@ class MobileVerticalCoordinator:
                     and now_perf >= pre_brake_deadline):
                 action['guard_failure'] = 'deferred_smooth_window_ended'
                 return False
+            # 已派发的边飞边调一口气走完固定时长，不再因定位/箭头证据到期中途打断
             reason = (
                 'flight_guard' if not r._vertical_screen_guard() else
-                'evidence_deadline' if now_perf >= action['evidence_until'] else
+                'evidence_deadline' if (not action.get('down_confirmed') and now_perf >= action['evidence_until']) else
                 None
             )
             if reason:
@@ -70,11 +71,11 @@ class MobileVerticalCoordinator:
         return guarded
 
     def check_deferred_safety(self, now, st, cmd):
-        """Path 2 safety gate: preserve same-leg realignment before braking boundary, close otherwise."""
+        """Path 2 safety gate: preserve same-leg realignment before braking boundary, fallback safely otherwise."""
         r = self.r
         deferred = r._deferred_takeoff_climb
         if deferred is None:
-            return
+            return False
         target_cursor = deferred.get('target_cursor', deferred['index'] + 1)
         wp = r.brain.target
         stop_reason = getattr(r.brain, '_stop_reason', None)
@@ -97,7 +98,18 @@ class MobileVerticalCoordinator:
                 if tapped and r.est is not None and hasattr(r.est, 'on_brake'):
                     r.est.on_brake(released_at, getattr(r, 'brake_seconds', 0.12) + 0.06)
             r._queue_deferred_climb(st)
-            r._vertical_failure('deferred_smooth_window_ended')
+            item = r._vertical_queue.popleft()
+            r._fallback_vertical_to_stationary(
+                index=item['cursor'],
+                seconds=item['seconds'],
+                reason='deferred_smooth_window_ended',
+                held_seconds=0.0,
+                action_id=None if item.get('is_terrain_boost') else r.route[item['cursor']].get('_single_vertical_action'),
+                is_terrain_boost=bool(item.get('is_terrain_boost')),
+                record=item['record'],
+            )
+            return True
+        return False
 
     def admit_and_check_active_safety(self, now, st, cmd):
         """Path 1 & Path 4 safety gate: admit transit offer and verify active/queued vertical hold."""
@@ -114,14 +126,52 @@ class MobileVerticalCoordinator:
         reason = r._live_vertical_evidence(actual, st, age=4.)
         if reason == 'current_arrow_missing' and r._vertical:
             cmd.yaw_pixels = 0
+        elif reason == 'flight_guard':
+            return self._fallback_active_or_queued('flight_guard')
         elif reason:
             r._vertical_failure(reason)
         until = r._vertical['evidence_until'] if r._vertical else r._vertical_source_deadline(st)
         need_room = r._vertical is None or r._vertical['release_seen_at'] is None
         reason = r._vertical_path_block(actual, st, until, cmd=cmd, need_room=need_room)
+        if reason == 'vertical_stopping_room':
+            return self._fallback_active_or_queued('vertical_stopping_room')
         if reason:
             r._vertical_failure(reason)
         return True
+
+    def _fallback_active_or_queued(self, reason):
+        """Release active/queued smooth vertical hold and safely finish remaining delta in stationary hover."""
+        r = self.r
+        action = getattr(r, '_vertical', None)
+        if action is not None:
+            r.flight.release_all()
+            receipt = r.flight.vertical_hold_snapshot(action['token'])
+            if receipt is None or not receipt.release_confirmed or getattr(r.flight, '_held_keys', None):
+                r._vertical_failure(reason)
+            held_s = float(receipt.held_seconds or 0.0)
+            r._fallback_vertical_to_stationary(
+                index=action['cursor'],
+                seconds=action['seconds'],
+                reason=reason,
+                held_seconds=held_s,
+                action_id=action['record'].get('action_id'),
+                is_terrain_boost=bool(action.get('is_terrain_boost')),
+                record=action['record'],
+                allow_reset_cancel=(reason == 'flight_guard'),
+            )
+            return 'fallback'
+        item = r._vertical_queue.popleft()
+        r._fallback_vertical_to_stationary(
+            index=item['cursor'],
+            seconds=item['seconds'],
+            reason=reason,
+            held_seconds=0.0,
+            action_id=None if item.get('is_terrain_boost') else r.route[item['cursor']].get('_single_vertical_action'),
+            is_terrain_boost=bool(item.get('is_terrain_boost')),
+            record=item['record'],
+            allow_reset_cancel=(reason == 'flight_guard'),
+        )
+        return 'fallback'
 
     def try_dispatch_deferred(self, now, st, cmd, *, cruise_aligned):
         """Path 2 dispatch: post-yaw braking check + unified lock-level braking deadline."""
@@ -138,7 +188,17 @@ class MobileVerticalCoordinator:
         actual = r.clock.perf_counter()
         if self.past_brake_boundary(actual, st, target_cursor):
             r._queue_deferred_climb(st)
-            r._vertical_failure('deferred_smooth_window_ended')
+            item = r._vertical_queue.popleft()
+            r._fallback_vertical_to_stationary(
+                index=item['cursor'],
+                seconds=item['seconds'],
+                reason='deferred_smooth_window_ended',
+                held_seconds=0.0,
+                action_id=None if item.get('is_terrain_boost') else r.route[item['cursor']].get('_single_vertical_action'),
+                is_terrain_boost=bool(item.get('is_terrain_boost')),
+                record=item['record'],
+            )
+            return True
         continuation = replace(cmd, continue_only=True, yaw_pixels=0)
         if (r._live_vertical_evidence(actual, st, age=4.) is None
                 and r._vertical_path_block(actual, st, r._vertical_source_deadline(st),

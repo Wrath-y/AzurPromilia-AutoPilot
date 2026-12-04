@@ -1,14 +1,16 @@
-"""常驻扫描：边玩游戏边被动记录已访问奇波刷新点（45m 标绿）、特殊奇波、奇波蛋与 40m 蛋消失。
-
-不发送任何键鼠输入、不抢焦点、不弹窗；复用常驻观察已采集的后台世界帧。
+"""常驻扫描：边玩游戏边被动记录已访问奇波刷新点、特殊奇波、奇波蛋与 40m 蛋消失，
+接入最新小地图 CNN + 3D 浮标距离 OCR 识别，并支持可选前台定时切人自动刷新（与巡航间隔通用）。
 """
 from __future__ import annotations
 
 import logging
 import math
 from pathlib import Path
+import sys
+import threading
 import time
 
+from src.autopilot.scan_pulse import DEFAULT_INTERVAL_S, MIN_SWITCH_CD_S, parse_party_keys
 from src.map.daily_patrol import (
     DailyPatrolStore,
     SCAN_RADIUS_METERS,
@@ -22,13 +24,39 @@ logger = logging.getLogger(__name__)
 SCAN_INTERVAL_SECONDS = 0.40
 FLUSH_INTERVAL_SECONDS = 4.0
 DEFAULT_POSE_ERROR_M = 8.0
+TRAIL_STEP_METERS = 5.0
+MAX_TRAIL_POINTS = 2000
+
+
+def _tap_digit_key_win32(key: str) -> bool:
+    """在游戏前台异步短按数字键 1~4（35ms），使用硬件扫描码兼容游戏输入。"""
+    if sys.platform != 'win32' or key not in ('1', '2', '3', '4'):
+        return False
+    scan_map = {'1': 0x02, '2': 0x03, '3': 0x04, '4': 0x05}
+    vk = ord(key)
+    sc = scan_map[key]
+
+    def _worker():
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            user32.keybd_event(vk, sc, 0, 0)
+            time.sleep(0.035)
+            user32.keybd_event(vk, sc, 2, 0)  # KEYEVENTF_KEYUP
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, daemon=True, name=f'persistent-refresh-{key}').start()
+    return True
 
 
 class PersistentScanner:
-    """挂在 ManualObservationService 上的轻量实时扫描器。"""
+    """挂在 ManualObservationService 上的轻量实时扫描器（接入小地图 CNN + 3D 浮标 OCR + 覆盖轨迹 + 可选自动刷新）。"""
 
     def __init__(self, *, world, units_per_meter: float, data_root: str | Path,
-                 assets_root: str | Path, load_active_eggs=None):
+                 assets_root: str | Path, load_active_eggs=None,
+                 auto_refresh: bool = False, refresh_interval_s: float = DEFAULT_INTERVAL_S,
+                 party_keys: tuple[str, ...] | str = ('1', '2', '3')):
         self.root = Path(data_root).resolve()
         self.assets_root = Path(assets_root).resolve()
         self.world = world
@@ -44,6 +72,14 @@ class PersistentScanner:
         self.visited_count = 0
         self.sightings_count = 0
         self.eggs_count = 0
+        self._trail: list[list[float]] = []
+
+        # 可选自动刷新（与巡航 1/2/3 切人间隔通用；仅游戏前台生效）
+        self._auto_refresh = bool(auto_refresh)
+        self._refresh_interval_s = max(MIN_SWITCH_CD_S, float(refresh_interval_s or DEFAULT_INTERVAL_S))
+        self._party_keys = parse_party_keys(party_keys)
+        self._refresh_idx = 0
+        self._last_refresh_at = 0.0
 
         self._catalog = load_patrol_points(world)
         self._patrol_store = DailyPatrolStore(
@@ -59,7 +95,19 @@ class PersistentScanner:
         self._out_dir.mkdir(parents=True, exist_ok=True)
         self._report: dict = {'run_id': self._run_id, 'map_id': self.map_id, 'special_discoveries': []}
         self._discoveries = None
+        self._world_range = None
         self._init_discoveries()
+
+    def set_auto_refresh(self, enabled: bool, *, interval_s: float | None = None,
+                         party_keys: tuple[str, ...] | str | None = None) -> None:
+        self._auto_refresh = bool(enabled)
+        if interval_s is not None and math.isfinite(float(interval_s)):
+            self._refresh_interval_s = max(MIN_SWITCH_CD_S, float(interval_s))
+        if party_keys is not None:
+            self._party_keys = parse_party_keys(party_keys)
+
+    def trail(self) -> list[list[float]]:
+        return list(self._trail)
 
     @property
     def discovery_snapshot(self):
@@ -68,7 +116,7 @@ class PersistentScanner:
     def _init_discoveries(self) -> None:
         try:
             from src.image.actual_special_kibo import ActualSpecialKiboDetector
-            from src.map.boss_sites import boss_sites, spawns_without_bosses
+            from src.map.boss_sites import boss_sites
             from src.map.discovery_journal import DiscoveryJournal
             from src.map.fixed_sites import load_fixed_sites, merge_boss_sites
             from src.map.special_kibo_sightings import SpecialKiboSightings
@@ -78,16 +126,13 @@ class PersistentScanner:
                 core8 = self.root / 'assets' / 'map' / 'special_kibo_core8_source.png'
             fixed_catalog = load_fixed_sites(self.root, self.map_id)
             bosses = merge_boss_sites(boss_sites(self.map_id, self.world), fixed_catalog)
-            kept = {pid for pid, _ in spawns_without_bosses(
-                [(p.point_id, tuple(p.position)) for p in self._catalog.points],
-                bosses, self.units,
-            )}
+            # 保留 Boss 点位在特殊奇波查询库中（Boss 本身也可能刷新为特殊奇波），裸 Boss 头像由 CNN 排除
             sightings = SpecialKiboSightings(
                 self._out_dir / 'special_icons',
                 map_id=self.map_id,
                 units_per_meter=self.units,
                 radius_m=self.radius_m,
-                candidates=[p for p in self._catalog.points if p.point_id in kept],
+                candidates=list(self._catalog.points),
             )
             self._discoveries = DiscoveryJournal(
                 detector=ActualSpecialKiboDetector(core8),
@@ -105,12 +150,33 @@ class PersistentScanner:
                 max_range_m=getattr(self.world.minimap, 'forget_m', None),
                 show_count=lambda count, _path: setattr(self, 'sightings_count', int(count)),
             )
+            # 接入与巡航同款的 3D 浮标 + 2x 紧裁距离 OCR 探针（复用全局共享 OCR 单例，不另起进程）
+            try:
+                from src.core.ocr import get_ocr_engine
+                from src.perception.world_range import WorldRangeProbe
+                engine = get_ocr_engine()
+                if engine is not None:
+                    self._world_range = WorldRangeProbe(
+                        lambda frame=None, box=None, threshold=0.0, log=False: engine.ocr(
+                            frame=frame, box=box, threshold=threshold
+                        )
+                    )
+            except Exception as exc:
+                logger.debug('PersistentScanner WorldRangeProbe skipped: %s', exc)
+                self._world_range = None
         except Exception as exc:
             logger.warning('PersistentScanner discovery init skipped: %s', exc)
             self._discoveries = None
 
     def observe(self, frame, stamp: float, position: tuple[float, float]) -> None:
         now = time.monotonic()
+        # 0. 若开启自动刷新且处于游戏前台，按通用间隔切人刷新扫描
+        if self._auto_refresh and (now - self._last_refresh_at) >= self._refresh_interval_s:
+            key = self._party_keys[self._refresh_idx % len(self._party_keys)]
+            self._refresh_idx = (self._refresh_idx + 1) % len(self._party_keys)
+            if _tap_digit_key_win32(key):
+                self._last_refresh_at = now
+
         if now - self._last_scan < SCAN_INTERVAL_SECONDS:
             return
         self._last_scan = now
@@ -119,7 +185,14 @@ class PersistentScanner:
             return
         self._frame_seq += 1
 
-        # 1. 45m 范围内奇波刷新点标绿（与自动巡航共用北京时间 04:00 分日进度）
+        # 0b. 记录常驻扫描轨迹点用于地图绘制 60m / 90m 半透明实际覆盖
+        if (not self._trail
+                or math.hypot(px - self._trail[-1][0], py - self._trail[-1][1]) >= TRAIL_STEP_METERS * self.units):
+            self._trail.append([round(px, 1), round(py, 1)])
+            if len(self._trail) > MAX_TRAIL_POINTS:
+                self._trail = self._trail[-MAX_TRAIL_POINTS:]
+
+        # 1. 范围内奇波刷新点标绿（与自动巡航共用北京时间 04:00 分日进度）
         moved_enough = (self._last_visit_pos is None
                         or math.hypot(px - self._last_visit_pos[0], py - self._last_visit_pos[1]) >= 8.0 * self.units)
         if moved_enough:
@@ -137,9 +210,18 @@ class PersistentScanner:
             except Exception as exc:
                 logger.debug('PersistentScanner visit record failed: %s', exc)
 
-        # 2. 特殊奇波 & 奇波蛋实时检测
+        # 2. 特殊奇波 & 奇波蛋实时检测（小地图 CNN + 3D 浮标距离 OCR）
         detected_eggs: list[tuple[float, float]] = []
         if self._discoveries is not None and frame is not None:
+            # 消费上一帧异步 3D 浮标 OCR 结果
+            if self._world_range is not None:
+                try:
+                    for wr in self._world_range.drain():
+                        accept = getattr(self._discoveries, 'accept_world_range', None)
+                        if callable(accept):
+                            accept(wr)
+                except Exception as exc:
+                    logger.debug('PersistentScanner world_range drain failed: %s', exc)
             prev_egg_len = len(self._discoveries.eggs)
             try:
                 self._discoveries.capture(
@@ -161,6 +243,18 @@ class PersistentScanner:
                         detected_eggs.append((float(est[0]), float(est[1])))
             except Exception as exc:
                 logger.debug('PersistentScanner capture failed: %s', exc)
+            if self._world_range is not None:
+                try:
+                    self._world_range.submit(frame, dict(
+                        captured_at=stamp,
+                        frame_id=str(self._frame_seq),
+                        run_id=self._run_id,
+                        route_id='persistent_scan',
+                        map_id=self.map_id,
+                        icon_epoch=0,
+                    ))
+                except Exception as exc:
+                    logger.debug('PersistentScanner world_range submit failed: %s', exc)
 
         # 3. 40m 范围内未扫到已知奇波蛋 -> 标记“已消失”
         if callable(self._load_active_eggs) and self._vanish.needs_reload():
@@ -195,4 +289,10 @@ class PersistentScanner:
                 logger.debug('PersistentScanner flush failed: %s', exc)
 
     def close(self) -> None:
+        if self._world_range is not None:
+            try:
+                self._world_range.close()
+            except Exception:
+                pass
+            self._world_range = None
         self.flush()

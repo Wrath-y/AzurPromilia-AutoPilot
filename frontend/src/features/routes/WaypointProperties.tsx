@@ -5,7 +5,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import type { Route, Waypoint } from '@/lib/types'
 
-type PointPatch = Partial<Pick<Waypoint, 'name' | 'x' | 'y' | 'must_reach' | 'gather_seconds' | 'gather_item' | 'sprint_intervals'>>
+type PointPatch = Partial<Pick<Waypoint, 'name' | 'x' | 'y' | 'must_reach' | 'gather_seconds' | 'gather_item' | 'farm_seconds' | 'farm_mode' | 'farm_actions' | 'farm_target' | 'sprint_intervals'>>
 
 /** 精致紧凑的航点属性区：基础坐标 + 选项 + 统一动作列表（含起飞/落地/升降/采集/战斗）。 */
 export function WaypointProperties({ point, index, route, change }: {

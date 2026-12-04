@@ -6,7 +6,7 @@ import math
 import re
 
 
-KINDS = ('takeoff', 'land', 'ascend', 'descend')
+KINDS = ('takeoff', 'land', 'ascend', 'descend', 'dismount', 'mount')
 MAX_ACTIONS = 4096
 _ID = re.compile(r'^[A-Za-z0-9_-]{1,80}$')
 
@@ -35,11 +35,11 @@ def validate_actions(raw, ids, remaining):
         if not isinstance(identity, str) or not _ID.fullmatch(identity) or identity in ids:
             raise ValueError('动作ID无效或重复。')
         if kind not in KINDS:
-            raise ValueError('当前仅支持起飞、落地、上升和下降动作。')
+            raise ValueError('当前仅支持起飞、落地、上升、下降、退出骑乘和骑乘动作。')
         seconds, mode = row.get('seconds'), row.get('mode')
-        if kind == 'takeoff':
+        if kind in ('takeoff', 'dismount', 'mount'):
             if seconds is not None or mode is not None:
-                raise ValueError('起飞使用已选择的起飞手势；爬升请另加上升动作。')
+                raise ValueError('起飞、退出骑乘和骑乘动作不支持额外秒数或模式参数。')
         else:
             limit = 10. if kind == 'land' else 15.
             if (type(seconds) not in (int, float) or not math.isfinite(seconds)

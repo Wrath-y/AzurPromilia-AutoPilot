@@ -229,8 +229,9 @@ export const api = {
     })
   },
   resetSpecialKiboAlarmSound: () => request<SpecialKiboAlarmSettings>('/api/special-kibo-alarm/sound', { method: 'DELETE' }),
+  testSpecialKiboAlarmSound: () => post<{ ok: true }>('/api/special-kibo-alarm/test', {}),
   uiPreferences: () => request<import('./types').UiPreferencesResponse>('/api/ui-preferences', { cache: 'no-store' }),
-  setUiPreferences: (patch: Partial<Pick<import('./types').UiPreferences, 'last_map_id' | 'persistent_coordinates' | 'persistent_scan'>>) =>
+  setUiPreferences: (patch: Partial<Pick<import('./types').UiPreferences, 'last_map_id' | 'persistent_coordinates' | 'persistent_scan' | 'persistent_auto_refresh'>>) =>
     post<import('./types').UiPreferencesResponse>('/api/ui-preferences', patch),
   recordingDraft: (session_id: string, smoothing: number, signal?: AbortSignal) =>
     request<RecordingPreview>('/api/recording/draft', { method: 'POST', body: JSON.stringify({ session_id, smoothing }), signal }),
@@ -307,10 +308,12 @@ export const api = {
   updatesApply: () =>
     post<{ ok: true; restarting: boolean; message: string }>('/api/updates/apply'),
 
-  exportDiagnostics: (body?: { run_id?: string | null; open_folder?: boolean }) =>
+  exportDiagnostics: (body?: { run_id?: string | null; run_ids?: string[] | null; open_folder?: boolean }) =>
     post<{
       ok: true
       run_id: string | null
+      run_ids?: string[]
+      run_count?: number
       filename: string
       size_bytes: number
       file_count: number
@@ -318,7 +321,23 @@ export const api = {
       truncated: boolean
       opened_folder: boolean
       download_url: string
-    }>('/api/runs/export', { run_id: body?.run_id ?? null, open_folder: body?.open_folder ?? true }),
+    }>('/api/runs/export', {
+      run_id: body?.run_id ?? null,
+      ...(body?.run_ids && body.run_ids.length > 0 ? { run_ids: body.run_ids } : {}),
+      open_folder: body?.open_folder ?? true,
+    }),
+
+  exportDiscoveryEvidence: (body: { map_id: string; items: Record<string, unknown>[]; run_ids: string[] }) =>
+    post<{
+      ok: true
+      filename: string
+      size_bytes: number
+      file_count: number
+      item_count: number
+      run_count: number
+      truncated: boolean
+      download_url: string
+    }>('/api/discoveries/evidence-export', body),
 
   downloadExportBlob: async (filename: string) => {
     const res = await fetch(`/api/runs/export/${encodeURIComponent(filename)}`, {

@@ -34,9 +34,16 @@ def execute(task, entry, index, position, *, brake=True):
                 raise NavigationError('独立动作前松键未确认')
             kind = action['kind']
             if kind == 'takeoff':
-                task._patrol_takeoff()
+                try:
+                    task._patrol_takeoff(departure=(index == 0))
+                except TypeError:
+                    task._patrol_takeoff()
             elif kind == 'land':
                 task._patrol_ensure_grounded(f'action_{identity}', landing_seconds=action['seconds'])
+            elif kind == 'dismount':
+                task._patrol_dismount_action(f'action_{identity}')
+            elif kind == 'mount':
+                task._patrol_mount_action(f'action_{identity}')
             else:
                 signed = action['seconds'] * (1 if kind == 'ascend' else -1)
                 legacy = {k: v for k, v in entry.items() if k not in ('actions', '_actions_version')}

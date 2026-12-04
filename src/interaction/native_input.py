@@ -128,6 +128,8 @@ def run_native_macro_playback(
     scaled_events: list[tuple],
     can_continue,
     on_loot=None,
+    *,
+    split: bool = True,
 ) -> tuple[bool, int, int, float, str]:
     """用原生 C# 进程回放预缩放时间轴。返回 (ok, executed, f_presses, elapsed_s, abort_reason)。"""
     exe = find_native_input_host()
@@ -141,7 +143,7 @@ def run_native_macro_playback(
                 f.write('\t'.join(str(x) for x in item) + '\n')
 
         proc = subprocess.Popen(
-            [str(exe), 'play', str(int(hwnd)), tsv_path],
+            [str(exe), 'play', str(int(hwnd)), tsv_path, '1' if split else '0'],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

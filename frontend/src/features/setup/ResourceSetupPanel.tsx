@@ -31,7 +31,7 @@ export function ResourceSetupPanel() {
   ]
   const activeSource = sources.find((s) => s.id === sourceChoice) ?? sources[0]
   const packages = data?.packages.filter((item) => item.kind === 'map') ?? []
-  const selected = selection ?? packages.filter((item) => item.available && !item.installed).slice(0, 1).map((item) => item.id)
+  const selected = selection ?? packages.filter((item) => item.available && !item.installed && !item.present).slice(0, 1).map((item) => item.id)
   const running = data?.status === 'running' || data?.status === 'cancelling'
   const locked = !data || data.readonly || data.busy || running || start.isPending
   const chosen = packages.filter((item) => selected.includes(item.id) && item.available && !item.installed)
@@ -108,6 +108,7 @@ export function ResourceSetupPanel() {
             <div className="min-w-0 flex-1 space-y-1 text-sm">
               <p className="font-medium">{item.label}<span className="ml-2 text-xs text-muted-foreground">{item.version} · 安装后 {sizeText(item.size)}</span></p>
               {item.installed && <p className="text-xs text-primary">已安装并通过清单校验</p>}
+              {!item.installed && item.present && <p className="text-xs text-primary">本地已有底图，可直接使用（无需重复下载；勾选后可重新校验完整性）</p>}
               <details className="text-xs text-muted-foreground" onClick={(event) => event.stopPropagation()}>
                 <summary className="cursor-pointer">下载详情</summary>
                 <p className="mt-2 break-all">资料来源：{sourceLink(item.source_url)
@@ -143,7 +144,7 @@ export function ResourceSetupPanel() {
           </div>}
         </div>}
         <div className="flex flex-wrap items-center gap-3">
-          <Button disabled={locked || !chosen.length || data.catalog_status !== 'ready'} onClick={() => start.mutate({ packageIds: chosen.map((item) => item.id), source: activeSource.id })}><Download />{data.status !== 'completed' && (data.progress.tiles_completed ?? 0) > 0 ? '继续下载' : '下载所选地图'}</Button>
+          <Button disabled={locked || !chosen.length || data.catalog_status !== 'ready'} onClick={() => start.mutate({ packageIds: chosen.map((item) => item.id), source: activeSource.id })}><Download />{data.status !== 'completed' && (data.progress.tiles_completed ?? 0) > 0 ? '继续下载' : (chosen.length > 0 && chosen.every((item) => item.present) ? '校验所选地图' : '下载所选地图')}</Button>
           <a
             href={PRODUCT_OBT_MAP_RELEASE_URL}
             target="_blank"

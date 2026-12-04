@@ -213,9 +213,13 @@ class TerrainAltitudeLoop:
         mode: str,
         cur_xy: tuple[float, float],
     ) -> float:
-        """航点升降前基于当前估算 Z 与前方 3D 地形修偏时长，防止累计漂移。"""
+        """评估航点显式升降与估算 3D 地形净空的关系。
+
+        安全原则：绝不静默反转用户显式升降方向、不加长显式动作、也不归零跳过显式动作；
+        仅在估算模型认为存在净空冲突时单列告警事件，巡航自动补升仍由独立链路负责。
+        """
         if (not self.enabled or self.est_z is None or index + 1 >= len(route)
-                or route[index + 1].get('ground_arrival')):
+                or route[index + 1].get('ground_arrival') or abs(planned_seconds) < 1e-6):
             return planned_seconds
         nxt = route[index + 1]
         nxt_xy = (float(nxt['x']), float(nxt['y']))
@@ -223,30 +227,19 @@ class TerrainAltitudeLoop:
         leg_g = self.leg_max_ground(cur_xy, nxt_xy)
         if nxt_g is None:
             return planned_seconds
-        target_z = min(self.ceiling_z, max(nxt_g + WP_TARGET_AGL, (leg_g if leg_g is not None else nxt_g) + MID_MIN_AGL))
-        needed_dz = target_z - self.est_z
-        if abs(needed_dz) < 3.0:
-            if abs(planned_seconds) >= 0.4:
-                self.trims += 1
-                self._record(dict(event='trim_skip', cursor=index, planned=round(planned_seconds, 2),
-                                  est_z=round(self.est_z, 1), target_z=round(target_z, 1)))
-            return 0.0
-        cap = 14.0 if mode == 'smooth' else 15.0
-        ideal = max(-cap, min(cap, vertical_seconds_for_delta(needed_dz, mode)))
-        # 单次修偏限幅 ±5s（除非需要额外抬升保证航段最低净空），避免单帧位置抖动导致过调
-        delta = ideal - planned_seconds
+        min_safe_z = (leg_g if leg_g is not None else nxt_g) + MID_MIN_AGL
         projected_z = self.est_z + vertical_delta_m(planned_seconds, mode)
-        if abs(delta) > 5.0 and not (ideal > planned_seconds and projected_z < (leg_g or nxt_g) + MID_MIN_AGL):
-            trimmed = planned_seconds + math.copysign(5.0, delta)
-        else:
-            trimmed = ideal
-        trimmed = round(max(-cap, min(cap, trimmed)), 2)
-        if abs(trimmed - planned_seconds) >= 0.3:
-            self.trims += 1
-            self._record(dict(event='trim', cursor=index, mode=mode,
-                              planned=round(planned_seconds, 2), trimmed=trimmed,
-                              est_z=round(self.est_z, 1), target_z=round(target_z, 1)))
-        return trimmed
+        if projected_z < min_safe_z:
+            self._record(dict(
+                event='trim_clearance_conflict',
+                cursor=index,
+                mode=mode,
+                planned=round(planned_seconds, 2),
+                est_z=round(self.est_z, 1),
+                projected_z=round(projected_z, 1),
+                min_safe_z=round(min_safe_z, 1),
+            ))
+        return planned_seconds
 
     def check_cruise_clearance(
         self,

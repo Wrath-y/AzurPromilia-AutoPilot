@@ -1,9 +1,10 @@
 import { MapReadinessPanel } from '@/components/shell/MapReadinessPanel'
-import { useMapReadiness } from '@/lib/queries'
+import { useGeometry, useMapReadiness } from '@/lib/queries'
 import { useEffect, useRef, useState } from 'react'
-import { Download } from 'lucide-react'
+import { Download, Upload } from 'lucide-react'
 import { confirmAction } from '@/lib/dialogs'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { api } from '@/lib/api'
 import { useArchiveRuns, useReports, useHealth } from '@/lib/queries'
 import { useEngine } from '@/stores/engine'
@@ -123,6 +124,7 @@ function compressWaypointRanges(unreached: PlannedWaypoint[], allWaypoints: Plan
 export function HistoryPanel() {
   const { mapId, runId, setRunId, experimentalUnlocked } = useUi()
   const mapContext = useMapReadiness(mapId)
+  const geometry = useGeometry(mapId)
   const viewer = useViewer(mapId, runId)
   const reports = useReports(mapId)
   const archive = useArchiveRuns(mapId)
@@ -130,15 +132,31 @@ export function HistoryPanel() {
   const busy = useEngine((state) => !state.connected || isTaskActive(state.snapshot))
   const [message, setMessage] = useState('')
   const [confirming, setConfirming] = useState(false)
-  const [exporting, setExporting] = useState(false)
+  const [exportMode, setExportMode] = useState(false)
+  const [selectedRunIds, setSelectedRunIds] = useState<string[]>([])
+  const [exportingState, setExportingState] = useState<'local' | 'hub' | null>(null)
   const [showArchive, setShowArchive] = useState(false)
-  const exportBundle = async () => {
-    if (exporting) return
-    setExporting(true)
+
+  const runs = viewer.data?.runs ?? []
+  const archivedRuns = reports.data?.archived_runs ?? viewer.data?.archived_runs ?? []
+  const selectableRunIds = runs.map((r) => r.id)
+  const allRunsSelected = selectableRunIds.length > 0 && selectableRunIds.every((id) => selectedRunIds.includes(id))
+
+  const toggleRunSelect = (id: string) => {
+    setSelectedRunIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+
+  const exportBundle = async (targetIds?: string[]) => {
+    if (exportingState) return
+    const ids = (targetIds ?? selectedRunIds).filter((id) => Boolean(id && id.trim()))
+    setExportingState('local')
     setMessage('')
     try {
-      const targetRunId = viewer.data?.run_id ?? runId ?? null
-      const res = await api.exportDiagnostics({ run_id: targetRunId, open_folder: true })
+      const res = await api.exportDiagnostics(
+        ids.length > 0
+          ? { run_ids: ids, open_folder: true }
+          : { run_id: viewer.data?.run_id ?? runId ?? null, open_folder: true },
+      )
       const sizeMb = (res.size_bytes / (1024 * 1024)).toFixed(2)
       if (!res.opened_folder) {
         const blob = await api.downloadExportBlob(res.filename)
@@ -149,24 +167,71 @@ export function HistoryPanel() {
         a.click()
         setTimeout(() => URL.revokeObjectURL(url), 1000)
       }
+      const countLabel = (res.run_count ?? ids.length) > 1 ? `，含 ${res.run_count ?? ids.length} 条记录` : ''
       setMessage(
-        `已导出诊断包 ${res.filename}（${sizeMb} MiB，共 ${res.file_count} 个文件${res.truncated ? '，超出体积上限部分已跳过' : ''}）${res.opened_folder ? '，已在文件夹中选中，可直接发给开发者排查。' : '。'}`,
+        `已导出诊断包 ${res.filename}（${sizeMb} MiB${countLabel}，共 ${res.file_count} 个文件${res.truncated ? '，超出体积上限部分已跳过' : ''}）${res.opened_folder ? '，已在文件夹中选中，可直接发给开发者排查。' : '。'}`,
       )
+      setExportMode(false)
+      setSelectedRunIds([])
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '导出诊断包失败。')
     } finally {
-      setExporting(false)
+      setExportingState(null)
     }
   }
+
+  const uploadBundleToHub = async () => {
+    if (exportingState) return
+    const picked = runs.filter((r) => selectedRunIds.includes(r.id))
+    if (!picked.length) {
+      setMessage('请先勾选至少一条运行记录。')
+      return
+    }
+    setExportingState('hub')
+    setMessage('')
+    try {
+      const ids = picked.map((r) => r.id)
+      const res = await api.exportDiagnostics({ run_ids: ids, open_folder: false })
+      const blob = await api.downloadExportBlob(res.filename)
+      const bytes = await blob.arrayBuffer()
+      const mapLabel = geometry.data?.name || mapId
+      const title = `运行诊断包 · ${mapLabel} · ${picked.length}条记录`
+      const summaryLines = picked.slice(0, 8).map((r) => {
+        const ts = new Date(r.modified * 1000).toLocaleString('zh-CN', { hour12: false })
+        return `- ${ts} [${r.id.slice(0, 6)}] ${r.route_summary || '巡航'} · ${r.status || '—'}`
+      })
+      const description = [
+        `从记录页勾选上传 ${picked.length} 条运行记录的诊断包（内含运行日志、报告与现场截图）：`,
+        ...summaryLines,
+        ...(picked.length > 8 ? [`… 另有 ${picked.length - 8} 条记录已随包附上`] : []),
+      ].join('\n')
+      useUi.getState().setRouteHubIntent({
+        action: 'upload_diag',
+        filename: res.filename,
+        bytes,
+        title,
+        description,
+        category: 'bug_report',
+      })
+      setExportMode(false)
+      setSelectedRunIds([])
+      await useUi.getState().setPage('routehub')
+    } catch (error) {
+      setMessage(`打包上传失败：${error instanceof Error ? error.message : '请稍后重试'}`)
+    } finally {
+      setExportingState(null)
+    }
+  }
+
   const context = useRef({ mapId, runId })
   if (context.current.mapId !== mapId || context.current.runId !== runId) context.current = { mapId, runId }
   useEffect(() => {
     setMessage('')
     setShowArchive(false)
+    setExportMode(false)
+    setSelectedRunIds([])
   }, [mapId])
   const locked = busy || health.data?.readonly !== false || archive.isPending || confirming
-  const runs = viewer.data?.runs ?? []
-  const archivedRuns = reports.data?.archived_runs ?? viewer.data?.archived_runs ?? []
   const manage = async (action: 'archive' | 'restore', requestedIds?: string[]) => {
     if (locked) return
     setConfirming(true)
@@ -237,13 +302,29 @@ export function HistoryPanel() {
       <div className="mb-4 flex flex-wrap items-center gap-2 border-b pb-3">
         <Button
           size="sm"
-          variant="outline"
-          className="h-7 text-xs"
-          disabled={exporting}
-          onClick={() => void exportBundle()}
+          variant={exportMode ? 'secondary' : 'outline'}
+          className="h-7 gap-1.5 text-xs"
+          disabled={Boolean(exportingState)}
+          title="勾选一条或多条运行记录，可导出诊断包到本地或直接上传到线路库反馈排查"
+          onClick={() => {
+            if (!runs.length) {
+              void exportBundle([])
+              return
+            }
+            setExportMode((v) => {
+              const next = !v
+              if (next) {
+                const activeId = viewer.data?.run_id ?? runId ?? runs[0]?.id
+                setSelectedRunIds(activeId && selectableRunIds.includes(activeId) ? [activeId] : selectableRunIds.slice(0, 1))
+              } else {
+                setSelectedRunIds([])
+              }
+              return next
+            })
+          }}
         >
           <Download />
-          {exporting ? '正在打包…' : viewer.data?.run_id ? '导出本次诊断包' : '导出诊断包'}
+          {exportingState ? '正在打包…' : !runs.length ? '导出日志包' : exportMode ? '退出选择' : '导出/上传'}
         </Button>
         <Button size="sm" variant="outline" className="h-7 text-xs" disabled={locked || !runs.length} onClick={() => void manage('archive')}>
           清空记录
@@ -253,6 +334,56 @@ export function HistoryPanel() {
         </Button>
         {viewer.data?.run_archived && <Badge tone="warning" className="ml-auto text-[10px]">归档记录</Badge>}
       </div>
+      {exportMode && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-primary/35 bg-primary/[0.06] px-3 py-2 text-xs">
+          <label className="flex cursor-pointer items-center gap-1.5 font-medium text-foreground">
+            <Checkbox
+              checked={allRunsSelected}
+              onCheckedChange={(checked) => setSelectedRunIds(checked === true ? selectableRunIds : [])}
+              aria-label="全选导出记录"
+            />
+            全选
+          </label>
+          <span className="text-[11px] text-muted-foreground tabular-nums">
+            已选 {selectedRunIds.length} 条记录
+          </span>
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-[11px]"
+              disabled={Boolean(exportingState)}
+              onClick={() => {
+                setExportMode(false)
+                setSelectedRunIds([])
+              }}
+            >
+              取消
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1 px-2.5 text-[11px]"
+              disabled={!selectedRunIds.length || Boolean(exportingState)}
+              onClick={() => void exportBundle(selectedRunIds)}
+            >
+              <Download className="size-3" />
+              {exportingState === 'local' ? '打包中…' : `导出本地 (${selectedRunIds.length})`}
+            </Button>
+            <Button
+              size="sm"
+              variant="default"
+              className="h-7 gap-1 px-2.5 text-[11px]"
+              disabled={!selectedRunIds.length || Boolean(exportingState)}
+              title="将勾选的运行记录诊断包一键上传到线路库反馈排查"
+              onClick={() => void uploadBundleToHub()}
+            >
+              <Upload className="size-3" />
+              {exportingState === 'hub' ? '打包中…' : `上传线路库 (${selectedRunIds.length})`}
+            </Button>
+          </div>
+        </div>
+      )}
       {(health.data?.readonly || busy || message || archive.error || reports.error || viewer.error) && (
         <div className="mb-3 space-y-1.5 text-xs">
           {health.data?.readonly && <p className="rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-warning">只读模式 · 列表不可修改</p>}
@@ -296,13 +427,18 @@ export function HistoryPanel() {
           ))}
         </div>
       )}
-      {viewer.data?.run_id && (
+      {viewer.data?.run_id && (() => {
+        const statusFailed = /error|fail|失败|denied|skipped|deferred|abort|cancel|中断|中止|取消|异常|超时|未完成/i.test(viewer.data.status || '')
+        const runSucceeded = viewer.data.run_ok !== undefined
+          ? viewer.data.run_ok
+          : (Boolean(viewer.data.run_passed) && totalUnreachedWps === 0 && !statusFailed)
+        return (
         <div className="mb-4 rounded-xl border border-border/60 bg-card p-3 text-xs">
           <div className="flex items-start justify-between gap-2">
             <p className="min-w-0 flex-1 font-medium leading-snug text-foreground">{viewer.data.status}</p>
-            {viewer.data.run_passed !== undefined && viewer.data.run_passed !== null && (
-              <Badge tone={viewer.data.run_passed ? 'success' : 'danger'} className="shrink-0 text-[10px]">
-                {viewer.data.run_passed ? '已完成' : '未完成'}
+            {(viewer.data.run_ok !== undefined || (viewer.data.run_passed !== undefined && viewer.data.run_passed !== null)) && (
+              <Badge tone={runSucceeded ? 'success' : 'danger'} className="shrink-0 text-[10px]">
+                {runSucceeded ? '已完成' : '未完成'}
               </Badge>
             )}
           </div>
@@ -319,7 +455,8 @@ export function HistoryPanel() {
             </div>
           )}
         </div>
-      )}
+        )
+      })()}
       {viewer.data?.run_id && viewer.data.planned_routes && viewer.data.planned_routes.length > 0 && (
         <div className="mb-4 border-b pb-4 text-xs">
           <div className="mb-2 flex items-center justify-between font-medium text-muted-foreground">
@@ -434,21 +571,39 @@ export function HistoryPanel() {
       <div className="flex flex-col gap-1.5">
         {runs.map((r, i) => {
           const active = viewer.data?.run_id === r.id
-          const failed = /error|失败|denied/i.test(r.status)
+          const checked = selectedRunIds.includes(r.id)
+          const failed = r.ok === false || /error|fail|失败|denied|skipped|deferred|abort|cancel|中断|中止|取消|异常|超时|未完成/i.test(r.status)
           return (
             <button
               key={r.id}
-              aria-pressed={active}
+              aria-pressed={exportMode ? checked : active}
               data-run-id={r.id}
-              onClick={() => setRunId(i === 0 ? null : r.id)}
+              title={exportMode ? '勾选/取消勾选以打包导出或上传' : undefined}
+              onClick={() => {
+                if (exportMode) {
+                  toggleRunSelect(r.id)
+                  return
+                }
+                setRunId(i === 0 ? null : r.id)
+              }}
               className={cn(
                 'flex flex-col gap-1 rounded-xl border px-3 py-2.5 text-left transition-all',
-                active
-                  ? 'border-primary/40 bg-primary/[0.06] shadow-xs'
-                  : 'border-border/50 bg-card/40 hover:border-border hover:bg-muted/50',
+                exportMode && checked
+                  ? 'border-primary/50 bg-primary/[0.08] shadow-xs'
+                  : active
+                    ? 'border-primary/40 bg-primary/[0.06] shadow-xs'
+                    : 'border-border/50 bg-card/40 hover:border-border hover:bg-muted/50',
               )}
             >
               <span className="flex items-center gap-2 text-[13px] font-medium">
+                {exportMode && (
+                  <Checkbox
+                    checked={checked}
+                    onClick={(e) => e.stopPropagation()}
+                    onCheckedChange={() => toggleRunSelect(r.id)}
+                    aria-label={`选择记录 ${r.id.slice(0, 6)}`}
+                  />
+                )}
                 <span className={cn('size-1.5 shrink-0 rounded-full', failed ? 'bg-destructive' : 'bg-primary')} />
                 <span className="flex-1 tabular-nums">
                   {new Date(r.modified * 1000).toLocaleString('zh-CN', { hour12: false })}

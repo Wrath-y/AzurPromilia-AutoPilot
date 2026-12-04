@@ -16,6 +16,9 @@ import time
 from collections import deque
 from dataclasses import asdict, dataclass, replace
 
+import cv2
+import numpy as np
+
 from src.interaction.flight import game_input_allowed
 from src.map.geometry import Point
 from src.map.patrol_routes import consume_departure
@@ -30,7 +33,7 @@ from .actuator import Actuator, ActuatorError
 from .arrow import ArrowReader
 from .brain import Brain, BrainConfig, Waypoint
 from .estimator import EstimatorConfig, NavEstimator
-from .geometry import minimap_px_per_unit, unit
+from .geometry import crop_minimap, minimap_px_per_unit, unit
 from .guidance import GuidanceConfig, project
 from .localizer import CorridorImage, Fix, LocalizerUnavailable, create_localizer, loftr_status
 from .odometry import MinimapOdometry
@@ -41,6 +44,28 @@ from .predictive_recovery import PredictiveRecoveryBrain, PredictiveRecoveryConf
 from .settled_course import SettledCourseBrain, SettledCourseConfig
 
 IMPLEMENTATION = "autopilot-b3-endpoint-margin"
+
+_FREEZE_SIDE = 40
+_FREEZE_YS, _FREEZE_XS = np.mgrid[:_FREEZE_SIDE, :_FREEZE_SIDE].astype(np.float32)
+_FREEZE_DIST = np.hypot(_FREEZE_XS - (_FREEZE_SIDE - 1) / 2.0, _FREEZE_YS - (_FREEZE_SIDE - 1) / 2.0)
+_FREEZE_MASK = (_FREEZE_DIST >= 8.5) & (_FREEZE_DIST <= 18.8)
+_FREEZE_N = int(_FREEZE_MASK.sum())
+
+
+def _minimap_freeze_vec(frame, *, roi=None):
+    """提取小地图外环（避开中心箭头与视野扇形）零均值归一化灰度向量，供撞墙静止兜底检测。"""
+    if roi is None:
+        roi = crop_minimap(frame, 80)
+    if roi is None:
+        return None
+    small = cv2.resize(roi.image, (_FREEZE_SIDE, _FREEZE_SIDE), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    v = gray[_FREEZE_MASK].astype(np.float32)
+    v -= float(v.mean())
+    norm = float(np.linalg.norm(v))
+    if norm < 4.0 * math.sqrt(_FREEZE_N):
+        return None
+    return v / norm
 TWO_STAGE_IMPLEMENTATION = "autopilot-b4-two-stage-trial"
 RECOVERY_IMPLEMENTATION = "autopilot-b5-predictive-recovery-trial"
 CAMERA_COURSE_IMPLEMENTATION = "autopilot-b6-camera-course-sync"
@@ -111,7 +136,7 @@ class AutopilotPatrolRunner:
     VISIT_FLUSH_SECONDS = 3.0
     BUDGET_INTERVAL = 0.15
     PULSE_WINDOW = 0.35
-    GUARD_STALE_RELEASE = 1.2
+    GUARD_STALE_RELEASE = 1.55
     GUARD_STALE_ABORT = 2.0
     STARTUP_GRACE = 4.0
     FRAME_MISS_RELEASE = 0.5
@@ -163,7 +188,8 @@ class AutopilotPatrolRunner:
                and self.route[1 + self.leading_ground].get("ground_arrival")):
             self.leading_ground += 1
         if self.route[0].get("ground_arrival"):
-            raise NavigationError("首点没有入段，不能标记陆行到达")
+            # 首点为传送起点没有入段，忽略该标记继续执行后续陆行/刷怪航段
+            self.task.log_info("首点为传送起点无入段，已自动忽略首点陆行标记")
         self.mixed_ground = any(p.get('ground_arrival') for p in self.route[1 + self.leading_ground:])
         matcher = getattr(task, "_minimap_matcher", None)
         if matcher is None and localizer is None:
@@ -204,7 +230,14 @@ class AutopilotPatrolRunner:
         speed = float(prior(panel)) if callable(prior) else float(controller.speed)
         if not math.isfinite(speed) or speed <= 0:
             raise NavigationError(f"{self.scheme_label} 速度先验无效")
-        self.speed = speed
+        self._base_speed = float(speed)
+        init_ratio = getattr(task, '_patrol_satiety_speed_ratio', 1.0)
+        try:
+            init_ratio = max(0.5, min(1.0, float(init_ratio)))
+        except (TypeError, ValueError):
+            init_ratio = 1.0
+        self._satiety_ratio = init_ratio
+        self.speed = self._base_speed * init_ratio
         ppd = _number(self.settings["pixels_per_degree"], "镜头转向灵敏度(像素/度)", 0.1, 50.0)
         user_max = int(_number(self.settings.get("max_pixels", 360), "镜头单次转向上限(像素)", 5, 2000))
         self.invert = bool(self.settings.get("invert", False))
@@ -301,6 +334,7 @@ class AutopilotPatrolRunner:
         self._endpoint_stamps = set()
         self._endpoint_suspended = False
         self._raw_fixes = deque(maxlen=32)
+        self._minimap_freeze_buf = deque(maxlen=48)
         self._last_discovery_capture_stamp = -math.inf
         self._last_discovery_sample_stamp = -math.inf
         self._discovery_fix_lock = threading.Lock()
@@ -420,6 +454,27 @@ class AutopilotPatrolRunner:
             raise
         finally:
             self._shutdown()
+
+    def apply_satiety_speed_ratio(self, ratio: float):
+        """按饱食度档位（如黄色 0.8 / 绿色 1.0）实时联动里程推算速度，消除低饱食度 20% 推算超前漂移。"""
+        try:
+            r = max(0.5, min(1.0, float(ratio)))
+        except (TypeError, ValueError):
+            return
+        if abs(r - getattr(self, '_satiety_ratio', 1.0)) < 0.02:
+            return
+        self._satiety_ratio = r
+        scaled = self._base_speed * r
+        self.speed = scaled
+        est = getattr(self, 'est', None)
+        if est is not None:
+            if hasattr(est, 'speed'):
+                est.speed = scaled
+            if hasattr(est, 'speed_prior'):
+                est.speed_prior = scaled
+        brain = getattr(self, 'brain', None)
+        if brain is not None and hasattr(brain, 'speed'):
+            brain.speed = scaled
 
     def _result(self, status):
         self.auto_report["status"] = status
@@ -648,6 +703,7 @@ class AutopilotPatrolRunner:
                     and self.cursor + 1 < len(self.route)
                     and bool(self.route[self.cursor + 1].get('ground_arrival'))
                     and float(entry.get('gather_seconds', 0.0) or 0.0) <= 0
+                    and float(entry.get('farm_seconds', 0.0) or 0.0) <= 0
                 )
                 if not getattr(self.flight, 'direction_held', False):
                     self.flight.release_all()
@@ -657,6 +713,8 @@ class AutopilotPatrolRunner:
                 task._patrol_last_fix = (measurement, error)
                 self._record_pass(dict(point_id=self.waypoints[self.cursor].point_id, kind="ground_walk"))
                 task._patrol_waypoint_gather(entry, self.cursor)
+                if callable(getattr(task, '_patrol_waypoint_farm', None)):
+                    task._patrol_waypoint_farm(entry, self.cursor)
                 if entry.get('_actions_version') == 1:
                     task._patrol_waypoint_altitude(entry, self.cursor, measurement.position, brake=False)
                 task._patrol_approach = None
@@ -702,12 +760,15 @@ class AutopilotPatrolRunner:
                     self.cursor + 1 < len(self.route)
                     and bool(self.route[self.cursor + 1].get('ground_arrival'))
                     and float(entry.get('gather_seconds', 0.0) or 0.0) <= 0
+                    and float(entry.get('farm_seconds', 0.0) or 0.0) <= 0
                 )
                 measurement, error = task._patrol_walk_leg(
                     self.controller, camera, self.route, self.cursor,
                     measurement, error, keep_moving_on_exit=keep_moving)
                 self._record_pass(dict(point_id=entry['point_id'], kind='ground_walk', cursor=self.cursor))
                 task._patrol_waypoint_gather(entry, self.cursor)
+                if callable(getattr(task, '_patrol_waypoint_farm', None)):
+                    task._patrol_waypoint_farm(entry, self.cursor)
                 if entry.get('_actions_version') == 1:
                     task._patrol_waypoint_altitude(entry, self.cursor, measurement.position, brake=False)
                 self.cursor += 1
@@ -848,6 +909,12 @@ class AutopilotPatrolRunner:
             trial.reset(getattr(self.task, '_patrol_active_route_id', None), after=now, reason='navigation_resume')
         self.guard.reset()
         self.odometry.reset()
+        fbuf = getattr(self, '_minimap_freeze_buf', None)
+        if fbuf is not None:
+            fbuf.clear()
+        vbuf = getattr(self, '_vo_motion_buf', None)
+        if vbuf is not None:
+            vbuf.clear()
         reset_scale = getattr(self.localizer, 'reset_scale_profile', None)
         if callable(reset_scale):
             reset_scale()
@@ -1143,7 +1210,9 @@ class AutopilotPatrolRunner:
         speed = math.hypot(x[2], x[3])
         vsig = math.sqrt(max(float(P[2, 2]), float(P[3, 3]), 0.0))
         moving = self.est.heading.holding or speed > 2.0 * self.units
-        odo = self.odometry.update(frame, stamp, predicted_velocity=(float(x[2]), float(x[3])),
+        roi = crop_minimap(frame, 80)
+        odo = self.odometry.update(roi.image if roi is not None else frame, stamp,
+                                   predicted_velocity=(float(x[2]), float(x[3])),
                                    moving_expected=moving, predicted_sigma=vsig)
         if odo is not None:
             stats["vo_reads"] += 1
@@ -1161,6 +1230,12 @@ class AutopilotPatrolRunner:
                         del vbuf[:-48]
             if self.est.observe_odometry(odo):
                 stats["vo_fused"] = stats.get("vo_fused", 0) + 1
+        fvec = _minimap_freeze_vec(frame, roi=roi)
+        if fvec is not None:
+            fbuf = getattr(self, '_minimap_freeze_buf', None)
+            if fbuf is None:
+                fbuf = self._minimap_freeze_buf = deque(maxlen=48)
+            fbuf.append((float(stamp), fvec))
         self._timing("perceive", self.clock.perf_counter() - started)
         source_context = None
         journal = getattr(self.task, '_discoveries', None)
@@ -1313,7 +1388,11 @@ class AutopilotPatrolRunner:
         x, P = self.est.pos.state_at(stamp)
         sigma = math.sqrt(max(float(P[0, 0]), float(P[1, 1]), 0.0))
         U = self.units
-        radius = min(60.0 * U, max(10.0 * U, 3.0 * sigma + 6.0 * U))
+        radius = min(85.0 * U, max(10.0 * U, 3.0 * sigma + 6.0 * U))
+        setter = getattr(self.localizer, "set_motion_hint", None)
+        if callable(setter):
+            hdg = getattr(getattr(self.est, "heading", None), "arrow_heading", None)
+            setter(heading_deg=hdg)
         return (float(x[0]), float(x[1])), radius
 
     def _fix_job(self, frame, stamp, prior, radius):
@@ -1428,19 +1507,18 @@ class AutopilotPatrolRunner:
                                    and getattr(journal, 'site_binding_variant', 'catalog') == 'catalog_site')
                     if journal is not None and getattr(journal, 'site_binding_enabled', False):
                         journal.drain_binding_fixes()
-                        self._optional_world_range(frame, source_context, journal, submit=False)
                     sp = getattr(self, '_scan_pulse', None)
                     now_pulse = self.clock.perf_counter()
                     in_ripple = bool(sp is not None and sp.in_ripple_window(now_pulse))
                     if paired_mode:
-                        # 识别与定位共享主线程选源，定位失败不阻断类别跟踪。
+                        # 识别与定位共享主线程选源；优先处理本帧小地图，再结算上一帧可选浮标，避免浮标反挤掉当前帧。
                         pairing = journal.report.setdefault('discovery_frame_pairing',
                             dict(version='shared-source-sampling-v3', captured_frames=0,
                                  skipped_cadence=0, skipped_stale=0, skipped_ripple=0))
                         now = now_pulse
                         if in_ripple:
                             pairing['skipped_ripple'] = pairing.get('skipped_ripple', 0) + 1
-                        elif not 0 <= now - stamp <= .6:
+                        elif not 0 <= now - stamp <= .85:
                             pairing['skipped_stale'] += 1
                         elif ((source_context is not None
                                and source_context.get('discovery_sample') is False)
@@ -1456,6 +1534,8 @@ class AutopilotPatrolRunner:
                             pairing.update(captured_frames=pairing['captured_frames']+1,
                                 last_frame_id=(source_context or {}).get('frame_id'), captured_at=stamp,
                                 consumed_age_seconds=now-stamp)
+                        if in_ripple or not 0 <= now - stamp <= .85:
+                            self._optional_world_range(frame, source_context, journal, submit=False)
                     elif not in_ripple:
                         kwargs = {} if source_context is None else {'source_context': source_context}
                         task._special_capture(frame, pose=pose, pose_error=pose_error, pose_verified=False,
@@ -1466,7 +1546,27 @@ class AutopilotPatrolRunner:
                 except Exception as exc:  # noqa: BLE001 - 识别失败不影响导航
                     errors.append(f"special:{type(exc).__name__}: {exc}")
                 try:
-                    task._publish_hud(frame, captured_at=stamp)
+                    is_airborne = (flight == "airborne")
+                    brain_phase = getattr(getattr(self, 'brain', None), 'phase', None)
+                    est_heading = getattr(getattr(self, 'est', None), 'heading', None)
+                    is_steady_cruise = (
+                        is_airborne
+                        and brain_phase == 'cruise'
+                        and bool(getattr(est_heading, 'holding', False))
+                        and not getattr(self, '_vertical', None)
+                    )
+                    task._publish_hud(
+                        frame,
+                        airborne=is_airborne,
+                        captured_at=stamp,
+                        frame_id=(source_context or {}).get('frame_id'),
+                        steady_cruise=is_steady_cruise,
+                    )
+                except TypeError:
+                    try:
+                        task._publish_hud(frame, airborne=(flight == "airborne"), captured_at=stamp)
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(f"hud:{type(exc).__name__}: {exc}")
                 except Exception as exc:  # noqa: BLE001
                     errors.append(f"hud:{type(exc).__name__}: {exc}")
         return dict(stamp=stamp, screen=screen, flight=flight, errors=errors,
@@ -1787,6 +1887,22 @@ class AutopilotPatrolRunner:
             vo_moved = sum(v[1] for v in vo_recent)
             vo_expected = self.speed * st.speed_gain * (vo_recent[-1][0] - vo_recent[0][0])
             return vo_expected >= self.STUCK_EXPECTED_M * U and vo_moved <= self.STUCK_MOVED_M * 1.25 * U
+        # 3) 当 SIFT 飘窗失锁且 VO 因零位移掩膜无输出时，用小地图外环零位移相关性兜底抓撞墙
+        fbuf = getattr(self, '_minimap_freeze_buf', None)
+        if fbuf and len(fbuf) >= 3:
+            f_recent = [f for f in fbuf if f[0] >= since]
+            if len(f_recent) >= 3:
+                t_cur, v_cur = f_recent[-1]
+                mid = [f for f in f_recent if 0.45 <= t_cur - f[0] <= 0.85]
+                old = [f for f in f_recent if 1.0 <= t_cur - f[0] <= 1.8]
+                if mid and old:
+                    dt_span = t_cur - old[0][0]
+                    expected = self.speed * st.speed_gain * dt_span
+                    if expected >= self.STUCK_EXPECTED_M * U:
+                        c_mid = float(np.dot(v_cur, mid[-1][1]))
+                        c_old = float(np.dot(v_cur, old[0][1]))
+                        if c_mid >= 0.93 and c_old >= 0.93:
+                            return True
         return False
 
     # ── 执行 ──
@@ -2188,6 +2304,8 @@ class AutopilotPatrolRunner:
                 if probe is not None:
                     started_workers.append('world_range')
                     try:
+                        rep['world_range_stopped'] = bool(probe.close(timeout=3.0))
+                    except TypeError:
                         rep['world_range_stopped'] = bool(probe.close())
                     except Exception:
                         rep['world_range_stopped'] = False

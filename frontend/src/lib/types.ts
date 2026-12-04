@@ -259,7 +259,7 @@ export type AltitudeMode = 'stop' | 'smooth'
 
 export interface WaypointAction {
   id: string
-  kind: 'takeoff' | 'land' | 'ascend' | 'descend'
+  kind: 'takeoff' | 'land' | 'ascend' | 'descend' | 'dismount' | 'mount'
   seconds?: number
   mode?: AltitudeMode
 }
@@ -352,6 +352,10 @@ export interface Waypoint extends WorldPoint {
   /** 到达该航点后按 F 采集的时长（秒，0～30）；0 或缺省表示不采集。 */
   gather_seconds?: number
   gather_item?: string
+  farm_seconds?: number
+  farm_mode?: 'orbit' | 'spot'
+  farm_actions?: string[]
+  farm_target?: string
   point_id?: string
   reached?: boolean
   status?: 'reached' | 'skipped' | 'target' | 'unreached'
@@ -416,6 +420,7 @@ export interface UiPreferences {
   last_routes: Record<string, { route_id: string; run_id: string }>
   persistent_coordinates: boolean
   persistent_scan?: boolean
+  persistent_auto_refresh?: boolean
 }
 export interface ManualPose {
   source: 'manual_sift' | 'manual_bigmap'
@@ -442,7 +447,9 @@ export interface ManualObservationResponse {
     stage: string
     current: ManualPose | null
     scan_enabled?: boolean
+    auto_refresh?: boolean
     scan_stats?: { visited: number; sightings: number; eggs: number; vanished_eggs: number }
+    scan_trail?: [number, number][]
   }
 }
 
@@ -530,6 +537,7 @@ export interface RunSummary {
   id: string
   modified: number
   status: string
+  ok?: boolean
   route_summary?: string
 }
 
@@ -547,6 +555,10 @@ export interface PlannedWaypoint extends WorldPoint {
   landing_seconds?: number
   gather_seconds?: number
   gather_item?: string
+  farm_seconds?: number
+  farm_mode?: 'orbit' | 'spot'
+  farm_actions?: string[]
+  farm_target?: string
   reached?: boolean
   status?: 'reached' | 'skipped' | 'target' | 'unreached' | 'unconfirmed'
   skip_reason?: string
@@ -627,8 +639,9 @@ export interface ViewerState {
   trajectory: TrajectoryPoint[]
   projection_version?: 'trajectory-shape-v1'
   trajectory_sweep?: TrajectorySweep | null
-  report_coverage?: { radius_units?: number } | null
+  report_coverage?: { radius_units?: number; radius_m?: number; scan_pulses?: { x: number; y: number; radius_units: number; radius_m?: number }[] } | null
   run_passed?: unknown[] | boolean | null
+  run_ok?: boolean
   pulse_count?: number
   trajectory_note?: string
   geometry_source_note?: string
@@ -670,6 +683,7 @@ export interface ResourceSetupStatus {
     required: boolean
     available: boolean
     installed: boolean
+    present?: boolean
     size: number
     source_url: string
     license_note: string
@@ -763,6 +777,7 @@ export interface ConfigSchema {
   ready: boolean
   map_id?: string | null
   route_options_error?: string
+  map_route_selections?: Record<string, string[]>
   hint?: string
   readonly?: boolean
   task_name?: string
@@ -976,6 +991,8 @@ export interface Discovery {
   group_kind?: 'anchor' | 'sensing_batch'
   member_count?: number
   anchor_member_count?: number
+  region_merged?: boolean
+  region_site_count?: number
   record_index?: number
   spans_refresh?: boolean
   position_timestamp?: number | null
