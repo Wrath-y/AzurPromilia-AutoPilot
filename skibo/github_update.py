@@ -343,7 +343,7 @@ try {{
     $rcArgs = @(
         $src, $dst, '/E', '/IS', '/IT', '/R:5', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS',
         '/XD', 'downloads', 'logs', 'runs', 'recordings', 'desktop-profile', 'resource_setup', 'user_data', 'exports', 'configs', 'checkpoints',
-        '/XF', 'config.json', 'user_config.json', 'sprout_valley.png', 'felis.png', 'patrol_routes.json', 'daily_patrol.json', 'discovery_reviews.json', 'egg_vanished.json', 'gather_config.json', 'gather_records.json', 'tp_observations.json'
+        '/XF', 'config.json', 'user_config.json', 'sprout_valley.png', 'felis.png', 'patrol_routes.json', 'daily_patrol.json', 'persistent_scan_trail.json', 'discovery_reviews.json', 'egg_vanished.json', 'gather_config.json', 'gather_records.json', 'tp_observations.json'
     )
     $rc = Start-Process -FilePath 'robocopy.exe' -ArgumentList $rcArgs -Wait -PassThru -WindowStyle Hidden
     Add-Content -Path $log -Encoding UTF8 -Value ("[" + (Get-Date -Format 's') + "] robocopy exit=" + $rc.ExitCode)

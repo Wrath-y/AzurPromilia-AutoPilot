@@ -127,7 +127,7 @@ export const useUi = create<UiState>()(
       persistentCoordinates: false,
       persistentScan: false,
       persistentAutoRefresh: false,
-      persistentCoverage: 'off',
+      persistentCoverage: '60m',
       setPersistentCoverage: persistentCoverage => set({ persistentCoverage }),
       lastRoutes: {},
       preferencesReady: false,
@@ -136,9 +136,12 @@ export const useUi = create<UiState>()(
         const canRestoreMap = !state.preferencesReady && !state.mapTouched && !useRouteDraft.getState().anyDirty() &&
           !isTaskActive(useEngine.getState().snapshot) && !useEngine.getState().snapshot.recording_active
         if (canRestoreMap && preferences.last_map_id && preferences.last_map_id !== state.mapId) useRouteDraft.getState().clearAll()
+        const cov = preferences.persistent_coverage
+        const validCov = cov === 'off' || cov === '60m' || cov === '90m' ? cov : state.persistentCoverage
         set({ preferencesReady: true, persistentCoordinates: preferences.persistent_coordinates === true,
           persistentScan: preferences.persistent_scan === true,
           persistentAutoRefresh: preferences.persistent_auto_refresh === true,
+          persistentCoverage: validCov,
           lastRoutes: preferences.last_routes ?? {},
           ...(canRestoreMap && preferences.last_map_id ? { mapId: preferences.last_map_id } : {}) })
       },

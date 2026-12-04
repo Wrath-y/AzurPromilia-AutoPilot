@@ -22,7 +22,7 @@ class PreferencesError(ValueError):
 
 def _defaults():
     return dict(last_map_id=_DEFAULT_MAP, last_routes={}, persistent_coordinates=False,
-                persistent_scan=False, persistent_auto_refresh=False)
+                persistent_scan=False, persistent_auto_refresh=False, persistent_coverage='60m')
 
 
 def _identifier(value, *, run=False):
@@ -42,6 +42,8 @@ def _validated(value):
         raise PreferencesError('常驻扫描偏好必须是布尔值，原文件保持不变。')
     if type(result['persistent_auto_refresh']) is not bool:
         raise PreferencesError('自动刷新偏好必须是布尔值，原文件保持不变。')
+    if result['persistent_coverage'] not in ('off', '60m', '90m'):
+        raise PreferencesError('常驻覆盖范围偏好无效，原文件保持不变。')
     routes = result['last_routes']
     if not isinstance(routes, dict) or len(routes) > 256:
         raise PreferencesError('最近执行航线格式无效，原文件保持不变。')
@@ -105,8 +107,8 @@ class UiPreferences:
             return deepcopy({**_read(self.path), **self._override})
 
     def patch(self, patch):
-        if not isinstance(patch, dict) or set(patch) - {'last_map_id', 'persistent_coordinates', 'persistent_scan', 'persistent_auto_refresh'}:
-            raise PreferencesError('仅可修改最近地图、常驻HUD、常驻扫描和自动刷新；最近航线由实际执行事件记录。')
+        if not isinstance(patch, dict) or set(patch) - {'last_map_id', 'persistent_coordinates', 'persistent_scan', 'persistent_auto_refresh', 'persistent_coverage'}:
+            raise PreferencesError('仅可修改最近地图、常驻HUD、常驻扫描、自动刷新和常驻覆盖范围；最近航线由实际执行事件记录。')
         with _LOCK:
             stored = _read(self.path)
             updated = _validated({**stored, **self._override, **patch})

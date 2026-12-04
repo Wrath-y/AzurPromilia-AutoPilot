@@ -421,6 +421,7 @@ export interface UiPreferences {
   persistent_coordinates: boolean
   persistent_scan?: boolean
   persistent_auto_refresh?: boolean
+  persistent_coverage?: 'off' | '60m' | '90m'
 }
 export interface ManualPose {
   source: 'manual_sift' | 'manual_bigmap'
@@ -449,7 +450,7 @@ export interface ManualObservationResponse {
     scan_enabled?: boolean
     auto_refresh?: boolean
     scan_stats?: { visited: number; sightings: number; eggs: number; vanished_eggs: number }
-    scan_trail?: [number, number][]
+    scan_trail?: [number, number, number?][]
   }
 }
 
@@ -649,6 +650,7 @@ export interface ViewerState {
   status: string
   route_store: RouteStore
   visited: Record<string, unknown>
+  persistent_scan_trail?: [number, number, number?][]
   coverage: { radius_m: number; radius_units: number }
   today: string
   history: Record<string, number>

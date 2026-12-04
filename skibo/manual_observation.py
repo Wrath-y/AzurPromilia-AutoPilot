@@ -32,6 +32,7 @@ class ManualObservationService:
         self.suspended = False
         self._scan_enabled = False
         self._auto_refresh = False
+        self._coverage_mode = '60m'
         self._refresh_interval_s = 4.5
         self._party_keys = ('1', '2', '3')
         self._scan_snapshot = None
@@ -53,6 +54,10 @@ class ManualObservationService:
                 self._refresh_interval_s = max(1.8, float(interval_s))
             if party_keys is not None:
                 self._party_keys = party_keys
+
+    def set_coverage_mode(self, mode: str):
+        with self.lock:
+            self._coverage_mode = mode if mode in ('off', '60m', '90m') else '60m'
 
     def scan_discovery_snapshot(self):
         with self.lock:
@@ -236,8 +241,11 @@ class ManualObservationService:
                                     ar_on = self._auto_refresh
                                     ar_iv = self._refresh_interval_s
                                     ar_keys = self._party_keys
+                                    cov_mode = self._coverage_mode
                                 if callable(getattr(scanner, 'set_auto_refresh', None)):
                                     scanner.set_auto_refresh(ar_on, interval_s=ar_iv, party_keys=ar_keys)
+                                if callable(getattr(scanner, 'set_coverage_mode', None)):
+                                    scanner.set_coverage_mode(cov_mode)
                                 scanner.observe(frame, stamp, result.position)
                                 with self.lock:
                                     self._scan_stats = scanner.stats()

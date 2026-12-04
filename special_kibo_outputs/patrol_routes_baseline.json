@@ -4046,6 +4046,8 @@
               "name": "TP 起点 · 护林员之家",
               "must_reach": false,
               "altitude_seconds": 4.09,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
               "altitude_mode": "smooth"
             },
             {
@@ -4054,7 +4056,9 @@
               "y": 2210.6,
               "name": "快扫点 1",
               "must_reach": false,
-              "altitude_seconds": 0.0
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0
             },
             {
               "id": "qs-felis-003-w2",
@@ -4063,6 +4067,8 @@
               "name": "快扫点 2",
               "must_reach": false,
               "altitude_seconds": 2.73,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
               "altitude_mode": "smooth"
             },
             {
@@ -4072,6 +4078,8 @@
               "name": "快扫点 3",
               "must_reach": false,
               "altitude_seconds": 6.13,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
               "altitude_mode": "smooth"
             },
             {
@@ -4081,6 +4089,8 @@
               "name": "快扫点 4",
               "must_reach": false,
               "altitude_seconds": 2.34,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
               "altitude_mode": "smooth"
             },
             {
@@ -4090,15 +4100,19 @@
               "name": "快扫点 5",
               "must_reach": false,
               "altitude_seconds": 6.03,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
               "altitude_mode": "smooth"
             },
             {
               "id": "qs-felis-003-w6",
-              "x": -2508.3,
-              "y": 1332.0,
+              "x": -2488.319416943963,
+              "y": 1325.8755310365896,
               "name": "快扫点 6",
               "must_reach": false,
               "altitude_seconds": -4.19,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
               "altitude_mode": "smooth"
             },
             {
@@ -4108,6 +4122,8 @@
               "name": "快扫点 7",
               "must_reach": false,
               "altitude_seconds": -11.68,
+              "ground_arrival": false,
+              "landing_seconds": 0.0,
               "altitude_mode": "smooth"
             },
             {
@@ -4116,7 +4132,9 @@
               "y": 1464.9,
               "name": "快扫点 8",
               "must_reach": false,
-              "altitude_seconds": 0.0
+              "altitude_seconds": 0.0,
+              "ground_arrival": false,
+              "landing_seconds": 0.0
             }
           ]
         },

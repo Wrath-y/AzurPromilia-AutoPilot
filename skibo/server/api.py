@@ -192,8 +192,10 @@ class Api:
                 else:
                     self._manual.set_scan_enabled(bool(preferences.get('persistent_scan')))
                     self._manual.set_auto_refresh(bool(preferences.get('persistent_auto_refresh')))
+                    self._manual.set_coverage_mode(str(preferences.get('persistent_coverage') or '60m'))
                 if ('persistent_coordinates' in patch or 'persistent_scan' in patch
-                        or 'persistent_auto_refresh' in patch or 'last_map_id' in patch):
+                        or 'persistent_auto_refresh' in patch or 'persistent_coverage' in patch
+                        or 'last_map_id' in patch):
                     self._manual.rearm()
                 self._manual_next_try = 0.
             return {'ok': True, 'readonly': self.readonly, 'preferences': preferences}
@@ -308,6 +310,7 @@ class Api:
             hud_on = bool(prefs.get('persistent_coordinates'))
             scan_on = bool(prefs.get('persistent_scan'))
             auto_refresh_on = bool(prefs.get('persistent_auto_refresh'))
+            coverage_mode = str(prefs.get('persistent_coverage') or '60m')
             if (not (hud_on or scan_on)
                     or getattr(self.runtime, 'simulate', True)
                     or self._resource_busy() or self._start_resources_busy()
@@ -338,6 +341,7 @@ class Api:
                 if self._manual.key == key and not self._manual.done.is_set():
                     self._manual.set_scan_enabled(scan_on)
                     self._manual.set_auto_refresh(auto_refresh_on, interval_s=refresh_interval, party_keys=party_keys)
+                    self._manual.set_coverage_mode(coverage_mode)
                     return
                 if not self._manual.stop():
                     return
@@ -358,12 +362,14 @@ class Api:
                     auto_refresh=auto_refresh_on,
                     refresh_interval_s=refresh_interval,
                     party_keys=party_keys,
+                    coverage_mode=coverage_mode,
                 )
             with self._lock:
                 if generation != self._manual_preference_generation or key[-1] != str(self.map_revision):
                     return
                 self._manual_next_try = now + 3.
                 self._manual.set_auto_refresh(auto_refresh_on, interval_s=refresh_interval, party_keys=party_keys)
+                self._manual.set_coverage_mode(coverage_mode)
                 self._manual.start(mid, ManualWindowSource,
                     lambda checkpoint: production_observer(world, units, mask, assets, self.root, checkpoint, manual=True),
                     key=key, scanner_factory=_make_scanner, scan_enabled=scan_on)
@@ -2366,6 +2372,19 @@ class Api:
                 result = fn(**deferred_start)
             if result is False:
                 return {'ok': False, 'error': '引擎未接受此操作，请检查任务就绪状态'}
+            if action == 'start':
+                # 巡航开始后自动关闭常驻扫描和自动刷新，避免冲突与性能开销；保留常驻覆盖半径偏好待重新开启时恢复。
+                try:
+                    with self._lock:
+                        cur_prefs = self._preferences.read()
+                        if cur_prefs.get('persistent_scan') or cur_prefs.get('persistent_auto_refresh'):
+                            self._preferences.patch({'persistent_scan': False, 'persistent_auto_refresh': False})
+                            self._manual_preference_generation += 1
+                            if getattr(self, '_manual', None) is not None:
+                                self._manual.set_scan_enabled(False)
+                                self._manual.set_auto_refresh(False)
+                except Exception:
+                    pass
             return {'ok': True, 'action': action}
         except Exception as exc:
             # 默认链路保留素材、分辨率等原门控原因；模型文件错误在解析处单独脱敏。

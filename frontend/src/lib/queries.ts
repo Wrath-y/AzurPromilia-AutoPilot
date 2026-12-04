@@ -139,11 +139,21 @@ export function useManualObservation(mid: string) {
   const enabled = preference && connected && !busy && !recordingGuide && !pending
   const scope = JSON.stringify([mid, preference, connected, busy, recordingGuide, pending])
   const gate = useRef(new ManualPoseGate())
+  const qc = useQueryClient()
+  const lastVisitedRef = useRef<number>(0)
   const [shown, setShown] = useState<{ scope: string; current: ManualPose | null }>({ scope: '', current: null })
   const query = useQuery({ queryKey: ['manual-observation', mid],
     queryFn: ({ signal }) => api.manualObservation(signal), enabled,
     retry: false, staleTime: 0, gcTime: 0, refetchOnMount: 'always',
     refetchInterval: enabled ? MANUAL_POLL_MS : false, refetchIntervalInBackground: true })
+  const liveVisited = query.data?.observation.scan_stats?.visited ?? 0
+  useEffect(() => {
+    if (!scanPref || !enabled) { lastVisitedRef.current = 0; return }
+    if (liveVisited > lastVisitedRef.current) {
+      lastVisitedRef.current = liveVisited
+      void qc.invalidateQueries({ queryKey: ['viewer', mid] })
+    }
+  }, [liveVisited, scanPref, enabled, mid, qc])
   useEffect(() => { gate.current.reset(scope) }, [scope])
   useEffect(() => {
     const current = enabled && !query.error ? gate.current.receive(query.data, mid, scope) : null

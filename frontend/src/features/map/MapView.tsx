@@ -363,6 +363,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
   const mapEditing = useRouteDraft((s) => s.mapEditing)
   const routeSaving = useRouteDraft((s) => s.saving) || derivedEdit.isPending || taskLocked
   const layers = useUi((s) => s.layers)
+  const persistentScan = useUi((s) => s.persistentScan)
   const persistentCoverage = useUi((s) => s.persistentCoverage)
   const initLayers = useUi((s) => s.initLayers)
   const defs = useLayerDefs()
@@ -372,16 +373,17 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
-    coverageRef.current?.setVisibility({ ...layers, persistentCoverage: persistentCoverage !== 'off' })
+    coverageRef.current?.setVisibility({ ...layers, persistentCoverage: persistentScan && persistentCoverage !== 'off' })
     for (const [key, group] of Object.entries(groups.current)) {
       const layerKey = key === 'eggCatalog' ? 'eggs' : key
       if ((layers[layerKey] ?? layerKey !== 'diagnostics') === false && !(key === 'planned' && editing)) group.remove()
       else if (!map.hasLayer(group)) group.addTo(map)
     }
-  }, [layers, persistentCoverage, editing])
+  }, [layers, persistentScan, persistentCoverage, editing])
   const runId = useUi((s) => s.runId)
   const hoverRoute = useUi((s) => s.hoverRoute)
   const viewer = useViewer(geometry.id, historic ? runId : null)
+  const manualObservation = useManualObservation(geometry.id)
   const observations = useObservations(geometry.id, !historic && !editing && !recording)
   const snapshot = useEngine((s) => s.snapshot)
   const active = isTaskActive(snapshot) || snapshot.phase === '正在停止…'
@@ -491,9 +493,22 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       return false
     }
     const traj = viewer.data?.trajectory ?? []
+    const persistedScanTrail = viewer.data?.persistent_scan_trail ?? []
+    const defaultScanRadiusM = persistentCoverage === '90m' ? 90 : 60
+    const checkPersistentTrail = (ex: number, ey: number, list: [number, number, number?][]): boolean => {
+      for (const pt of list) {
+        const dx = ex - pt[0], dy = ey - pt[1]
+        const rm = typeof pt[2] === 'number' && Number.isFinite(pt[2]) && pt[2] > 0 ? pt[2] : defaultScanRadiusM
+        const pr = rm * upm
+        if (dx * dx + dy * dy <= pr * pr) return true
+      }
+      return false
+    }
     const isEggVisited = (ex: number, ey: number): boolean => {
       if (trajectory.length && checkTraj(ex, ey, trajectory)) return true
       if (traj.length && traj !== trajectory && checkTraj(ex, ey, traj)) return true
+      if (persistedScanTrail.length && checkPersistentTrail(ex, ey, persistedScanTrail)) return true
+      if (manualObservation.scanTrail.length && checkPersistentTrail(ex, ey, manualObservation.scanTrail)) return true
       for (const path of visitedPaths) {
         if (path.length === 1) {
           const dx = ex - path[0][0], dy = ey - path[0][1]
@@ -568,7 +583,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       }
     }
     return () => { cancelled = true }
-  }, [officialPoints.data, layers, colors, officialLayerKeys, hiddenCollectibles, collectibleIcons, geometry.units_per_meter, trajectory, viewer.data?.trajectory, viewer.data?.visited, viewer.data?.coverage?.radius_units, viewer.data?.report_coverage?.radius_units])
+  }, [officialPoints.data, layers, colors, officialLayerKeys, hiddenCollectibles, collectibleIcons, geometry.units_per_meter, trajectory, viewer.data?.trajectory, viewer.data?.visited, viewer.data?.persistent_scan_trail, viewer.data?.coverage?.radius_units, viewer.data?.report_coverage?.radius_units, manualObservation.scanTrail, persistentCoverage])
   const macroPlanVisible = layers.macroPlan === true
   const macroPlan = useMacroPlan(geometry.id, macroPlanVisible)
   useEffect(() => {
@@ -1698,11 +1713,28 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     useUi.getState().setFollowPlayer(true)
   }, [snapshot.running, historic, runGeneration])
 
-  const manualObservation = useManualObservation(geometry.id)
+  // 巡航启动后同步关闭前端常驻扫描与自动刷新开关（后端启动时已持久化关闭，保留常驻覆盖半径偏好）
+  useEffect(() => {
+    if (!active) return
+    const st = useUi.getState()
+    if (st.persistentScan || st.persistentAutoRefresh) {
+      useUi.setState({ persistentScan: false, persistentAutoRefresh: false })
+    }
+  }, [active])
+
+  // 开启常驻扫描或切换到 90m 覆盖时重新计算合适缩放比例，避免 90m 覆盖圈显得过大
+  useEffect(() => {
+    if (persistentScan) {
+      followZoomSet.current = false
+    }
+  }, [persistentScan, persistentCoverage])
+
   useEffect(() => {
     const upm = geometry.units_per_meter || 3.2768
-    const trail = manualObservation.scanTrail
-    if (persistentCoverage === 'off' || historic || editing || recording || !trail.length) {
+    const liveTrail = manualObservation.scanTrail
+    const savedTrail = viewer.data?.persistent_scan_trail ?? []
+    const trail = liveTrail.length ? liveTrail : savedTrail
+    if (!persistentScan || persistentCoverage === 'off' || historic || editing || recording || !trail.length) {
       coverageRef.current?.setPersistent([])
       return
     }
@@ -1712,7 +1744,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       ? { id: 'persistent:coverage', layer: 'persistentCoverage', paths: [pts], radius, color: '#22c55e' }
       : { id: 'persistent:coverage', layer: 'persistentCoverage', paths: [], radius, pulses: [{ x: pts[0].x, y: pts[0].y, radius }], color: '#22c55e' }
     coverageRef.current?.setPersistent([spec])
-  }, [manualObservation.scanTrail, persistentCoverage, geometry.units_per_meter, historic, editing, recording])
+  }, [manualObservation.scanTrail, viewer.data?.persistent_scan_trail, persistentScan, persistentCoverage, geometry.units_per_meter, historic, editing, recording])
   const manual = !historic && !recording && !active && !snapshot.recording_active ? manualObservation.current : null
   const inputTrack = 'input_track_pose' in snapshot
   const rawPose = activePlan && !historic && !editing && !recording &&
@@ -1779,13 +1811,15 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
     if (marker.getTooltip()?.getContent() !== playerLabel) marker.setTooltipContent(playerLabel)
     if (!group.hasLayer(marker)) marker.addTo(group)
     if (!followPlayer || !viewportReady) { followPan.current = null; return }
-    // 首次跟随定级，之后失焦/丢点/暂停恢复均尊重用户缩放；快扫 78m 宽走廊适当拉远视口。
+    // 首次跟随定级，之后失焦/丢点/暂停恢复均尊重用户缩放；常驻 90m 覆盖与快扫宽走廊适当拉远视口。
     if (!followZoomSet.current) {
       followZoomSet.current = true
       const size = map.getSize()
-      const denom = (quickScanOn ? 265 : 150) * tile
+      const wide90m = persistentScan && persistentCoverage === '90m'
+      const wide60m = persistentScan && persistentCoverage === '60m'
+      const denom = (wide90m ? 340 : (quickScanOn || wide60m) ? 245 : 150) * tile
       const wantZoom = Math.log2(Math.min(size.x * W, size.y * H) / denom)
-      const maxAutoZoom = quickScanOn ? 3 : 4
+      const maxAutoZoom = wide90m ? 2 : (quickScanOn || wide60m) ? 3 : 4
       map.setView(target, Math.max(0, Math.min(maxAutoZoom, Math.round(wantZoom))), { animate: false })
       followPan.current = { at: performance.now(), target }
       return
@@ -1798,7 +1832,7 @@ function LeafletMap({ tiles, tilesError, geometry }: { tiles?: TilesMeta; tilesE
       map.panTo(target, { animate: false })
       followPan.current = { at: now, target }
     }
-  }, [x, y, heading, headingConfirmed, playerLabel, poseToken, poseScope, followPlayer, viewportReady, W, H, tile])
+  }, [x, y, heading, headingConfirmed, playerLabel, poseToken, poseScope, followPlayer, viewportReady, W, H, tile, persistentScan, persistentCoverage, quickScanOn])
   const baseFailed = baseState === 'failed' || (!tiles?.available &&
     (tilesError || tiles?.state === 'failed' || tiles?.state === 'cancelled' || tiles?.state === 'changed'))
   const baseMessage = baseState === 'ready' ? null : tiles?.state === 'unavailable' ? '此地图尚无底图'

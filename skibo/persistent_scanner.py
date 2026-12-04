@@ -3,10 +3,13 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
+import os
 from pathlib import Path
 import sys
+import tempfile
 import threading
 import time
 
@@ -14,6 +17,7 @@ from src.autopilot.scan_pulse import DEFAULT_INTERVAL_S, MIN_SWITCH_CD_S, parse_
 from src.map.daily_patrol import (
     DailyPatrolStore,
     SCAN_RADIUS_METERS,
+    kibo_day,
     load_patrol_points,
     map_identity,
 )
@@ -56,7 +60,8 @@ class PersistentScanner:
     def __init__(self, *, world, units_per_meter: float, data_root: str | Path,
                  assets_root: str | Path, load_active_eggs=None,
                  auto_refresh: bool = False, refresh_interval_s: float = DEFAULT_INTERVAL_S,
-                 party_keys: tuple[str, ...] | str = ('1', '2', '3')):
+                 party_keys: tuple[str, ...] | str = ('1', '2', '3'),
+                 coverage_mode: str = '60m'):
         self.root = Path(data_root).resolve()
         self.assets_root = Path(assets_root).resolve()
         self.world = world
@@ -67,12 +72,18 @@ class PersistentScanner:
         self._last_scan = 0.0
         self._last_flush = 0.0
         self._last_visit_pos: tuple[float, float] | None = None
+        self._last_visit_radius_m: float | None = None
         self._dirty = False
+        self._trail_dirty = False
         self._frame_seq = 0
         self.visited_count = 0
         self.sightings_count = 0
         self.eggs_count = 0
-        self._trail: list[list[float]] = []
+        self._day = kibo_day().isoformat()
+        self._coverage_mode = coverage_mode if coverage_mode in ('off', '60m', '90m') else '60m'
+        self._coverage_radius_m = 90.0 if self._coverage_mode == '90m' else 60.0
+        self._trail_path = self.root / 'special_kibo_outputs' / 'persistent_scan_trail.json'
+        self._trail: list[list[float]] = self._load_today_trail()
 
         # 可选自动刷新（与巡航 1/2/3 切人间隔通用；仅游戏前台生效）
         self._auto_refresh = bool(auto_refresh)
@@ -82,11 +93,8 @@ class PersistentScanner:
         self._last_refresh_at = 0.0
 
         self._catalog = load_patrol_points(world)
-        self._patrol_store = DailyPatrolStore(
-            self.root / 'special_kibo_outputs' / 'daily_patrol.json',
-            radius_units=SCAN_RADIUS_METERS * self.units,
-            route_config_version=f'daily-scan45-v3-units-{self.units:g}',
-        )
+        self._patrol_stores: dict[int, DailyPatrolStore] = {}
+        self._patrol_store = self._get_patrol_store(self._coverage_radius_m)
         self._vanish = LiveEggVanishTracker(self.root, self.map_id, self.units)
 
         # 复用巡航同款 DiscoveryJournal，落盘到固定目录，viewer 自动聚合到发现页与地图。
@@ -98,6 +106,79 @@ class PersistentScanner:
         self._world_range = None
         self._init_discoveries()
 
+    def _get_patrol_store(self, radius_m: float) -> DailyPatrolStore:
+        key = int(round(float(radius_m)))
+        store = self._patrol_stores.get(key)
+        if store is None:
+            store = DailyPatrolStore(
+                self.root / 'special_kibo_outputs' / 'daily_patrol.json',
+                radius_units=float(key) * self.units,
+                route_config_version=f'daily-scan{key}-v3-units-{self.units:g}',
+            )
+            self._patrol_stores[key] = store
+        return store
+
+    def _load_today_trail(self) -> list[list[float]]:
+        try:
+            if not self._trail_path.is_file():
+                return []
+            data = json.loads(self._trail_path.read_text(encoding='utf-8'))
+            if not isinstance(data, dict) or data.get('day') != self._day:
+                return []
+            raw = (data.get('maps') or {}).get(self.map_id, [])
+            if not isinstance(raw, list):
+                return []
+            out: list[list[float]] = []
+            for pt in raw[-MAX_TRAIL_POINTS:]:
+                if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                    x, y = float(pt[0]), float(pt[1])
+                    r = float(pt[2]) if len(pt) >= 3 else 60.0
+                    if math.isfinite(x) and math.isfinite(y) and math.isfinite(r):
+                        out.append([round(x, 1), round(y, 1), round(r, 1)])
+            return out
+        except Exception:
+            return []
+
+    def _save_today_trail(self) -> None:
+        try:
+            doc = {'day': self._day, 'maps': {}}
+            if self._trail_path.is_file():
+                try:
+                    existing = json.loads(self._trail_path.read_text(encoding='utf-8'))
+                    if isinstance(existing, dict) and existing.get('day') == self._day and isinstance(existing.get('maps'), dict):
+                        doc['maps'] = dict(existing['maps'])
+                except Exception:
+                    pass
+            doc['maps'][self.map_id] = list(self._trail[-MAX_TRAIL_POINTS:])
+            self._trail_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix='.persistent-trail-', suffix='.tmp', dir=self._trail_path.parent)
+            try:
+                with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+                    json.dump(doc, handle, ensure_ascii=False, allow_nan=False)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(tmp, self._trail_path)
+            finally:
+                if os.path.exists(tmp):
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+            self._trail_dirty = False
+        except Exception as exc:
+            logger.debug('PersistentScanner trail save failed: %s', exc)
+
+    def _ensure_today(self) -> None:
+        today = kibo_day().isoformat()
+        if today != self._day:
+            self._day = today
+            self._trail = []
+            self._last_visit_pos = None
+            self._last_visit_radius_m = None
+            self.visited_count = 0
+            self._trail_dirty = True
+            self._save_today_trail()
+
     def set_auto_refresh(self, enabled: bool, *, interval_s: float | None = None,
                          party_keys: tuple[str, ...] | str | None = None) -> None:
         self._auto_refresh = bool(enabled)
@@ -106,7 +187,14 @@ class PersistentScanner:
         if party_keys is not None:
             self._party_keys = parse_party_keys(party_keys)
 
+    def set_coverage_mode(self, mode: str) -> None:
+        normalized = mode if mode in ('off', '60m', '90m') else '60m'
+        self._coverage_mode = normalized
+        self._coverage_radius_m = 90.0 if normalized == '90m' else 60.0
+        self._patrol_store = self._get_patrol_store(self._coverage_radius_m)
+
     def trail(self) -> list[list[float]]:
+        self._ensure_today()
         return list(self._trail)
 
     @property
@@ -180,32 +268,40 @@ class PersistentScanner:
         if now - self._last_scan < SCAN_INTERVAL_SECONDS:
             return
         self._last_scan = now
+        self._ensure_today()
         px, py = float(position[0]), float(position[1])
         if not (math.isfinite(px) and math.isfinite(py)):
             return
         self._frame_seq += 1
 
-        # 0b. 记录常驻扫描轨迹点用于地图绘制 60m / 90m 半透明实际覆盖
+        # 0b. 记录常驻扫描轨迹点用于地图绘制 60m / 90m 半透明实际覆盖（随北京时间 04:00 自动清空）
         if (not self._trail
-                or math.hypot(px - self._trail[-1][0], py - self._trail[-1][1]) >= TRAIL_STEP_METERS * self.units):
-            self._trail.append([round(px, 1), round(py, 1)])
+                or math.hypot(px - self._trail[-1][0], py - self._trail[-1][1]) >= TRAIL_STEP_METERS * self.units
+                or (len(self._trail[-1]) >= 3 and self._trail[-1][2] != self._coverage_radius_m)):
+            self._trail.append([round(px, 1), round(py, 1), float(self._coverage_radius_m)])
             if len(self._trail) > MAX_TRAIL_POINTS:
                 self._trail = self._trail[-MAX_TRAIL_POINTS:]
+            self._trail_dirty = True
+            self._dirty = True
 
-        # 1. 范围内奇波刷新点标绿（与自动巡航共用北京时间 04:00 分日进度）
+        # 1. 范围内奇波刷新点按当前所选 60m/90m 扫描圈标绿（与自动巡航共用 daily_patrol.json 及 04:00 分日）
         moved_enough = (self._last_visit_pos is None
+                        or self._last_visit_radius_m != self._coverage_radius_m
                         or math.hypot(px - self._last_visit_pos[0], py - self._last_visit_pos[1]) >= 8.0 * self.units)
         if moved_enough:
             try:
-                self._patrol_store.record_verified_position(
+                store = self._get_patrol_store(self._coverage_radius_m)
+                store.record_verified_position(
                     self.map_id,
                     self._catalog.points,
                     (px, py),
-                    uncertainty=DEFAULT_POSE_ERROR_M * self.units,
+                    verified=True,
+                    uncertainty_units=DEFAULT_POSE_ERROR_M * self.units,
                     evidence_id=f'persistent_scan:{int(time.time())}:{self._frame_seq}',
                 )
                 self._last_visit_pos = (px, py)
-                snap = self._patrol_store.snapshot(self.map_id)
+                self._last_visit_radius_m = self._coverage_radius_m
+                snap = store.snapshot(self.map_id)
                 self.visited_count = len(snap.get('confirmed', {}))
             except Exception as exc:
                 logger.debug('PersistentScanner visit record failed: %s', exc)
@@ -282,6 +378,8 @@ class PersistentScanner:
     def flush(self) -> None:
         self._last_flush = time.monotonic()
         self._dirty = False
+        if self._trail_dirty:
+            self._save_today_trail()
         if self._discoveries is not None:
             try:
                 self._discoveries.flush()

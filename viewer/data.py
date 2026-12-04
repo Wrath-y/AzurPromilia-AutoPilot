@@ -2546,6 +2546,12 @@ class ViewerData:
                 confirmed.update(day_state.get('confirmed', {}))
         result['visited'] = confirmed
         result['visited_version'] = current_version
+        trail_doc = self._read_json(self.root / 'special_kibo_outputs/persistent_scan_trail.json', {})
+        if isinstance(trail_doc, dict) and trail_doc.get('day') == today:
+            raw_trail = (trail_doc.get('maps') or {}).get(mid, [])
+            result['persistent_scan_trail'] = raw_trail if isinstance(raw_trail, list) else []
+        else:
+            result['persistent_scan_trail'] = []
         result['route_store'] = store_data
         result['units_per_meter'] = self.units_per_meter(selected[1] if selected else None)
         result['coverage'] = {'radius_m': SCAN_RADIUS_METERS,

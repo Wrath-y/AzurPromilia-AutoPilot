@@ -22,7 +22,6 @@ import {
   useUiPreferencesSet,
 } from '@/lib/queries'
 import type { TerrainHeightmap } from '@/lib/types'
-import { showMessage } from '@/lib/dialogs'
 import { useUi } from '@/stores/ui'
 import { useEngine } from '@/stores/engine'
 import { confirmAllRouteLeave } from '@/stores/routeDraft'
@@ -81,9 +80,7 @@ export function MapOverlay() {
   )
 }
 
-const PERSISTENT_SCAN_TIP_KEY = 'apap_persistent_scan_tip_v1'
-
-/** 游戏常驻HUD、常驻扫描与自动刷新按钮栏；点击名称直接切换，开启呈半透明绿。 */
+/** 游戏常驻HUD、常驻扫描（含覆盖范围浮窗）与自动刷新按钮栏；点击名称直接切换，开启呈半透明绿。 */
 export function CoordinatesPreference() {
   const query = useUiPreferences(), write = useUiPreferencesSet(), health = useHealth()
   const mid = useUi(s => s.mapId)
@@ -91,6 +88,9 @@ export function CoordinatesPreference() {
   const hudChecked = useUi(s => s.persistentCoordinates)
   const scanChecked = useUi(s => s.persistentScan)
   const autoRefreshChecked = useUi(s => s.persistentAutoRefresh)
+  const persistentCoverage = useUi(s => s.persistentCoverage)
+  const setPersistentCoverage = useUi(s => s.setPersistentCoverage)
+  const setFollowPlayer = useUi(s => s.setFollowPlayer)
   const refreshIntervalItem = useConfigItem('快速扫描间隔(秒)')
   const refreshInterval = (() => {
     const raw = Number(refreshIntervalItem?.value)
@@ -106,55 +106,115 @@ export function CoordinatesPreference() {
         ? 'border-emerald-500/45 bg-emerald-500/20 text-emerald-700 dark:text-emerald-400'
         : 'border-transparent bg-transparent text-foreground hover:bg-muted'
     }`
+  const handleToggleHud = () => {
+    const next = !hudChecked
+    if (next) setFollowPlayer(true)
+    write.mutate({ persistent_coordinates: next })
+  }
   const handleToggleScan = () => {
     const next = !scanChecked
+    if (next) setFollowPlayer(true)
     write.mutate({ persistent_scan: next })
-    if (next) {
-      try {
-        if (!window.localStorage.getItem(PERSISTENT_SCAN_TIP_KEY)) {
-          window.localStorage.setItem(PERSISTENT_SCAN_TIP_KEY, '1')
-          void showMessage('请在图层开关中打开“常驻覆盖”来实时查看覆盖范围，60m为不刷新的估计范围，90m为持续刷新的估计范围（勾选自动刷新选项）')
-        }
-      } catch {
-        void showMessage('请在图层开关中打开“常驻覆盖”来实时查看覆盖范围，60m为不刷新的估计范围，90m为持续刷新的估计范围（勾选自动刷新选项）')
-      }
-    }
   }
+  const handleCoverageChange = (val: 'off' | '60m' | '90m') => {
+    setPersistentCoverage(val)
+    if (!disabled) write.mutate({ persistent_coverage: val })
+  }
+  const coverageBadge = persistentCoverage === 'off' ? '覆盖关' : persistentCoverage
   const statusText = anyChecked
     ? manual.current
       ? `${scanChecked ? (autoRefreshChecked ? '常驻扫描·自动刷新中 · ' : '常驻扫描中 · ') : ''}X ${manual.current.x.toFixed(1)} · Y ${manual.current.y.toFixed(1)}${manual.current.heading === null ? ' · 朝向未确认' : ''}${scanChecked && manual.scanStats && manual.scanStats.visited > 0 ? ` · 今日已访 ${manual.scanStats.visited}` : ''}`
       : manual.stage
     : '常驻HUD仅显示坐标；常驻扫描在后台静默记录已访问刷新点、特殊奇波与奇波蛋'
   return <footer className="flex min-h-8 shrink-0 items-center gap-2 border-t bg-chrome px-4 py-1 text-[11px] text-muted-foreground">
-    <Tip content="显示坐标" side="top">
+    <Tip content="显示坐标并自动锁定地图跟随当前位置" side="top">
       <button
         type="button"
         aria-pressed={hudChecked}
         disabled={disabled}
-        onClick={() => write.mutate({ persistent_coordinates: !hudChecked })}
+        onClick={handleToggleHud}
         className={toggleBtnCls(hudChecked)}
       >
         常驻HUD
       </button>
     </Tip>
     <span className="h-3 w-px shrink-0 bg-border" aria-hidden />
-    <Tip
-      content="自由探索时在后台持续识别小地图与 3D 浮标中的特殊奇波和奇波蛋，并记录到发现列表；可在图层开关中打开「常驻覆盖」实时查看 60m / 90m 覆盖范围。开启后会有一定性能开销，执行巡航任务时会自动暂停让位。"
-      side="top"
-    >
-      <button
-        type="button"
-        aria-pressed={scanChecked}
-        disabled={disabled}
-        onClick={handleToggleScan}
-        className={toggleBtnCls(scanChecked)}
+    <div className="inline-flex shrink-0 items-center gap-0.5">
+      <Tip
+        content="自由探索时在后台持续识别特殊奇波与奇波蛋，并自动将所选 60m / 90m 范围内的点位计入今日已访问（每日 04:00 清空）；开启巡航时自动关闭避免冲突。"
+        side="top"
       >
-        常驻扫描
-      </button>
-    </Tip>
+        <button
+          type="button"
+          aria-pressed={scanChecked}
+          disabled={disabled}
+          onClick={handleToggleScan}
+          className={toggleBtnCls(scanChecked)}
+        >
+          常驻扫描
+        </button>
+      </Tip>
+      <Popover>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label="常驻覆盖范围设置"
+            title="设置常驻扫描的覆盖显示与已访问半径（关闭 / 60m / 90m）"
+            className={`inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+              scanChecked && persistentCoverage !== 'off'
+                ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                : 'border-border/70 bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
+            }`}
+          >
+            <span>{coverageBadge}</span>
+            <ChevronDown className="size-3" />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent side="top" align="start" className="w-[268px] p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <span className="h-2.5 w-3.5 shrink-0 rounded-sm" style={{ background: '#22c55e', opacity: 0.75 }} />
+              常驻覆盖范围
+            </span>
+            <div
+              role="radiogroup"
+              aria-label="常驻覆盖半径"
+              className="inline-flex shrink-0 items-center rounded-lg bg-muted p-0.5 text-[11px]"
+            >
+              {([
+                ['off', '关闭'],
+                ['60m', '60m'],
+                ['90m', '90m'],
+              ] as const).map(([val, text]) => (
+                <button
+                  key={val}
+                  type="button"
+                  role="radio"
+                  aria-checked={persistentCoverage === val}
+                  onClick={() => handleCoverageChange(val)}
+                  className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                    persistentCoverage === val
+                      ? val === 'off'
+                        ? 'bg-card text-foreground shadow-xs'
+                        : 'bg-emerald-500/20 text-emerald-700 shadow-xs dark:text-emerald-400'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+            60m 为常规探索扫描圈，90m 为配合「自动刷新」时的估计范围；范围内特殊奇波与奇波蛋自动计入今日已访问（每日 04:00 清空）。开启常驻扫描时持续显示覆盖图层。
+          </p>
+        </PopoverContent>
+      </Popover>
+    </div>
     <span className="h-3 w-px shrink-0 bg-border" aria-hidden />
     <Tip
-      content={`开启后将在游戏前台每 ${refreshInterval} 秒自动切换一次角色以刷新扫描（默认 4.5 秒）。可在设置页中修改该数值，但不建议修改；此数值与执行飞行巡航任务时的 1/2/3 切人刷新间隔通用。`}
+      content={`开启后将在游戏前台每 ${refreshInterval} 秒自动切换一次角色以刷新扫描（默认 4.5 秒）。可在设置页中修改该数值，但不建议修改；此数值与执行飞行巡航任务时的 1/2/3 切人刷新间隔通用。开启巡航时会自动关闭。`}
       side="top"
     >
       <button
@@ -178,10 +238,12 @@ export function CoordinatesPreference() {
   </footer>
 }
 
-/** 巡航跟随开关：开启后地图视图中心自动追着玩家走；拖动地图会临时关闭。 */
+/** 巡航/常驻观察跟随开关：开启后地图视图中心自动追着玩家走；拖动地图会临时关闭。 */
 function FollowButton() {
   const follow = useUi((s) => s.followPlayer)
   const setFollow = useUi((s) => s.setFollowPlayer)
+  const hudChecked = useUi((s) => s.persistentCoordinates)
+  const scanChecked = useUi((s) => s.persistentScan)
   const active = useEngine((state) => isTaskActive(state.snapshot))
   return (
     <Tip content={follow ? '跟随玩家：开（拖动地图可暂停）' : '跟随玩家：关'} side="left">
@@ -190,7 +252,7 @@ function FollowButton() {
         size="icon-sm"
         aria-label="跟随玩家"
         aria-pressed={follow}
-        className={follow && active ? 'text-primary' : undefined}
+        className={follow && (active || hudChecked || scanChecked) ? 'text-primary' : undefined}
         onClick={() => setFollow(!follow)}
       >
         <LocateFixed />
@@ -316,8 +378,6 @@ function LayersButton() {
     mapId,
     layers,
     setLayer,
-    persistentCoverage,
-    setPersistentCoverage,
     layerProfilePage,
     resetPageLayers,
     portraitSpecies,
@@ -457,42 +517,6 @@ function LayersButton() {
               </Button>
             </div>
             <div className="min-h-0 overflow-y-auto">
-              <div className="border-b px-2 py-2">
-                <div className="flex items-center justify-between gap-2 rounded-lg px-2 py-1">
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <span className="h-2.5 w-4 shrink-0 rounded-sm" style={{ background: '#22c55e', opacity: 0.7 }} />
-                    <span className="truncate text-[13px] leading-snug">常驻覆盖</span>
-                  </span>
-                  <div
-                    role="radiogroup"
-                    aria-label="常驻覆盖半径"
-                    className="inline-flex shrink-0 items-center rounded-lg bg-muted p-0.5 text-[11px]"
-                  >
-                    {([
-                      ['off', '关闭'],
-                      ['60m', '60m'],
-                      ['90m', '90m'],
-                    ] as const).map(([val, text]) => (
-                      <button
-                        key={val}
-                        type="button"
-                        role="radio"
-                        aria-checked={persistentCoverage === val}
-                        onClick={() => setPersistentCoverage(val)}
-                        className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
-                          persistentCoverage === val
-                            ? val === 'off'
-                              ? 'bg-card text-foreground shadow-xs'
-                              : 'bg-emerald-500/20 text-emerald-700 shadow-xs dark:text-emerald-400'
-                            : 'text-muted-foreground hover:text-foreground'
-                        }`}
-                      >
-                        {text}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
               {LAYER_GROUPS[layerProfilePage].map((group) => {
                 const items = group.keys
                   .map((key) => defs.data?.layers.find((layer) => layer.key === key))
