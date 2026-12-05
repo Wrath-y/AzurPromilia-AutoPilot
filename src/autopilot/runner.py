@@ -224,8 +224,9 @@ class AutopilotPatrolRunner:
         if getattr(self.flight, "_forward_opt_in", False):
             raise NavigationError(f"控制器已进入 W 授权模式（标定工具），{self.scheme_label} 不与之混用；请重新启动任务")
         self.units = U = float(task._patrol_units)
-        panel = task._first_report.get("speed_source", {}).get("value", task.config.get("飞行速度(单位)", 894))
+        panel = task._first_report.get("speed_source", {}).get("value", task.config.get("飞行速度(单位)", 900))
         panel = _number(panel, "飞行速度(单位)", 1.0, 9999.0)
+        self.panel_speed = float(panel)
         prior = getattr(task, "_camera_speed_prior", None)
         speed = float(prior(panel)) if callable(prior) else float(controller.speed)
         if not math.isfinite(speed) or speed <= 0:
@@ -1727,13 +1728,23 @@ class AutopilotPatrolRunner:
                                                    else now - verdict.positive_stamp))
         if verdict.fresh:
             return
+        # 已派发边飞边调期间，若画面仍在世界界面（未切进菜单/大地图/加载），放宽瞬时飞行标识抖动，
+        # 避免单帧 flight=ground 误杀整段平滑升降（需连续 5 帧确认才松键中止）。
+        vertical_active = getattr(self, "_vertical", None) is not None
+        real_screen_exit = verdict.screen in ("menu", "map", "bigmap", "loading", "dialog")
+        if vertical_active and not real_screen_exit:
+            if verdict.negatives >= 5:
+                if self.act.holding:
+                    self._release(now, "guard_negative")
+                if self._guard_seen or now - self._resumed_at > self._grace:
+                    raise NavigationError(f"飞行状态异常：连续 {verdict.negatives} 帧判定 {verdict.flight}（界面={verdict.screen}）")
+            return
         # 首个否定/loading 即松键；连续两帧否定沿用原中止规则，不允许旧正判续持。
         if verdict.negatives and self.act.holding:
             self._release(now, "guard_negative")
         if verdict.negatives >= 2:
             if self._guard_seen or now - self._resumed_at > self._grace:
-                raise NavigationError(f"{self.scheme_label} 守卫拒绝：界面={verdict.screen} 飞行={verdict.flight}"
-                                      f"（连续 {verdict.negatives} 帧）；安全停止")
+                raise NavigationError(f"飞行状态异常：连续 {verdict.negatives} 帧判定 {verdict.flight}（界面={verdict.screen}）")
         if self.act.holding and stale > self.GUARD_STALE_RELEASE:
             self._release(now, "guard_stale")
         limit = self.GUARD_STALE_ABORT if self._guard_seen else self._grace

@@ -68,7 +68,5 @@ pyz = PYZ(a.pure)
 common = dict(exclude_binaries=True, debug=False, bootloader_ignore_signals=False,
               strip=False, upx=False, console=False, disable_windowed_traceback=False,
               icon=str(root / 'assets/brand/apap.ico') if (root / 'assets/brand/apap.ico').is_file() else 'NONE')
-normal = EXE(pyz, a.scripts, [], name='AzurPromilia-AutoPilot', **common)
-admin = EXE(pyz, a.scripts, [], name='AzurPromilia-AutoPilot-Admin', uac_admin=True, **common)
 live = EXE(pyz, a.scripts, [], name='APAP-实机', uac_admin=True, **common)
-collect = COLLECT(normal, admin, live, a.binaries, a.datas, strip=False, upx=False, name='AzurPromilia-AutoPilot')
+collect = COLLECT(live, a.binaries, a.datas, strip=False, upx=False, name='AzurPromilia-AutoPilot')

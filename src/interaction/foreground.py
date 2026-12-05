@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import time
 
 import pywintypes
@@ -19,6 +20,51 @@ import win32gui
 import win32process
 
 SETTLE_SECONDS = .3
+GAME_PROCESS_NAMES = frozenset(('azurpromilia.exe', 'azurpromiliajp.exe'))
+
+
+def is_own_app_window(hwnd) -> bool:
+    """判断前台窗口是否属于 APAP 自身（含原生 C# 桌面宿主或 WebView2 子窗口），避免与用户切回点停止抢焦点。"""
+    if not hwnd:
+        return False
+    try:
+        _, pid = win32process.GetWindowThreadProcessId(int(hwnd))
+        if pid == os.getpid():
+            return True
+    except Exception:
+        pid = 0
+    try:
+        title = (win32gui.GetWindowText(int(hwnd)) or '').strip()
+        if 'AzurPromilia-AutoPilot' in title or title.endswith('· APAP') or title == 'APAP':
+            return True
+    except Exception:
+        pass
+    if pid:
+        try:
+            import psutil
+            proc = psutil.Process(pid)
+            name = (proc.name() or '').lower()
+            if 'apap_desktop_host' in name or 'azurpromilia-autopilot' in name or 'apap-实机' in name:
+                return True
+            parent = proc.parent()
+            if parent is not None and parent.pid == os.getpid():
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def is_game_process_running() -> bool:
+    """判断 AzurPromilia.exe 或 AzurPromiliaJP.exe 是否仍在运行。"""
+    try:
+        import psutil
+        for proc in psutil.process_iter(('name',)):
+            name = (proc.info.get('name') or '').lower()
+            if name in GAME_PROCESS_NAMES:
+                return True
+    except Exception:
+        return True
+    return False
 
 
 def is_foreground(hwnd) -> bool:

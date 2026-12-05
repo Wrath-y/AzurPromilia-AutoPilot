@@ -34,6 +34,11 @@ namespace ApapNativeDesktop
         private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
         private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
         private const int DWMWCP_ROUND = 2;
+        private const uint SWP_NOSIZE = 0x0001;
+        private const uint SWP_NOMOVE = 0x0002;
+        private const uint SWP_NOZORDER = 0x0004;
+        private const uint SWP_NOACTIVATE = 0x0010;
+        private const uint SWP_FRAMECHANGED = 0x0020;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct MARGINS { public int Left, Right, Top, Bottom; }
@@ -49,6 +54,9 @@ namespace ApapNativeDesktop
 
         [DllImport("user32.dll")]
         private static extern bool PostMessageW(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         [STAThread]
         private static int Main(string[] args)
@@ -97,6 +105,19 @@ namespace ApapNativeDesktop
             private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMilliseconds(900) };
             private bool _confirmedClose;
             private bool _hwndAnnounced;
+            private bool _revealed;
+
+            private void RevealOnce()
+            {
+                if (_revealed || IsDisposed) return;
+                _revealed = true;
+                try
+                {
+                    Opacity = 1.0;
+                    Activate();
+                }
+                catch { }
+            }
 
             protected override CreateParams CreateParams
             {
@@ -123,6 +144,9 @@ namespace ApapNativeDesktop
                 StartPosition = FormStartPosition.CenterScreen;
                 BackColor = Color.FromArgb(0x0b, 0x0f, 0x14);
                 Padding = new Padding(0);
+                // 启动首帧先保持全透明，待无边框 DWM 属性与 WebView2 首屏渲染就绪后再显示，
+                // 避免闪现经典 Win7/Win10 默认窗口边框或黑屏。
+                Opacity = 0.0;
 
                 if (!string.IsNullOrWhiteSpace(iconPath) && File.Exists(iconPath))
                 {
@@ -146,6 +170,8 @@ namespace ApapNativeDesktop
                         DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
                         var margins = new MARGINS { Left = 0, Right = 0, Top = 0, Bottom = 1 };
                         DwmExtendFrameIntoClientArea(Handle, ref margins);
+                        SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0,
+                            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
                     }
                     catch { }
                     if (!_hwndAnnounced)
@@ -302,10 +328,27 @@ namespace ApapNativeDesktop
                         }
                     };
 
+                    _webView.CoreWebView2.NavigationCompleted += async (_, _) =>
+                    {
+                        await Task.Delay(60);
+                        if (!IsDisposed) RevealOnce();
+                    };
+
                     _webView.Source = new Uri(_url);
+                    _ = Task.Run(async () =>
+                    {
+                        await Task.Delay(2200);
+                        try
+                        {
+                            if (!IsDisposed && IsHandleCreated && !_revealed)
+                                BeginInvoke(new Action(RevealOnce));
+                        }
+                        catch { }
+                    });
                 }
                 catch (Exception ex)
                 {
+                    RevealOnce();
                     MessageBox.Show(
                         $"WebView2 初始化失败：{ex.Message}\n请确认已安装 Microsoft Edge WebView2 Runtime。",
                         "APAP Desktop Host", MessageBoxButtons.OK, MessageBoxIcon.Error);

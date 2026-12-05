@@ -1268,41 +1268,58 @@ class SpecialKiboScanTask(BaseGameTask):
             # 可自愈的状态不该直接判死。
             if hwnd and not self.executor.paused \
                     and not self.executor.exit_event.is_set() and self.enabled:
-                from src.interaction.foreground import is_window_hung_or_ghost
-                # 游戏加载过图较慢时可能短暂无响应/出现 Windows Ghost 窗口或瞬间失焦：
-                # 挂起/幽灵态下绝不强行 ALT/AttachThreadInput（避免反卡死），最多耐心等待 35s；
-                # 普通偶发失焦最多等待 20s 周期性拉回前台。
+                from src.interaction.foreground import is_game_process_running, is_own_app_window, is_window_hung_or_ghost
+                # 优雅焦点守卫：
+                # 1) 用户切回 APAP 自身窗口（准备点停止/看地图）时绝不抢焦点，仅静候短暂宽限期；
+                # 2) 游戏过图加载卡顿/幽灵窗口期不强抢焦点，耐心等待最多 35s 并在恢复后清除残留取消态；
+                # 3) 游戏进程仍在运行但被其它无关窗口/桌面抢焦时，每 2.5s 温和拉回前台（给用户留出切窗和按急停键窗口）。
                 is_hung = is_window_hung_or_ghost(hwnd, foreground)
-                wait_cap = 35.0 if is_hung else 20.0
+                own_app_front = is_own_app_window(foreground)
+                wait_cap = 35.0 if is_hung else (6.0 if own_app_front else 20.0)
                 refocus_deadline = time.perf_counter() + wait_cap
                 logged_wait = False
+                last_refocus_at = 0.0
+                REFOCUS_INTERVAL_S = 2.5
                 while time.perf_counter() < refocus_deadline:
                     if not self.enabled or self.executor.paused or self.executor.exit_event.is_set():
                         break
                     hwnd = self.get_game_hwnd()
-                    if not hwnd:
+                    if not hwnd or not is_game_process_running():
                         break
                     fg_now = win32gui.GetForegroundWindow()
                     if game_input_allowed(self):
                         if logged_wait:
                             self.log_info(f"{stage}: 游戏恢复前台响应，继续运行")
+                            if getattr(self, "_flight", None) is not None and hasattr(self._flight, "reset_cancel"):
+                                self._flight.reset_cancel()
                         return
+                    if is_own_app_window(fg_now):
+                        if not logged_wait:
+                            logged_wait = True
+                            self.log_info(f"{stage}: 检测到已切回 APAP 窗口，暂不抢回焦点（等待操作或切回游戏）…")
+                        time.sleep(0.3)
+                        continue
                     if is_window_hung_or_ghost(hwnd, fg_now):
                         if not logged_wait:
                             logged_wait = True
                             self.log_info(f"{stage}: 游戏过图加载短暂卡顿/幽灵窗口，暂停抢焦点并等待恢复（最多 {int(wait_cap)}s）…")
-                        time.sleep(0.5)
+                        time.sleep(0.4)
                         continue
-                    if self._force_foreground(hwnd) and game_input_allowed(self):
-                        if not getattr(self, "_foreground_refocus_logged", False) or logged_wait:
-                            self._foreground_refocus_logged = True
-                            self.log_info("foreground was taken by another window; "
-                                          "refocused the game automatically")
-                        return
+                    now_perf = time.perf_counter()
+                    if now_perf - last_refocus_at >= REFOCUS_INTERVAL_S:
+                        last_refocus_at = now_perf
+                        if self._force_foreground(hwnd) and game_input_allowed(self):
+                            if getattr(self, "_flight", None) is not None and hasattr(self._flight, "reset_cancel"):
+                                self._flight.reset_cancel()
+                            if not getattr(self, "_foreground_refocus_logged", False) or logged_wait:
+                                self._foreground_refocus_logged = True
+                                self.log_info("foreground was taken by another window; "
+                                              "refocused the game automatically")
+                            return
                     if not logged_wait:
                         logged_wait = True
-                        self.log_info(f"{stage}: 游戏短暂失焦/加载转圈，等待最多 {int(wait_cap)}s 恢复前台后继续…")
-                    time.sleep(0.5)
+                        self.log_info(f"{stage}: 游戏短暂失焦/加载转圈，每 {REFOCUS_INTERVAL_S:.1f}s 温和拉回前台（最多 {int(wait_cap)}s）…")
+                    time.sleep(0.4)
                 foreground = win32gui.GetForegroundWindow()
             reasons = []
             if not self.enabled:
@@ -1568,6 +1585,14 @@ class SpecialKiboScanTask(BaseGameTask):
                     self.sleep(min(.2, max(0.0, deadline - time.perf_counter())))
                     continue
                 self._first_check_input(f'stable {target} transition')
+                # 过图加载幽灵窗口恢复后，_flight 内部可能残留先前的 cancel 标记；
+                # 此处已通过 _first_check_input 前台与运行状态校验，按 M/Esc 切图前先清掉残留取消态。
+                if (checkpoint is None and getattr(self, '_flight', None) is not None
+                        and getattr(self._flight, '_cancel', None) is not None
+                        and self._flight._cancel.is_set()
+                        and game_input_allowed(self)
+                        and hasattr(self._flight, 'reset_cancel')):
+                    self._flight.reset_cancel()
                 # 重试也需留足按键和完整动画；不能在总预算末端再开启一轮等待。
                 if deadline - time.perf_counter() < .05 + self.MAP_TRANSITION_ANIMATION_SECONDS:
                     diagnostic['retry_budget_exhausted'] = True
@@ -4089,9 +4114,10 @@ class SpecialKiboScanTask(BaseGameTask):
                     if self._open_bigmap():
                         frame, stamp = self._first_fresh_frame()
                 if self._diagnostic_screen(frame, force=True) != "bigmap":
-                    # 区分失焦（用户点了别的窗口）与真没开出图，便于实测复盘。
-                    focus = "foreground ok" if game_input_allowed(self) else "game not foreground"
-                    raise NavigationError(f"选择 TP 时大地图丢失（{focus}）")
+                    # 区分失焦/缺权限（未切到前台或按 M 被拦截）与真没开出图，便于直接排查。
+                    if not game_input_allowed(self):
+                        raise NavigationError("无法打开大地图：游戏未在前台或缺少管理员权限")
+                    raise NavigationError("无法打开大地图：已按 M 但未检测到有效大地图")
             if not map_identity_confirmed:
                 self._patrol_ensure_target_adventure_map(trust_current_view=False)
                 # 内部可能刚从另一张地图切来，绝不能沿用确认之前的外层截图。
@@ -8661,9 +8687,12 @@ class SpecialKiboScanTask(BaseGameTask):
             got_name = tp_meta['target'].get('name')
             if want_name and got_name and want_name != got_name:
                 target_ok = False
-        # 1) 平滑中断后的恢复 TP 不再依赖批次 last_fix 位置差放行（上一条起点即使在 15s 内也不代表点击前仍在原处）；
-        #    必须见到本次传送的独立转场加载视觉（loading_visual_seen），再叠加传送后的实测落点核验。
-        tp_occurred = arrival_wait.get('loading_visual_seen') is True
+        # 1) 优先看独立转场加载视觉（loading_visual_seen / loading_seen）；若 WGC 切图期间返回空帧或插画加载屏
+        #    未触发纯黑帧阈值，但下方 tp_landing_ok 已独立完成非缓存实测落点核验，同样视为传送生效。
+        tp_occurred = (
+            arrival_wait.get('loading_visual_seen') is True
+            or arrival_wait.get('loading_seen') is True
+        )
         # 2) 必须独立证实传送后的视觉落点已核验且非缓存降级
         tp_landing_ok = (
             bool(tp_meta)
@@ -8675,13 +8704,15 @@ class SpecialKiboScanTask(BaseGameTask):
             and bool(tp_meta.get('landing_frame_id'))
             and target_ok
         )
-        if not (tp_occurred and tp_landing_ok):
+        if not tp_landing_ok:
             raise SmoothAltitudeInterrupted(
-                '平滑升降中断后的传送未证实切图发生或未获视觉落地确认；已暂停批次，不派发下条输入',
+                '恢复传送失败：未获视觉落点确认',
                 reason='tp_unverified_after_smooth_interrupt',
                 dispatched=False,
                 release_confirmed=True,
             )
+        if not tp_occurred:
+            self.log_info('平滑升降中断后的恢复传送未抓到纯黑加载帧，但实测视觉落点已核验，继续执行下一条航线')
 
     def _route_attempt_has_dispatched_or_unknown_actions(self, report, altitude_offset, independent_offset):
         if getattr(self, '_patrol_action_unknown', None):

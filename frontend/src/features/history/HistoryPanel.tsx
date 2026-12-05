@@ -9,6 +9,7 @@ import { api } from '@/lib/api'
 import { useArchiveRuns, useReports, useHealth } from '@/lib/queries'
 import { useEngine } from '@/stores/engine'
 import { isTaskActive } from '@/lib/patrol-state'
+import { formatDuration, formatPatrolError } from '@/lib/patrol-error'
 import { mapController } from '@/features/map/controller'
 import { Panel } from '@/components/shell/Panel'
 import { Badge } from '@/components/ui/badge'
@@ -432,16 +433,41 @@ export function HistoryPanel() {
         const runSucceeded = viewer.data.run_ok !== undefined
           ? viewer.data.run_ok
           : (Boolean(viewer.data.run_passed) && totalUnreachedWps === 0 && !statusFailed)
+        const parsed = formatPatrolError(viewer.data.status)
+        const elapsed = typeof viewer.data.elapsed_seconds === 'number' ? formatDuration(viewer.data.elapsed_seconds) : ''
+        const shortId = viewer.data.run_id ? `#${viewer.data.run_id.slice(0, 8)}` : ''
+        const metaLine = [elapsed, shortId].filter(Boolean).join(' · ')
         return (
         <div className="mb-4 rounded-xl border border-border/60 bg-card p-3 text-xs">
-          <div className="flex items-start justify-between gap-2">
-            <p className="min-w-0 flex-1 font-medium leading-snug text-foreground">{viewer.data.status}</p>
-            {(viewer.data.run_ok !== undefined || (viewer.data.run_passed !== undefined && viewer.data.run_passed !== null)) && (
-              <Badge tone={runSucceeded ? 'success' : 'danger'} className="shrink-0 text-[10px]">
-                {runSucceeded ? '已完成' : '未完成'}
-              </Badge>
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              {(viewer.data.run_ok !== undefined || (viewer.data.run_passed !== undefined && viewer.data.run_passed !== null)) && (
+                <Badge tone={runSucceeded ? 'success' : 'danger'} className="shrink-0 text-[10px]">
+                  {runSucceeded ? '已完成' : '未完成'}
+                </Badge>
+              )}
+              <span className={`font-medium break-words ${runSucceeded ? 'text-foreground' : 'text-destructive'}`}>
+                {runSucceeded ? '巡航已完成' : parsed.title}
+              </span>
+            </div>
+            {metaLine && (
+              <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
+                {metaLine}
+              </span>
             )}
           </div>
+          {!runSucceeded && parsed.cause && (
+            <p className="mt-1.5 text-[11px] leading-relaxed text-foreground/90 break-words">
+              <span className="text-muted-foreground">原因：</span>
+              {parsed.cause}
+            </p>
+          )}
+          {!runSucceeded && parsed.tip && (
+            <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground break-words">
+              <span className="text-foreground/75">建议：</span>
+              {parsed.tip}
+            </p>
+          )}
           {viewer.data.recorded_follow && <FollowCloseout data={viewer.data.recorded_follow} experimental={experimentalUnlocked} />}
           {totalPlannedWps > 0 && (
             <div className="mt-2.5 flex items-center justify-between rounded-lg bg-muted/40 px-2.5 py-2">

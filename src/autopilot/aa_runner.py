@@ -1578,6 +1578,7 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         self._vertical = action = dict(**offer, token=token, release_seen_at=None, pause=None,
             last_arrow=(self._control_frame_stamp, st.arrow_heading),
             evidence_until=until)
+        action['seconds'] = seconds
         pre_brake_deadline = offer.get('pre_dispatch_brake_deadline')
         guarded = self._vertical_coord().build_active_guard(action, pre_brake_deadline)
         try:
@@ -1963,14 +1964,25 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             return False
         return super()._can_in_place_recover(exc, attempts, max_attempts)
 
+    def _effective_panel_speed(self) -> float:
+        """读取当前实时/启动 HUD 面板速度，未读到时回退 900.0 基线。"""
+        panel = float(getattr(self, 'panel_speed', 0.0) or 0.0)
+        if not math.isfinite(panel) or panel <= 0.0:
+            try:
+                src = (getattr(self.task, '_first_report', None) or {}).get('speed_source') or {}
+                panel = float(src.get('value') or 0.0)
+            except (TypeError, ValueError):
+                panel = 0.0
+        if not math.isfinite(panel) or panel <= 0.0:
+            panel = 900.0
+        return panel
+
     def _scale_smooth_altitude_seconds(self, seconds: float) -> float:
         """边飞边调按 900 速基线 + 实时面板速度 × 饱食度倍率动态调整上升/下降时间。"""
         sec = float(seconds)
         if sec == 0.0:
             return 0.0
-        panel = float(getattr(self, 'panel_speed', 0.0) or 0.0)
-        if not math.isfinite(panel) or panel <= 0.0:
-            panel = 900.0
+        panel = self._effective_panel_speed()
         satiety = float(getattr(self, '_satiety_ratio', getattr(self.task, '_patrol_satiety_speed_ratio', 1.0)) or 1.0)
         if not math.isfinite(satiety) or not (0.5 <= satiety <= 1.0):
             satiety = 1.0
@@ -1984,9 +1996,7 @@ class AAPatrolRunner(AutopilotPatrolRunner):
             return False
         eff_sec = self._scale_smooth_altitude_seconds(seconds)
         base_mps = 7.64 if eff_sec >= 0 else 6.70
-        panel = float(getattr(self, 'panel_speed', 0.0) or 0.0)
-        if not math.isfinite(panel) or panel <= 0.0:
-            panel = 900.0
+        panel = self._effective_panel_speed()
         satiety = float(getattr(self, '_satiety_ratio', getattr(self.task, '_patrol_satiety_speed_ratio', 1.0)) or 1.0)
         if not math.isfinite(satiety) or not (0.5 <= satiety <= 1.0):
             satiety = 1.0
