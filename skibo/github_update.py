@@ -24,7 +24,7 @@ REPO_URL = f'https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}'
 RELEASES_API_URL = f'https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases?per_page=15'
 RELEASES_PAGE_URL = f'{REPO_URL}/releases'
 OBT_MAP_RELEASE_URL = f'{REPO_URL}/releases/tag/obt'
-CURRENT_VERSION = 'v0.2.6-83'
+CURRENT_VERSION = 'v0.2.6-84'
 _VERIFIED_ASSETS_LOCK = threading.RLock()
 _VERIFIED_RELEASE_ASSETS: dict[str, dict] = {}
 _SHA256_RE = re.compile(r'^[0-9a-fA-F]{64}$')

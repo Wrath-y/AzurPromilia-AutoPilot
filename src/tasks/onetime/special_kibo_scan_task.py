@@ -896,6 +896,7 @@ class SpecialKiboScanTask(BaseGameTask):
 
     def _reset_run(self):
         self._patrol_failure_evidence = None
+        self._patrol_game_focused_once = False
         self._hud_monitor = None
         self._speed_mismatch_warned = False
         self._hud_source_fixes = ()
@@ -1252,6 +1253,7 @@ class SpecialKiboScanTask(BaseGameTask):
         if pinned is not None and (not allowed or getattr(self.executor.interaction, 'hwnd', None) != pinned[0]):
             raise NavigationError(f'{stage} 期间跟飞失焦或设备绑定变化；不会抢回焦点')
         if allowed:
+            self._patrol_game_focused_once = True
             return
         if getattr(self, '_patrol_no_refocus', False):
             raise NavigationError(f'{stage} 期间输入门控拒绝：恢复流程不会抢回游戏焦点')
@@ -1270,11 +1272,13 @@ class SpecialKiboScanTask(BaseGameTask):
                     and not self.executor.exit_event.is_set() and self.enabled:
                 from src.interaction.foreground import is_game_process_running, is_own_app_window, is_window_hung_or_ghost
                 # 优雅焦点守卫：
-                # 1) 用户切回 APAP 自身窗口（准备点停止/看地图）时绝不抢焦点，仅静候短暂宽限期；
+                # 0) 刚点开始、本轮尚未切入过游戏时，直接把游戏拉回前台（不能把刚点完开始的 APAP 窗口当成用户中途切回）；
+                # 1) 本轮已切入游戏后，用户中途主动切回 APAP 自身窗口（准备点停止/看地图）时绝不抢焦点；
                 # 2) 游戏过图加载卡顿/幽灵窗口期不强抢焦点，耐心等待最多 35s 并在恢复后清除残留取消态；
-                # 3) 游戏进程仍在运行但被其它无关窗口/桌面抢焦时，每 2.5s 温和拉回前台（给用户留出切窗和按急停键窗口）。
+                # 3) 游戏进程仍在运行但被其它无关窗口/桌面抢焦时，每 2.5s 温和拉回前台。
+                already_focused = bool(getattr(self, "_patrol_game_focused_once", False))
                 is_hung = is_window_hung_or_ghost(hwnd, foreground)
-                own_app_front = is_own_app_window(foreground)
+                own_app_front = already_focused and is_own_app_window(foreground)
                 wait_cap = 35.0 if is_hung else (6.0 if own_app_front else 20.0)
                 refocus_deadline = time.perf_counter() + wait_cap
                 logged_wait = False
@@ -1288,12 +1292,13 @@ class SpecialKiboScanTask(BaseGameTask):
                         break
                     fg_now = win32gui.GetForegroundWindow()
                     if game_input_allowed(self):
+                        self._patrol_game_focused_once = True
                         if logged_wait:
                             self.log_info(f"{stage}: 游戏恢复前台响应，继续运行")
                             if getattr(self, "_flight", None) is not None and hasattr(self._flight, "reset_cancel"):
                                 self._flight.reset_cancel()
                         return
-                    if is_own_app_window(fg_now):
+                    if already_focused and is_own_app_window(fg_now):
                         if not logged_wait:
                             logged_wait = True
                             self.log_info(f"{stage}: 检测到已切回 APAP 窗口，暂不抢回焦点（等待操作或切回游戏）…")
@@ -1309,6 +1314,7 @@ class SpecialKiboScanTask(BaseGameTask):
                     if now_perf - last_refocus_at >= REFOCUS_INTERVAL_S:
                         last_refocus_at = now_perf
                         if self._force_foreground(hwnd) and game_input_allowed(self):
+                            self._patrol_game_focused_once = True
                             if getattr(self, "_flight", None) is not None and hasattr(self._flight, "reset_cancel"):
                                 self._flight.reset_cancel()
                             if not getattr(self, "_foreground_refocus_logged", False) or logged_wait:
@@ -2612,16 +2618,23 @@ class SpecialKiboScanTask(BaseGameTask):
                 self._first_report.setdefault("reacquisitions", []).append(
                     f"{label}[{attempt}]: {exc}")
                 self.log_info(f"定位重试 {label} 第 {attempt+1} 次：{exc}")
-                # 前台被别的窗口抢走时，重试前先强制拉回（前台锁绕法），
-                # 而不是带着失配状态再烧一轮（实机 50caeb88 三连败于同一失配）。
-                if "游戏失去前台" in str(exc) or "焦点/输入门控拒绝" in str(exc):
-                    try:
-                        hwnd = self.get_game_hwnd()
-                        if hwnd:
-                            self._force_foreground(hwnd)
-                    except Exception:
-                        pass
-                    self.sleep(1.0)
+                # 前台被别的窗口抢走，或过图刚切出世界时短暂假死/失焦导致按 M 被门控拦下
+                # （“地图切换被中断”）：统一走焦点与幽灵窗口恢复守卫，避免 3 次重试在几十毫秒内瞬间打空。
+                err_text = str(exc)
+                if ("游戏失去前台" in err_text
+                        or "焦点/输入门控拒绝" in err_text
+                        or "地图切换被中断" in err_text):
+                    if not self.enabled or self.executor.paused or self.executor.exit_event.is_set():
+                        raise
+                    if attempt + 1 < attempts:
+                        self._first_check_input(f"定位重试 {label}")
+                        if (getattr(self, "_flight", None) is not None
+                                and getattr(self._flight, "_cancel", None) is not None
+                                and self._flight._cancel.is_set()
+                                and game_input_allowed(self)
+                                and hasattr(self._flight, "reset_cancel")):
+                            self._flight.reset_cancel()
+                        self.sleep(1.0)
                 # 方向模糊（箭头朝向与背景纹理并列）通常是这一帧的采样角度不好：
                 # 关掉大地图重新打开，让箭头随视角微动后重新采样，比硬降阈值安全。
                 # 实机 2026-10-26 23:48：dir_margin 0.0125 vs 历史成功 0.14~0.18。
