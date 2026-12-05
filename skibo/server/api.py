@@ -1045,8 +1045,8 @@ class Api:
                 elif key == PERCEPTION_MODE_KEY:
                     self._validate_perception_mode(value)
                 elif key == '截图后端':
-                    if not isinstance(value, str) or value not in ('bitblt', 'wgc'):
-                        raise ValueError('截图后端必须为bitblt或wgc')
+                    if not isinstance(value, str) or value not in ('auto', 'wgc', 'bitblt', 'gdi'):
+                        raise ValueError('截图后端必须为 auto、wgc、bitblt 或 gdi')
                 elif key in (LEGACY_SCHEME_CONFIG_KEY, HUD_CONFIG_KEY, BACKGROUND_CONFIG_KEY):
                     if type(value) is not bool:
                         raise ValueError(f'{config_label(key)}必须是布尔值')

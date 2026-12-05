@@ -291,13 +291,21 @@ class ScreenCapture:
             save_bitmap.CreateCompatibleBitmap(mfc_dc, width, height)
             save_dc.SelectObject(save_bitmap)
 
-            # 显式bitblt只用客户区BitBlt；gdi/auto保留PrintWindow优先。
-            if self.requested_backend == "bitblt":
-                result = 0
-            else:
-                result = ctypes.windll.user32.PrintWindow(hwnd, save_dc.GetSafeHdc(), 3)
+            # DX12 / Flip-Model 客户端上直接 BitBlt 窗口 DC 会截出纯黑或冻结旧帧，
+            # 因此所有非 WGC 路径（含 bitblt / gdi / auto 回退）一律优先走 PrintWindow(PW_CLIENTONLY | PW_RENDERFULLCONTENT)。
+            result = ctypes.windll.user32.PrintWindow(hwnd, save_dc.GetSafeHdc(), 3)
+            if result:
                 self.backend_name = "GDI/PrintWindow"
-            if not result:
+            else:
+                desktop_bgr = _grab_from_desktop()
+                if desktop_bgr is not None and desktop_bgr.any():
+                    self._desktop_bitblt_hwnd = hwnd
+                    self.backend_name = "GDI/DesktopBitBlt"
+                    if self._frames.record(desktop_bgr, ts) is None:
+                        return None, ts
+                    self._last_frame = desktop_bgr
+                    self._last_timestamp = ts
+                    return desktop_bgr, ts
                 self.backend_name = "GDI/BitBlt"
                 save_dc.BitBlt((0, 0), (width, height), mfc_dc, (0, 0), win32con.SRCCOPY)
 
@@ -308,13 +316,13 @@ class ScreenCapture:
             # BGRA -> BGR
             bgr = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
             if not bgr.any():
-                # 窗口 DC 返回纯黑（公测 DX12 常见），回退到 DWM 合成后的桌面 DC 客户区抓取。
+                # PrintWindow/窗口 DC 返回纯黑时，回退到 DWM 合成后的桌面 DC 客户区抓取。
                 desktop_bgr = _grab_from_desktop()
                 if desktop_bgr is not None and desktop_bgr.any():
                     bgr = desktop_bgr
                     self._desktop_bitblt_hwnd = hwnd
                     self.backend_name = "GDI/DesktopBitBlt"
-                    logger.info("窗口 DC BitBlt 返回纯黑，已自动切换为桌面合成区 BitBlt")
+                    logger.info("PrintWindow 返回纯黑，已自动切换为桌面合成区 BitBlt")
             if self._frames.record(bgr, ts) is None:
                 return None, ts
             self._last_frame = bgr
