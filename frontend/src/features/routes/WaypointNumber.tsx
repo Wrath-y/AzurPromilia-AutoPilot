@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { Input } from '@/components/ui/input'
+import { baseline900ToLocalSmooth, smoothSpeedScale } from '@/lib/altitude-speed'
 import { numericKey, numericLabel, numericRange, parsePointNumeric, stepAltitude, type NumericField } from '@/lib/numeric-edit'
 import { upgradeRouteActions } from '@/lib/route-departure'
 import { useRouteDraft } from '@/stores/routeDraft'
@@ -12,22 +13,27 @@ export function WaypointNumber({
   value,
   className,
   label,
+  panelSpeed,
 }: {
   pointId: string
   field: NumericField
   value: number
   className?: string
   label?: string
+  panelSpeed?: number
 }) {
   const key = numericKey(pointId, field)
   const edit = useRouteDraft((state) => state.numericEdits[key])
   const route = useRouteDraft(s => s.route)
   const point = route && upgradeRouteActions(route).waypoints.find(p => p.id === pointId)
-  const text = edit?.text ?? String(value),
-    parsed = parsePointNumeric(text, field, point ?? undefined),
+  const displayValue = panelSpeed !== undefined ? baseline900ToLocalSmooth(value, panelSpeed) : value
+  const text = edit?.text ?? String(displayValue),
+    parsed = parsePointNumeric(text, field, point ?? undefined, panelSpeed),
     errorId = useId()
   const commit = () => useRouteDraft.getState().commitNumeric(key)
-  const [low, high] = numericRange(field)
+  const [rawLow, rawHigh] = numericRange(field)
+  const low = rawLow
+  const high = panelSpeed !== undefined ? Math.round(rawHigh * smoothSpeedScale(panelSpeed) * 100) / 100 : rawHigh
   return (
     <>
       <Input
@@ -56,7 +62,7 @@ export function WaypointNumber({
           className,
         )}
         value={text}
-        onChange={(event) => useRouteDraft.getState().stageNumeric(pointId, field, event.target.value)}
+        onChange={(event) => useRouteDraft.getState().stageNumeric(pointId, field, event.target.value, panelSpeed)}
         onFocus={() => useRouteDraft.getState().beginEdit(key)}
         onBlur={() => {
           commit()
@@ -84,12 +90,12 @@ export function WaypointNumber({
           ) {
             event.preventDefault()
             if (field === 'altitude_seconds' && !parsed.ok) return
-            const start = parsed.ok ? parsed.value : value
+            const start = parsed.ok ? parsed.value : displayValue
             const direction = event.key === 'ArrowUp' ? 1 : -1
             const next = field === 'altitude_seconds' ? stepAltitude(start, direction, event.shiftKey) :
               Math.round((start + direction * (event.shiftKey ? 1 : 0.1)) * 1e10) / 1e10
             if (next >= low && next <= high) {
-              useRouteDraft.getState().stageNumeric(pointId, field, String(next))
+              useRouteDraft.getState().stageNumeric(pointId, field, String(next), panelSpeed)
               commit()
             }
           }

@@ -1,4 +1,5 @@
 import type { Waypoint } from './types'
+import { localSmoothToBaseline900, smoothSpeedScale } from './altitude-speed'
 
 type BaseField = 'x' | 'y' | 'altitude_seconds' | 'landing_seconds'
 type IntervalField = 'offset_seconds' | 'duration_seconds'
@@ -8,6 +9,8 @@ export interface NumericEdit {
   pointId: string
   field: NumericField
   text: string
+  /** 非空时表示该边飞边调动作按此面板速度输入，提交时折算为 900 速基准存盘。 */
+  panelSpeed?: number
 }
 export const numericKey = (pointId: string, field: NumericField) => JSON.stringify([pointId, field])
 export function sprintField(field: string) {
@@ -45,10 +48,28 @@ export function writeNumeric(point: Waypoint, field: NumericField, value: number
     if (interval) interval[sprint.name] = value
   }
 }
-export function parsePointNumeric(text: string, field: NumericField, point?: Partial<Waypoint>) {
+export function parsePointNumeric(text: string, field: NumericField, point?: Partial<Waypoint>, panelSpeed?: number) {
+  const action = point?.actions?.find(a => a.id === actionField(field))
+  const isSmoothVertical = Boolean(
+    panelSpeed !== undefined
+    && (action?.kind === 'ascend' || action?.kind === 'descend')
+    && (action.mode ?? ((action.seconds ?? 0) <= 3 ? 'smooth' : 'stop')) === 'smooth',
+  )
+  if (isSmoothVertical && panelSpeed !== undefined) {
+    const clean = text.trim()
+    if (!clean) return { ok: false as const, message: '请输入数值，不能留空。' }
+    if (clean.endsWith('.') || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(clean))
+      return { ok: false as const, message: '输入尚未完成，请填写完整数值。' }
+    const value = Number(clean)
+    if (!Number.isFinite(value) || value <= 0) return { ok: false as const, message: '上升或下降时长必须大于0秒。' }
+    const maxLocal = Math.round(15 * smoothSpeedScale(panelSpeed) * 100) / 100
+    if (value > maxLocal + 1e-6 || localSmoothToBaseline900(value, panelSpeed) > 15) {
+      return { ok: false as const, message: `当前面板速下边飞边调时长须在 0～${maxLocal} 秒内（对应 900 速基准 ≤ 15 秒）。` }
+    }
+    return { ok: true as const, value }
+  }
   const parsed = parseNumeric(text, field)
   if (!parsed.ok) return parsed
-  const action = point?.actions?.find(a => a.id === actionField(field))
   if (action?.kind === 'land' && parsed.value > 10) return { ok: false as const, message: '落地等待须在0～10秒之间。' }
   if ((action?.kind === 'ascend' || action?.kind === 'descend') && parsed.value <= 0) return { ok: false as const, message: '上升或下降时长必须大于0秒。' }
   return parsed

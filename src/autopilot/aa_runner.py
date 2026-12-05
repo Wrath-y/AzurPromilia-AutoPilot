@@ -1566,7 +1566,7 @@ class AAPatrolRunner(AutopilotPatrolRunner):
         self._vertical_sequence = token
         raw_seconds = float(offer['seconds'])
         seconds = raw_seconds if offer.get('is_terrain_boost') else self._scale_smooth_altitude_seconds(raw_seconds)
-        record['raw_seconds_900'] = round(raw_seconds, 2)
+        record['raw_seconds_900'] = round(raw_seconds, 3)
         record['scaled_seconds'] = round(seconds, 2)
         self._vertical_queue.popleft()
         record['status'] = 'started'

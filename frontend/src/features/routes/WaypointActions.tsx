@@ -4,6 +4,14 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/segmented'
 import { WaypointNumber } from './WaypointNumber'
+import {
+  BASELINE_PANEL_SPEED,
+  convertVerticalModeSeconds,
+  formatSecondsCompact,
+  localSmoothToBaseline900,
+  normalizePanelSpeed,
+} from '@/lib/altitude-speed'
+import { useConfigSchema } from '@/lib/queries'
 import { actionNames, upgradeRouteActions } from '@/lib/route-departure'
 import type { Route, Waypoint, WaypointAction } from '@/lib/types'
 import { newId, useRouteDraft } from '@/stores/routeDraft'
@@ -31,6 +39,11 @@ export function WaypointActions({ route, point, change }: {
   change: (patch: ActionPatch, groupKey?: string) => void
 }) {
   const draft = useRouteDraft()
+  const config = useConfigSchema()
+  const panelSpeed = normalizePanelSpeed(
+    config.data?.categories?.flatMap(c => c.items).find(i => i.key === '飞行速度(单位)')?.value,
+  )
+  const panelRounded = Math.round(panelSpeed)
   const pointId = point.id
   const departure = route.waypoints[0]?.id === pointId
   const displayed = upgradeRouteActions(route).waypoints.find(p => p.id === pointId)?.actions ?? []
@@ -70,7 +83,11 @@ export function WaypointActions({ route, point, change }: {
     edit(actions => actions.push({
       id: newId('action'),
       kind,
-      ...(kind === 'land' ? { seconds: 0 } : kind === 'ascend' || kind === 'descend' ? { seconds: 1, mode: 'smooth' as const } : {}),
+      ...(kind === 'land'
+        ? { seconds: 0 }
+        : kind === 'ascend' || kind === 'descend'
+          ? { seconds: localSmoothToBaseline900(1, panelSpeed), mode: 'smooth' as const }
+          : {}),
     }))
   }
 
@@ -84,6 +101,7 @@ export function WaypointActions({ route, point, change }: {
         <ol className="space-y-1" aria-label="航点动作顺序">
           {displayed.map((action, index) => {
             const vertical = action.kind === 'ascend' || action.kind === 'descend'
+            const resolvedMode: 'smooth' | 'stop' = action.mode ?? ((action.seconds ?? 0) <= 3 ? 'smooth' : 'stop')
             const group = `action:${pointId}:${action.id}`
             return (
               <li key={action.id} data-waypoint-action={action.kind} className="rounded-lg border border-border/70 bg-background/70 px-2 py-1">
@@ -93,7 +111,14 @@ export function WaypointActions({ route, point, change }: {
                   {(vertical || action.kind === 'land') && (
                     <label className="flex items-center gap-1 text-[10px] text-muted-foreground">
                       {action.kind === 'land' ? '等' : ''}
-                      <WaypointNumber pointId={pointId} field={`action:${action.id}:seconds`} value={action.seconds ?? 0} className="mt-0 h-5.5 w-14 px-1 text-[11px]" label={`${actionNames[action.kind]}秒数`} />秒
+                      <WaypointNumber
+                        pointId={pointId}
+                        field={`action:${action.id}:seconds`}
+                        value={action.seconds ?? 0}
+                        panelSpeed={vertical && resolvedMode === 'smooth' ? panelSpeed : undefined}
+                        className="mt-0 h-5.5 w-14 px-1 text-[11px]"
+                        label={`${actionNames[action.kind]}秒数`}
+                      />秒
                     </label>
                   )}
                   <Button size="icon-sm" variant="ghost" className="size-5.5" aria-label={`上移动作 ${index + 1}`} disabled={!index} onClick={() => edit(actions => { const [item] = actions.splice(index, 1); actions.splice(index - 1, 0, item) })}><ArrowUp className="size-3" /></Button>
@@ -101,13 +126,31 @@ export function WaypointActions({ route, point, change }: {
                   <Button size="icon-sm" variant="ghost" className="size-5.5 text-destructive" aria-label={`删除动作 ${index + 1}`} onClick={() => edit(actions => { actions.splice(index, 1) })}><Trash2 className="size-3" /></Button>
                 </div>
                 {vertical && (
-                  <Segmented
-                    aria-label={`动作 ${index + 1} 升降方式`}
-                    className="mt-1 w-fit p-0.5 [&_button]:h-4.5 [&_button]:px-1.5 [&_button]:text-[10px]"
-                    value={action.mode ?? ((action.seconds ?? 0) <= 3 ? 'smooth' : 'stop')}
-                    options={[{ value: 'smooth', label: '边飞边调' }, { value: 'stop', label: '悬停调整' }]}
-                    onValueChange={mode => draft.editActions(pointId, actions => { const target = actions.find(a => a.id === action.id); if (target) target.mode = mode === 'smooth' ? 'smooth' : 'stop' }, group)}
-                  />
+                  <div className="mt-1 space-y-0.5">
+                    <Segmented
+                      aria-label={`动作 ${index + 1} 升降方式`}
+                      className="w-fit p-0.5 [&_button]:h-4.5 [&_button]:px-1.5 [&_button]:text-[10px]"
+                      value={resolvedMode}
+                      options={[{ value: 'smooth', label: '边飞边调' }, { value: 'stop', label: '悬停调整' }]}
+                      onValueChange={mode => draft.editActions(pointId, actions => {
+                        const target = actions.find(a => a.id === action.id)
+                        if (!target || (target.kind !== 'ascend' && target.kind !== 'descend')) return
+                        const oldMode: 'smooth' | 'stop' = target.mode ?? ((target.seconds ?? 0) <= 3 ? 'smooth' : 'stop')
+                        const nextMode: 'smooth' | 'stop' = mode === 'smooth' ? 'smooth' : 'stop'
+                        if (oldMode !== nextMode && (target.seconds ?? 0) > 0) {
+                          target.seconds = convertVerticalModeSeconds(target.seconds ?? 0, target.kind, oldMode, nextMode)
+                        }
+                        target.mode = nextMode
+                      }, group)}
+                    />
+                    <div className="text-[10px] leading-tight text-muted-foreground/85 tabular-nums">
+                      {resolvedMode === 'smooth'
+                        ? (panelRounded !== BASELINE_PANEL_SPEED
+                          ? `当前面板速 ${panelRounded} · 存盘 900速基准 ${formatSecondsCompact(action.seconds ?? 0, 2)}s`
+                          : '当前面板速 900（基准）· 跨坐骑自动适配')
+                        : '悬停原地升降 · 不随飞行速度缩放'}
+                    </div>
+                  </div>
                 )}
               </li>
             )

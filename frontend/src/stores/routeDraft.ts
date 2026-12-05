@@ -1,3 +1,4 @@
+import { baseline900ToLocalSmooth, localSmoothToBaseline900 } from '@/lib/altitude-speed'
 import { actionField, numericKey, numericValue, parsePointNumeric, writeNumeric, type NumericEdit, type NumericField } from '@/lib/numeric-edit'
 import { confirmAction, showMessage } from '@/lib/dialogs'
 import { isRecordedRoute, upgradeRouteActions } from '@/lib/route-departure'
@@ -62,7 +63,7 @@ interface RouteDraftState extends DraftSlot {
   setValidation: (validation: RouteValidation) => boolean
   clearValidation: () => void
   numericEdits: Record<string, NumericEdit>
-  stageNumeric: (pointId: string, field: NumericField, text: string) => void
+  stageNumeric: (pointId: string, field: NumericField, text: string, panelSpeed?: number) => void
   commitNumeric: (key?: string) => boolean
   cancelNumeric: (key?: string) => void
   adding: boolean
@@ -307,15 +308,17 @@ export const useRouteDraft = create<RouteDraftState>((set, get) => ({
       dirty: next !== state.baseline || Object.keys(numericEdits).length > 0,
     })
   },
-  stageNumeric: (pointId, field, text) => {
+  stageNumeric: (pointId, field, text, panelSpeed) => {
     const state = get(),
       point = state.route?.waypoints.find((item) => item.id === pointId)
     if (!point || state.saving || taskLocked()) return
     const key = numericKey(pointId, field),
       numericEdits = { ...state.numericEdits }
     const valuePoint = actionField(field) && state.route ? upgradeRouteActions(state.route).waypoints.find(p => p.id === pointId) ?? point : point
-    if (text === String(numericValue(valuePoint, field))) delete numericEdits[key]
-    else numericEdits[key] = { pointId, field, text }
+    const rawVal = numericValue(valuePoint, field)
+    const displayVal = panelSpeed !== undefined ? baseline900ToLocalSmooth(rawVal, panelSpeed) : rawVal
+    if (text === String(displayVal)) delete numericEdits[key]
+    else numericEdits[key] = panelSpeed !== undefined ? { pointId, field, text, panelSpeed } : { pointId, field, text }
     set({ numericEdits, dirty: modelDirty(state.route, state.baseline) || Object.keys(numericEdits).length > 0 })
   },
   commitNumeric: (key) => {
@@ -323,15 +326,18 @@ export const useRouteDraft = create<RouteDraftState>((set, get) => ({
     if (state.saving || taskLocked()) return false
     const entries = Object.entries(state.numericEdits).filter(([id]) => key === undefined || key === id)
     const projected = state.route && upgradeRouteActions(state.route)
-    if (entries.some(([, edit]) => !parsePointNumeric(edit.text, edit.field, projected?.waypoints.find(p => p.id === edit.pointId)).ok)) return false
+    if (entries.some(([, edit]) => !parsePointNumeric(edit.text, edit.field, projected?.waypoints.find(p => p.id === edit.pointId), edit.panelSpeed).ok)) return false
     if (!entries.length) return true
     state.edit(
       (route) => {
         if (entries.some(([, item]) => actionField(item.field))) Object.assign(route, upgradeRouteActions(route))
         for (const [, edit] of entries) {
           const point = route.waypoints.find((item) => item.id === edit.pointId),
-            parsed = parsePointNumeric(edit.text, edit.field, point)
-          if (point && parsed.ok) writeNumeric(point, edit.field, parsed.value)
+            parsed = parsePointNumeric(edit.text, edit.field, point, edit.panelSpeed)
+          if (point && parsed.ok) {
+            const toStore = edit.panelSpeed !== undefined ? localSmoothToBaseline900(parsed.value, edit.panelSpeed) : parsed.value
+            writeNumeric(point, edit.field, toStore)
+          }
         }
       },
       entries.length === 1 ? entries[0][0] : undefined,

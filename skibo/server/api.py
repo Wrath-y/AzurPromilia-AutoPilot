@@ -1809,13 +1809,13 @@ class Api:
                 if not isinstance(a, dict):
                     continue
                 sec = a.get('seconds')
-                sec_v = round(float(sec), 2) if isinstance(sec, (int, float)) else None
+                sec_v = round(float(sec), 3) if isinstance(sec, (int, float)) else None
                 acts.append([str(a.get('kind') or ''), sec_v, str(a.get('mode') or '')])
             norm.append([
                 round(float(w.get('x', 0.0)), 1),
                 round(float(w.get('y', 0.0)), 1),
                 bool(w.get('must_reach', False)),
-                round(float(w.get('altitude_seconds', 0.0) or 0.0), 2),
+                round(float(w.get('altitude_seconds', 0.0) or 0.0), 3),
                 acts,
             ])
         return hashlib.sha256(json.dumps(norm, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()[:8].upper()
